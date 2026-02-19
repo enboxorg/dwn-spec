@@ -1,0 +1,16 @@
+{
+  "specs": [
+    {
+      "title": "Enbox Decentralized Web Node",
+      "spec_directory": "./spec",
+      "output_path": "./spec",
+      "logo": "https://enbox.org/logo.svg",
+      "logo_link": "https://enbox.org",
+      "source": {
+        "host": "github",
+        "account": "enboxorg",
+        "repo": "dwn-spec"
+      }
+    }
+  ]
+}
