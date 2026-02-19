@@ -20,17 +20,15 @@ Decentralized Web Node
 
 ## Abstract
 
-Most digital activities between people, organizations, devices, and other entities 
-require the exchange of messages and data. For entities to exchange messages and 
-data for credential, app, or service flows, they need an interface through which 
-to store, discover, and fetch data related to the flows and experiences they are 
-participating in. A Decentralized Web Node (DWN) is a data storage and message relay mechanism 
-entities can use to locate public or private permissioned data related to a given 
-Decentralized Identifier (DID). Decentralized Web Nodes are a mesh-like datastore construction 
-that enable an entity to operate multiple nodes that sync to the same state across 
-one another, enabling the owning entity to secure, manage, and transact their data 
-with others without reliance on location or provider-specific infrastructure, 
-interfaces, or routing mechanisms.
+A Decentralized Web Node (DWN) is a personal data storage and message relay node
+that entities can use to store, discover, and exchange data related to a given
+Decentralized Identifier (DID). DWNs provide protocol-based access control,
+granular permissions, record-level encryption, and real-time event subscriptions.
+
+An entity may operate multiple DWN instances that synchronize to the same state
+via SMT-based (Sparse Merkle Tree) set reconciliation, enabling the owning entity
+to secure, manage, and transact their data with others without reliance on
+location or provider-specific infrastructure.
 
 ## Status of This Document
 
@@ -46,9 +44,9 @@ as the means by which to communicate feedback and contributions.
 ## Terminology
 
 [[def:Decentralized Web Node, Decentralized Web Nodes, DWN, Node, Nodes]]
-~ A decentralized personal and application data storage and message relay node, 
-as defined in the DIF Decentralized Web Node specification. Users may have multiple 
-Nodes that replicate their data between them.
+~ A decentralized personal and application data storage and message relay node.
+Users may have multiple Nodes that replicate their data between them via
+SMT-based set reconciliation.
 
 [[def:Decentralized Identifiers, Decentralized Identifier, DID]]
 ~ Unique ID URI string and PKI metadata document format for describing the
@@ -56,122 +54,162 @@ cryptographic keys and other fundamental PKI values linked to a unique,
 user-controlled, self-sovereign identifier in a target system (e.g., blockchain,
 distributed ledger).
 
+[[def:Tenant]]
+~ The DID that owns a [[ref:Decentralized Web Node]] instance. All messages
+stored in a DWN are scoped to a tenant. The tenant has full authority over the
+data in their node.
+
+[[def:Author]]
+~ The DID that signed a message. The author is extracted from the `kid` header
+of the message's authorization JWS signature, or from the grantor of a delegated
+grant when delegation is used.
+
+[[def:Recipient]]
+~ The target DID of a record, specified in the `recipient` field of a
+`RecordsWrite` descriptor. Used for authorization (recipients can read records
+addressed to them) and protocol-based access control.
+
+[[def:Record]]
+~ A data object stored in a [[ref:Decentralized Web Node]]. A record has a
+lifecycle of initial write, zero or more updates, and optional deletion.
+Records may be associated with a protocol and organized hierarchically via
+parent-child relationships.
+
+[[def:Record ID]]
+~ A deterministic identifier for a logical record, computed as the
+[Version 1 CID](https://docs.ipfs.io/concepts/content-addressing/#identifier-formats)
+of the DAG-CBOR encoded object `{ ...descriptor, author }` from the record's
+initial write. The Record ID remains stable across all updates and deletes of
+the same logical record.
+
+[[def:Entry ID]]
+~ The CID of a specific message's descriptor. Used to identify individual
+message versions within a record's lifecycle. When the Entry ID equals the
+Record ID, the message is the initial write.
+
+[[def:Context ID]]
+~ A hierarchical path that links protocol records in a parent-child chain.
+Computed as `rootRecordId/childRecordId/grandchildRecordId/...`. Only present
+on protocol records. Root records have a Context ID equal to their Record ID.
+
+[[def:Protocol]]
+~ A declarative rule set that defines data types, hierarchical structure,
+access control rules, size constraints, encryption requirements, and tag
+schemas for records within a [[ref:Decentralized Web Node]]. Protocols enable
+interoperability between applications that share the same protocol URI.
+
+[[def:Protocol Path]]
+~ A type path within a protocol's structure hierarchy (e.g., `thread/reply`).
+Computed by joining the type names from root to the current level with `/`
+separators. Used for authorization scoping, encryption key derivation, and
+permission grant targeting.
+
+[[def:Role]]
+~ A protocol-defined capability assigned to a DID via a role record (a record
+at a protocol path with `$role: true`). Roles grant the assigned DID specific
+actions (read, create, update, delete, etc.) within the protocol context.
+
+[[def:Permission Grant]]
+~ An authorization record that allows a grantee DID to perform specific
+operations on a DWN. Grants have a scope (interface, method, and optionally
+protocol/protocolPath/contextId), an expiration date, and optional conditions.
+Managed via the permissions protocol at `https://tbd.website/dwn/permissions`.
+
+[[def:Permission Scope]]
+~ The interface, method, and protocol bounds of a [[ref:Permission Grant]].
+Three variants exist: `ProtocolPermissionScope` (for Protocols interface),
+`MessagesPermissionScope` (for Messages interface), and
+`RecordsPermissionScope` (for Records interface, requires a protocol).
+
+[[def:Delegated Grant]]
+~ A [[ref:Permission Grant]] with `delegated: true` that allows the grantee to
+act on behalf of the grantor. When used, the message includes an
+`authorDelegatedGrant` property, and the author is extracted from the grantor
+of the delegated grant rather than the direct signer.
+
+[[def:Attestation]]
+~ An optional third-party JWS signature on a `RecordsWrite` message, separate
+from the authorization signature. Allows external parties to cryptographically
+attest to the content of a record without being the author.
+
+[[def:CID, Content Identifier]]
+~ A self-describing content-addressed identifier as defined by the IPLD
+specification. DWN uses Version 1 CIDs with DAG-CBOR codec and SHA-256
+multihash for message descriptors, and DAG-PB (UnixFS) for data CIDs.
+
+[[def:Initial Write]]
+~ The first `RecordsWrite` message for a record, identified by its Entry ID
+equaling the Record ID. The initial write is always retained even after
+updates or deletion, as it contains the immutable properties and encryption
+context needed for verification.
+
+[[def:EventStream]]
+~ A pub/sub system that powers real-time subscriptions in a
+[[ref:Decentralized Web Node]]. When configured, it enables `RecordsSubscribe`
+and `MessagesSubscribe` operations. Implementations that do not configure an
+EventStream return status `501` for subscribe requests.
+
 ## Topology
 
 <img src="images/topology.svg" style="display: block; margin: 0 auto; padding: 1em 0; width: 100%; max-width: 1000px;" />
 
 ## Technical Stack
 
-Decentralized Web Nodes are comprised of the following component layers, each of which is defined 
-in this specification to ensure multiple Decentralized Web Node implementations can be used together and operate 
-as a single logical unit for users.
+Decentralized Web Nodes are comprised of the following architectural layers:
 
-<style id="protocol-stack-styles">
-  #protocol-stack-styles + table {
-    display: table;
-    width: 400px;
-    border-radius: 4px;
-    box-shadow: 0 1px 3px -1px rgb(0 0 0 / 80%);
-    overflow: hidden;
-  }
-  #protocol-stack-styles + table tr, #protocol-stack-styles + table td {
-    border: none;
-  }
-  #protocol-stack-styles + table tr {
-    text-shadow: 0 1px 2px rgb(255 255 255 / 75%);
-  }
-  #protocol-stack-styles + table tr:nth-child(1) {
-    background: hsl(0deg 100% 87%);
-  }
-  #protocol-stack-styles + table tr:nth-child(2) {
-    background: hsl(0deg 100% 82%);
-  }
-  #protocol-stack-styles + table tr:nth-child(3) {
-    background: hsl(198deg 100% 87%);
-  }
-  #protocol-stack-styles + table tr:nth-child(4) {
-    background: hsl(198deg 100% 77%);
-  }
-  #protocol-stack-styles + table tr:nth-child(5) {
-    background: hsl(274deg 100% 91%);
-  }
-  #protocol-stack-styles + table tr:nth-child(6) {
-    background: hsl(274deg 100% 85%);
-  }
-  #protocol-stack-styles + table tr:nth-child(7) {
-    background: hsl(149deg 100% 86%);
-  }
-  #protocol-stack-styles + table tr:nth-child(8) {
-    background: hsl(149deg 100% 73%);
-  }
-</style>
-
-:----: |
-DID Authentication |
-Access & Authorization |
-Interface Definitions |
-Interface-Specific Processing |
-Object Format |
-Object Signing / Encryption |
-[IPLD Multiformats](https://multiformats.io/) |
+| Layer | Description |
+|-------|-------------|
+| **Transport** | HTTP and WebSocket endpoints for message delivery |
+| **Identity** | DID resolution (`did:dht`, `did:jwk`, `did:key`, `did:web`) |
+| **Signing** | JOSE (JWS with Ed25519, secp256k1, secp256r1) |
+| **Encryption** | ECIES-ES256K + AES-256-CTR, HKDF key derivation (4 schemes) |
+| **Interfaces** | Records (Write/Read/Query/Subscribe/Delete/Count), Protocols (Configure/Query), Messages (Read/Subscribe/Sync) |
+| **Authorization** | Owner, delegate, permission grant, protocol rules (priority cascade) |
+| **Message Processing** | JSON Schema validation, parse, authenticate, authorize, handle |
+| **Storage** | MessageStore, DataStore, StateIndex (SMT), ResumableTaskStore |
 
 
 ## Protocols
 
-Protocols are used to describe common rules that DWNs will follow when dealing with specific types and structures of data. Through [Protocol Definitions](#protocol-definitions) a DWN Owner can define how a protocol should behave.
+[[ref:Protocols]] are declarative rule sets that describe how DWNs handle specific types and structures of data. Through [Protocol Definitions](#protocol-definitions) a DWN Owner defines the types, hierarchy, access control, size constraints, encryption requirements, and tag schemas.
 
-The definition defines `types`, as well as their `structure` allowing for hierarchial relationships for data types, as well as roles, object capabilities, and enforced limitations such as data payload size.
-
-This will promote interoperability between users and apps, avoiding bespoke implementation details and interactivity often needed within traditional application development.
+This promotes interoperability between users and apps, avoiding bespoke implementation details often needed within traditional application development.
 
 <tab-panels selected-index="0">
 <nav>
   <button type="button">Simple Protocol</button>
   <button type="button">Protocol With Roles</button>
+  <button type="button">Protocol With Tags</button>
+  <button type="button">Encryption-Required Protocol</button>
 </nav>
 
 <section>
 
-In this example, a DWN owner can write images and metadata to their own DWN.
-Some of the rules the protocol enforces:
-1. Images must have the schema `https://example.com/schemas/image`.
-2. Images must have a dataFormat of `image/png`, `image/jpeg` or `image/gif`.
-3. Images cannot exceed a size of `500MB`.
-4. Image Metadata must have a parent Image.
-5. Image Metadata must have the schema `https://example.com/schemas/metadata`.
-6. Image Metadata must have a dataFormat of `application/json`.
-7. Image Metadata cannot exceed a size of `100KB`.
+In this example, a DWN owner can write images and metadata to their own DWN:
+1. Images can be `image/png`, `image/jpeg` or `image/gif`, max `500MB`.
+2. Image Metadata must be a child of an Image, max `100KB`.
 
 ::: example Simple Protocol - Image Storage
 
 ```json
 {
   "protocol": "https://example.com/protocol/image-storage",
+  "published": true,
   "types": {
     "image": {
       "schema": "https://example.com/schemas/image",
-      "dataFormats": [
-        "image/png",
-        "image/jpeg",
-        "image/gif"
-      ]
+      "dataFormats": ["image/png", "image/jpeg", "image/gif"]
     },
     "metadata": {
       "schema": "https://example.com/schemas/metadata",
-      "dataFormats": [
-        "application/json"
-      ]
+      "dataFormats": ["application/json"]
     }
   },
   "structure": {
     "image": {
-      "$size": {
-        "max": 500000000
-      },
+      "$size": { "max": 500000000 },
       "metadata": {
-        "$size": {
-          "max": 100000
-        }
+        "$size": { "max": 100000 }
       }
     }
   }
@@ -181,104 +219,138 @@ Some of the rules the protocol enforces:
 
 <section>
 
-In this example, we extend the simpler protocol with additional actors via roles.
-The protocol follows the same rules as the Image Storage protocol with the following additions:
-
-1. An Owner can assign a `viewer` role to an external actor.
-2. A Viewer must have the schema `https://example.com/schemas/viewer`.
-3. A Viewer must have the dataFormat of `application/json`.
-4. Only the DWN Owner can add a Viewer.
-5. A Viewer can `read` and `query` Images as well as Image Metadata.
-6. An Owner can assign a `writer` role to an external actor.
-7. A Writer must have the schema `https://example.com/schemas/writer`.
-8. A Writer must have the dataFormat of `application/json`.
-9. A Writer can `create` Images.
-10. A Writer can `delete` or `update` Images which they authored.
-11. The Author of an Image can `create` Image Metadata for that Image.
-12. The Author of an Image can `delete` or `update` the Image Metadata which they authored.
+Extends the Image Storage protocol with roles for collaborative access:
+1. Viewers can `read` and `query` images and metadata.
+2. Writers can `create` images and `update`/`delete` their own.
+3. The author of an image can manage its metadata.
 
 ::: example Protocol With Roles - Image Sharing
 
 ```json
 {
   "protocol": "https://example.com/protocol/image-sharing",
+  "published": true,
   "types": {
     "image": {
       "schema": "https://example.com/schemas/image",
-      "dataFormats": [
-        "image/png",
-        "image/jpeg",
-        "image/gif"
-      ]
+      "dataFormats": ["image/png", "image/jpeg", "image/gif"]
     },
     "metadata": {
       "schema": "https://example.com/schemas/metadata",
-      "dataFormats": [
-        "application/json"
-      ]
+      "dataFormats": ["application/json"]
     },
     "viewer": {
-      "schema": "https://example.com/schemas/viewer",
-      "dataFormats": [
-        "application/json"
-      ]
+      "dataFormats": ["application/json"]
     },
     "writer": {
-      "schema": "https://example.com/schemas/writer",
-      "dataFormats": [
-        "application/json"
-      ]
+      "dataFormats": ["application/json"]
     }
   },
   "structure": {
-    "viewer": {
-      "$role": true
-    },
-    "writer": {
-      "$role": true
-    },
+    "viewer": { "$role": true },
+    "writer": { "$role": true },
     "image": {
-      "$size": {
-        "max": 500000000
-      },
+      "$size": { "max": 500000000 },
       "$actions": [
-        {
-          "role": "viewer",
-          "can": [
-            "read",
-            "query"
-          ]
-        },
-        {
-          "role": "writer",
-          "can": [
-            "create",
-            "update",
-            "delete"
-          ]
-        }
+        { "role": "viewer", "can": ["read", "query"] },
+        { "role": "writer", "can": ["create"] },
+        { "who": "author", "of": "image", "can": ["update", "delete"] }
       ],
       "metadata": {
-        "$size": {
-          "max": 100000
+        "$size": { "max": 100000 },
+        "$actions": [
+          { "role": "viewer", "can": ["read", "query"] },
+          { "who": "author", "of": "image", "can": ["create", "update", "delete"] }
+        ]
+      }
+    }
+  }
+}
+```
+</section>
+
+<section>
+
+Demonstrates `$tags` for enforcing structured metadata on records:
+
+::: example Protocol With Tags - Task Management
+
+```json
+{
+  "protocol": "https://example.com/protocol/tasks",
+  "published": true,
+  "types": {
+    "task": {
+      "schema": "https://example.com/schemas/task",
+      "dataFormats": ["application/json"]
+    }
+  },
+  "structure": {
+    "task": {
+      "$tags": {
+        "$requiredTags": ["status"],
+        "$allowUndefinedTags": false,
+        "status": {
+          "type": "string",
+          "enum": ["todo", "in-progress", "done"]
+        },
+        "priority": {
+          "type": "number",
+          "minimum": 1,
+          "maximum": 5
+        }
+      },
+      "$actions": [
+        { "who": "anyone", "can": ["create"] },
+        { "who": "author", "of": "task", "can": ["update", "delete"] }
+      ]
+    }
+  }
+}
+```
+</section>
+
+<section>
+
+Demonstrates `encryptionRequired` on a protocol type to enforce record-level encryption:
+
+::: example Encryption-Required Protocol - Secure Messaging
+
+```json
+{
+  "protocol": "https://example.com/protocol/secure-chat",
+  "published": true,
+  "types": {
+    "thread": {
+      "dataFormats": ["application/json"]
+    },
+    "message": {
+      "schema": "https://example.com/schemas/message",
+      "dataFormats": ["application/json"],
+      "encryptionRequired": true
+    },
+    "participant": {
+      "dataFormats": ["application/json"]
+    }
+  },
+  "structure": {
+    "thread": {
+      "$actions": [
+        { "who": "anyone", "can": ["create"] }
+      ],
+      "participant": {
+        "$role": true,
+        "$actions": [
+          { "who": "author", "of": "thread", "can": ["create", "delete"] }
+        ]
+      },
+      "message": {
+        "$encryption": {
+          "rootKeyId": "did:example:alice#key-1",
+          "publicKeyJwk": {}
         },
         "$actions": [
-          {
-            "role": "viewer",
-            "can": [
-              "read",
-              "query"
-            ]
-          },
-          {
-            "who": "author",
-            "of": "image",
-            "can": [
-              "create",
-              "update",
-              "delete"
-            ]
-          }
+          { "role": "thread/participant", "can": ["create", "read", "query"] }
         ]
       }
     }
@@ -291,7 +363,7 @@ The protocol follows the same rules as the Image Storage protocol with the follo
 
 ## Service Endpoints
 
-The following DID Document Service Endpoint entries ****MUST**** be present in the DID Document of a target DID for resolution to properly locate the URI for addressing a DID owner's Decentralized Web Nodes:
+The following DID Document Service Endpoint entry ****MUST**** be present in the DID Document of a target DID for resolution to properly locate the URI for addressing a DID owner's [[ref:Decentralized Web Nodes]]:
 
 ```json
 {
@@ -299,405 +371,280 @@ The following DID Document Service Endpoint entries ****MUST**** be present in t
   "service": [{
     "id": "#dwn",
     "type": "DecentralizedWebNode",
-    "enc": [
-      "#dwn-enc"
-    ],
-    "sig": [
-      "#dwn-sig"
-    ],
     "serviceEndpoint": [
-      "did:example:host",
-      "https://dwn.example.com"
+      "https://dwn.example.com",
+      "https://dwn-backup.example.com"
     ]
   }]
 }
 ```
 
-- Service Endpoints ****MUST**** contain an `id` property and it ****MUST**** be set to `#dwn`.
-- Service Endpoints ****MUST**** contain a `type` property and it ****MUST**** be set to `DecentralizedWebNode`.
-- Service Endpoints ****MUST**** contain a `serviceEndpoint` property and it ****MUST**** be set to one of the following:
-  - a `string` value which represents the `URL` associated with the `DWN`
-  - an array of `string` values, each of which represents the `URL` associated with a `DWN`
-- If a Service Endpoint `URL` is a `DID`, it ****MUST NOT**** not be followed more than 1 level deep when resolving.
-- Service Endpoints ****MUST**** contain an `enc` property which ****MUST**** be a `string` value or an array of `string` values, each of which represents a `keyId` associated with `encrypting` data.
-- Service Endpoints ****MUST**** contain a `sig` property which ****MUST**** be a `string` value or an array of `string` values, each of which represents a `keyId` associated with `signing` data.
+- The service entry ****MUST**** have an `id` property with a fragment value of `#dwn`.
+- The service entry ****MUST**** have a `type` property set to `DecentralizedWebNode`.
+- The service entry ****MUST**** have a `serviceEndpoint` property set to one of the following:
+  - A `string` value representing the URL of the DWN.
+  - An array of `string` values, each representing the URL of a DWN instance. Multiple endpoints indicate replicated nodes that sync to the same state.
+- Service endpoint URLs ****MUST**** use HTTPS.
+
+The DWN server serves both HTTP and WebSocket endpoints at the service endpoint URL:
+- **HTTP**: Used for request-response message processing (writes, reads, queries, etc.).
+- **WebSocket**: Used for real-time subscriptions and event streaming.
+
+Encryption and signing keys are resolved from the DID document's verification methods, not from the service endpoint entry.
 
 
 ## Messages
 
-::: warning
-All references to this section are out of date and will need to be updated.
-:::
+All [[ref:Decentralized Web Node]] operations are performed by processing individual messages. Each message is a JSON object containing a descriptor, optional authorization, and optional data. Messages are processed one at a time via `processMessage(tenant, message, options?)`.
 
-All Decentralized Web Node messaging is transacted via Messages JSON objects. These objects contain message execution parameters, authorization material, authorization signatures, and signing/encryption information. For various purposes Messages rely on IPLD CIDs and DAG APIs.
+All CIDs referenced in this specification are [Version 1 CIDs](https://docs.ipfs.io/concepts/content-addressing/#identifier-formats) using the [DAG-CBOR](https://github.com/ipld/specs/blob/master/block-layer/codecs/dag-cbor.md) codec and SHA-256 multihash, unless otherwise specified.
+
+### Generic Message Structure
 
 ```json
-{  // Request Object
-  "messages": [  // Message Objects
-    {
-      "recordId": GENERATED_CID_STRING,
-      "descriptor": {
-        "interface": INTERFACE_STRING,
-        "method": METHOD_STRING,
-        "dataCid": DATA_CID_STRING,
-        "dataFormat": DATA_FORMAT_STRING,
-      }
-    },
-    {...}
-  ]
+{
+  "descriptor": {
+    "interface": "Records",
+    "method": "Write",
+    "messageTimestamp": "2024-01-15T10:30:00.000000Z",
+    ...
+  },
+  "authorization": { ... },
+  "encodedData": "base64url-encoded-string"
 }
 ```
 
-Messages objects ****MUST**** be composed as follows:
+- Message objects ****MUST**** contain a `descriptor` property, and its value ****MUST**** be a JSON object composed as follows:
+  - The object ****MUST**** contain an `interface` property, and its value ****MUST**** be one of: `Records`, `Protocols`, or `Messages`.
+  - The object ****MUST**** contain a `method` property, and its value ****MUST**** be one of: `Configure`, `Count`, `Delete`, `Query`, `Read`, `Subscribe`, `Sync`, or `Write`.
+  - The object ****MUST**** contain a `messageTimestamp` property, and its value ****MUST**** be an [[spec:rfc3339]] ISO 8601 timestamp representing when the message was created.
+  - Individual interface methods define additional properties in the [Interfaces](#interfaces) section.
 
-In order to enable data replication features for a [[ref: Decentralized Web Node]], all Messages MUST be committed to an IPLD DAG in a tree allocated to the DID of the owner after all subtrees are composed and committed. The top-level of Message objects MUST be committed as a [DAG CBOR](https://github.com/ipld/specs/blob/master/block-layer/codecs/dag-cbor.md) encoded object.
+- Message objects ****MAY**** contain an `authorization` property. If present, its value ****MUST**** be an [Authorization Model](#message-authorization) object. Messages that require authorization (writes, deletes, configures, etc.) ****MUST**** include this property. Some read and query operations on published records may omit it.
 
-- Message objects ****MUST**** contain a `recordId` property, and its value ****MUST**** be the stringified [Version 1 CID](https://docs.ipfs.io/concepts/content-addressing/#identifier-formats) of the initial entry for the logical record in question, generated by running the the following [_Record ID Generation Process_](#recordid-generation){id=recordid-generation} on the initial record entry:
-  1. Create a JSON object of the following composition:
-      - The `recordId` CID generation object ****MUST**** contain a `descriptorCid` property, and its value ****MUST**** be the stringified [Version 1 CID](https://docs.ipfs.io/concepts/content-addressing/#identifier-formats) of the [DAG CBOR](https://github.com/ipld/specs/blob/master/block-layer/codecs/dag-cbor.md) encoded `descriptor` object.
-  2. [DAG CBOR](https://github.com/ipld/specs/blob/master/block-layer/codecs/dag-cbor.md) encode the composed object.
-  3. Generate a [Version 1 CID](https://docs.ipfs.io/concepts/content-addressing/#identifier-formats) from the [DAG CBOR](https://github.com/ipld/specs/blob/master/block-layer/codecs/dag-cbor.md) encoded object and output it in its stringified form.
-- Message objects ****MAY**** contain a `data` property, and if present its value ****MUST**** be a `base64Url` encoded string of the Message's data.
-- Message objects ****MUST**** contain a `descriptor` property, and its value ****MUST**** be an object composed as follows:
-  - The object ****MUST**** contain an `interface` property, and its value ****MUST**** be a string that matches a Decentralized Web Node Interface.
-  - The object ****MUST**** contain a `method` property, and its value ****MUST**** be a string that matches a Decentralized Web Node Interface method.
-  - If the [Message](#messages) has data associated with it, passed directly via the `data` property of the [Message](#messages) or an external channel (e.g. IPFS fetch), the `descriptor` object ****MUST**** contain a `dataCid` property, and its value ****MUST**** be the stringified [Version 1 CID](https://docs.ipfs.io/concepts/content-addressing/#identifier-formats) of the [DAG PB](https://github.com/ipld/specs/blob/master/block-layer/codecs/dag-pb.md) encoded data.
-  - If the [Message](#messages) has data associated with it, passed directly via the `data` property of the [Message](#messages) object or through a channel external to the message object, the `descriptor` object ****MUST**** contain a `dataFormat` property, and its value ****MUST**** be a string that corresponds with a registered [IANA Media Type](https://www.iana.org/assignments/media-types/media-types.xhtml) data format (the most common being plain JSON, which is indicated by setting the value of the `dataFormat` property to `application/json`), or one of the following format strings pending registration:
-    - `application/vc+jwt` - the data is a JSON Web Token (JWT) [[spec:rfc7519]] formatted variant of a [W3C Verifiable Credential](https://www.w3.org/TR/vc-data-model/#json-web-token).
-    - `application/vc+ldp` - the data is a JSON-LD formatted [W3C Verifiable Credential](https://www.w3.org/TR/vc-data-model).
+- Message objects ****MAY**** contain an `encodedData` property. If present, its value ****MUST**** be a `base64url` encoded string of the message's data. This property is used as a small data optimization: when the data payload is **30,000 bytes or fewer**, it ****MAY**** be included inline via `encodedData` rather than being stored separately in the data store. The `encodedData` property is a runtime optimization — it is stripped before CID computation.
 
 ::: note
-Individual Interface methods may describe additional properties that the `descriptor` object ****MUST**** or ****MAY**** contain, which are detailed in the [Interfaces](#interfaces) section of the specification.
+Messages with data payloads **larger than 30,000 bytes** ****MUST**** provide the data via an external data stream rather than inline `encodedData`. The data CID is computed using DAG-PB (UnixFS) encoding.
 :::
+
+### Record ID Generation {#recordid-generation}
+
+The [[ref:Record ID]] for a logical record is deterministically generated from the initial `RecordsWrite` message as follows:
+
+1. Construct a JSON object containing all properties of the initial write's `descriptor` plus an `author` property set to the DID of the message author.
+2. [DAG-CBOR](https://github.com/ipld/specs/blob/master/block-layer/codecs/dag-cbor.md) encode the composed object.
+3. Generate a [Version 1 CID](https://docs.ipfs.io/concepts/content-addressing/#identifier-formats) from the DAG-CBOR encoded object using SHA-256.
+4. The stringified CID is the Record ID.
+
+A message is the [[ref:Initial Write]] for a record when its [[ref:Entry ID]] (CID of the descriptor alone) equals its [[ref:Record ID]].
+
+### Interfaces and Methods
+
+The following table lists all supported interface-method combinations:
+
+| Interface   | Method      | Description |
+|-------------|-------------|-------------|
+| `Records`   | `Write`     | Create or update a record |
+| `Records`   | `Read`      | Read a single record by filter |
+| `Records`   | `Query`     | Query for records matching filters |
+| `Records`   | `Subscribe` | Subscribe to real-time record events |
+| `Records`   | `Delete`    | Delete a record (tombstone) |
+| `Records`   | `Count`     | Count records matching filters |
+| `Protocols` | `Configure` | Install or update a protocol definition |
+| `Protocols` | `Query`     | Query installed protocols |
+| `Messages`  | `Read`      | Read any message by its CID |
+| `Messages`  | `Subscribe` | Subscribe to all message events |
+| `Messages`  | `Sync`      | SMT-based set reconciliation for sync |
 
 ### Message Authorization
 
-Some messages may require authorization material for processing them in accordance with the permissions a [[ref: Decentralized Web Node]] owner has specified. If a message requires authorization it ****MUST**** include an `authorization` property with a value that is a [[spec:rfc7515]] General JSON Web Signature (JWS), constructed as follows:
+Messages that require authorization ****MUST**** include an `authorization` property. The authorization model supports multiple layers of signing to handle owner signatures, delegated grants, and standard author signatures.
+
+#### Authorization Model
+
+The `authorization` property, when present, ****MUST**** be an object composed as follows:
 
 ```json
-{  // Request Object
-  "messages": [  // Message Objects
-      "data": "bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi",
-      "recordId": "b65b7r8n7bewv5w6eb7r8n7t78yj7hbevsv567n8r77bv65b7e6vwvd67b6",
-      "descriptor": {
-        "interface": "Records",
-        "method": "Write",
-        "schema": "https://schema.org/SocialMediaPosting",
-        "dataCid": CID(data),
-        "dateCreated": 123456789,
-        "dataFormat": "application/json"
-      },
-      "attestation": {
-        "payload": "89f5hw458fhw958fq094j9jdq0943j58jfq09j49j40f5qj30jf",
-        "signatures": [{
-          "protected": "4d093qj5h3f9j204fq8h5398hf9j24f5q9h83402048h453q",
-          "signature": "49jq984h97qh3a49j98cq5h38j09jq9853h409jjq09h5q9j4"
-        }]
-      },
-      "authorization": {
-        "payload": "bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi",
-        "signatures": [{
-          "protected": "f454w56e57r68jrhe56gw45gw35w65w4f5i54c85j84wh5jj8h5",
-          "signature": "5678nr67e56g45wf546786n9t78r67e45657bern797t8r6e5"
-        }]
-      }
+{
+  "authorization": {
+    "signature": {
+      "payload": "<base64url>",
+      "signatures": [{
+        "protected": "<base64url>",
+        "signature": "<base64url>"
+      }]
     },
-    {...}
-  ]
-}
-```
-
-- The JWS ****MUST**** include a `protected` property, and its value ****must**** be an object composed of the following values:
-  - The object ****MUST**** include an `alg` property, and its value ****MUST**** be the string representing the algorithm used to verify the signature (as defined by the [[spec:rfc7515]] JSON Web Signature specification).
-  - The object ****MUST**** include a `kid` property, and its value ****MUST**** be a [DID URL](https://w3c.github.io/did-core/#example-a-unique-verification-method-in-a-did-document) string identifying the key to be used in verifying the signature.
-- The JWS ****MUST**** include a `payload` property, and its value ****must**** be an object composed of the following values:
-  - The object ****MUST**** include a `descriptorCid` property, and its value ****MUST**** be the stringified [Version 1 CID](https://docs.ipfs.io/concepts/content-addressing/#identifier-formats) of the [DAG CBOR](https://github.com/ipld/specs/blob/master/block-layer/codecs/dag-cbor.md) encoded `descriptor` object.
-  - The object ****MAY**** include a `permissionsGrantCid` property, and its value ****MUST**** be the stringified [Version 1 CID](https://docs.ipfs.io/concepts/content-addressing/#identifier-formats) of the [DAG CBOR](https://github.com/ipld/specs/blob/master/block-layer/codecs/dag-cbor.md) encoded  [Permission Grant](#grant) being invoked.
-  - If attestation of an object is permitted, the `payload` ****MAY**** include an `attestationCid` property, and its value ****MUST**** be the stringified [Version 1 CID](https://docs.ipfs.io/concepts/content-addressing/#identifier-formats) of the [DAG CBOR](https://github.com/ipld/specs/blob/master/block-layer/codecs/dag-cbor.md) encoded `attestation` string.
-
-### Raw Data
-
-If there is no need or desire to sign or encrypt the content of a message (i.e. public repudiable data), the message `descriptor` object is the only property required in a [Message](#messages) (with any method-specific properties required). An optional `data` property may be passed at the [Message](#messages) level that contains the data associated with the message (when data is desired or required to be present for a given method invocation).
-
-```json
-{ // Message
-  "data": BASE64URL_STRING,
-  "recordId": "b65b7r8n7bewv5w6eb7r8n7t78yj7hbevsv567n8r77bv65b7e6vwvd67b6",
-  "descriptor": {
-    "interface": "Records",
-    "method": "Write",
-    "schema": "https://schema.org/InviteAction",
-    "dataCid": CID(data),
-    "dateCreated": 123456789,
-    "dataFormat": "application/json"
+    "ownerSignature": { ... },
+    "authorDelegatedGrant": { ... },
+    "ownerDelegatedGrant": { ... }
   }
 }
 ```
 
-### Signed Data
+- The object ****MUST**** contain a `signature` property, and its value ****MUST**** be a [[spec:rfc7515]] General JSON Web Signature (JWS). This is the [[ref:Author]]'s signature.
+- The object ****MAY**** contain an `ownerSignature` property. If present, its value ****MUST**** be a General JWS signed by the DWN [[ref:Tenant]]. This is used when the owner co-signs a record for retention in their DWN (e.g., storing a record authored by another DID).
+- The object ****MAY**** contain an `authorDelegatedGrant` property. If present, its value ****MUST**** be a complete `RecordsWrite` message representing the [[ref:Delegated Grant]] being invoked. When present, the [[ref:Author]] is extracted from the grantor of the delegated grant, not from the direct signer.
+- The object ****MAY**** contain an `ownerDelegatedGrant` property. If present, its value ****MUST**** be a complete `RecordsWrite` message representing a delegated grant for owner-level operations.
 
-If the object is to be attested by a signer (e.g the Node owner via signature with their DID key), the object ****MUST**** contain the following additional properties to produce a [[spec:rfc7515]] General JSON Web Signature (JWS):
+#### JWS Signature Structure
 
-```json
-{ // Message
-  "recordId": "b65b7r8n7bewv5w6eb7r8n7t78yj7hbevsv567n8r77bv65b7e6vwvd67b6",
-  "descriptor": {
-    "interface": "Records",
-    "method": "Write",
-    "schema": "https://schema.org/InviteAction",
-    "dataCid": CID(data),
-    "dateCreated": 123456789,
-    "dataFormat": "application/json"
-  },
-  "attestation": {
-    "payload": "89f5hw458fhw958fq094j9jdq0943j58jfq09j49j40f5qj30jf",
-    "signatures": [{
-      "protected": "4d093qj5h3f9j204fq8h5398hf9j24f5q9h83402048h453q",
-      "signature": "49jq984h97qh3a49j98cq5h38j09jq9853h409jjq09h5q9j4"
-    }]
-  }
-  ...
-}
-```
+Each JWS (General JSON Web Signature) in the authorization model ****MUST**** conform to [[spec:rfc7515]] and be composed as follows:
 
-The message generating party ****MUST**** construct the signed message object as follows:
+- The JWS ****MUST**** include a `protected` header containing:
+  - An `alg` property with the signing algorithm (e.g., `EdDSA`, `ES256K`, `ES256`).
+  - A `kid` property with a [DID URL](https://w3c.github.io/did-core/#example-a-unique-verification-method-in-a-did-document) identifying the verification key.
+- The JWS ****MUST**** include a `payload` property with a base64url-encoded JSON object (the Signature Payload).
 
-1. The [Message](#messages) object ****MUST**** contain an `attestation` property, and its value ****MUST**** be a General object representation of a [[spec:rfc7515]] JSON Web Signature composed as follows: 
-    - The object ****must**** include a `payload` property, and its value ****must**** be the stringified [Version 1 CID](https://docs.ipfs.io/concepts/content-addressing/#identifier-formats) of the [DAG CBOR](https://github.com/ipld/specs/blob/master/block-layer/codecs/dag-cbor.md) encoded `descriptor` object, whose composition is defined in the [Message Descriptor](#message-descriptors) section of this specification.
-    - The object ****MUST**** include a `protected` property, and its value ****must**** be an object composed of the following values:
-        - The object ****MUST**** include an `alg` property, and its value ****MUST**** be the string representing the algorithm used to verify the signature (as defined by the [[spec:rfc7515]] JSON Web Signature specification).
-        - The object ****MUST**** include a `kid` property, and its value ****MUST**** be a [DID URL](https://w3c.github.io/did-core/#example-a-unique-verification-method-in-a-did-document) string identifying the key to be used in verifying the signature.
-    - The object ****MUST**** include a `signature` property, and its value ****must**** be a signature string produced by signing the `protected` and `payload` values, in accordance with the [[spec:rfc7515]] JSON Web Signature specification.
+#### Signature Payload
+
+The signature payload is a JSON object that binds the authorization to the message descriptor and optionally references grants, delegation, and roles:
+
+- The object ****MUST**** contain a `descriptorCid` property — the stringified CID of the DAG-CBOR encoded `descriptor` object.
+- The object ****MAY**** contain a `permissionGrantId` property — the `recordId` of the [[ref:Permission Grant]] being invoked.
+- The object ****MAY**** contain a `delegatedGrantId` property — the `recordId` of the [[ref:Delegated Grant]] being used.
+- The object ****MAY**** contain a `protocolRole` property — the [[ref:Protocol Path]] of the [[ref:Role]] being invoked for protocol-based authorization.
+
+For `RecordsWrite` messages, the signature payload ****MUST**** additionally contain:
+- A `recordId` property — the [[ref:Record ID]] of the record.
+- A `contextId` property (if the record is part of a protocol).
+- An `attestationCid` property (if the message includes an attestation).
+- An `encryptionCid` property (if the message includes encryption).
+
+#### Authorization Priority Cascade
+
+When processing a message, the implementation ****MUST**** evaluate authorization in the following priority order. The first matching condition grants authorization:
+
+1. **Owner Signature** — If the message includes an `ownerSignature` and the signer matches the [[ref:Tenant]], the message is authorized.
+2. **Owner Delegate** — If the message includes an `ownerDelegatedGrant`, validate the delegated grant and authorize if valid.
+3. **Author is Tenant** — If the [[ref:Author]] of the message matches the [[ref:Tenant]] DID, the message is authorized.
+4. **Permission Grant** — If the message includes a `permissionGrantId`, validate the referenced [[ref:Permission Grant]] (check grantor/grantee, active date range, revocation status, scope match).
+5. **Protocol Authorization** — If the record belongs to a protocol, check the protocol's `$actions` rules for matching `who`/`role` authorization.
+6. **Deny** — If none of the above conditions are met, the message ****MUST**** be rejected with status `401`.
+
+::: note
+Some operations allow anonymous access without authorization. `RecordsRead` and `RecordsQuery` for published records, and `ProtocolsQuery` for published protocols, do not require an `authorization` property.
+:::
+
+#### Attestation
+
+Attestation is an optional feature available only on `RecordsWrite` messages that provides third-party signatures on the content, separate from the author's authorization signature.
+
+- If present, the `attestation` property ****MUST**** be a [[spec:rfc7515]] General JWS.
+- The attestation payload is the `descriptorCid` of the message.
+- Attestation does not grant authorization — it is a content endorsement.
+- Multiple attestation signatures are supported via the JWS `signatures` array.
 
 ### Response Objects
 
-Responses from Interface method invocations are JSON objects that ****MUST**** be constructed as follows:
+Each message processed by a [[ref:Decentralized Web Node]] produces a single response object. Messages are processed individually, not batched.
 
-1. The object ****MAY**** have a `status` property if an error is produced from a general request-related issue, and if present its value ****MUST**** be an object composed of the following properties:
-    - The status object ****MUST**** have a `code` property, and its value ****MUST**** be an integer set to the [HTTP Status Code](https://developer.mozilla.org/en-US/docs/Web/HTTP/Status) appropriate for the status of the response.
-    - The status object ****MAY**** have a `detail` property, and if present its value ****MUST**** be a string that describes a terse summary of the status. It is ****recommended**** that the implementer set the message text to the standard title of the HTTP Status Code, when a title/message has already been defined for that code.
-2. The object ****MAY**** have a `replies` property, and if present its value ****MUST**** be an array containing *Message Result Objects*{#message-results-objects} for all messages that were included in the initiating request object. The *Message Result Objects* ****MUST**** be put in the index order that matches the index of each result's corresponding request message. *Message Result Objects* are constructed as follows:
-    1. The object ****MUST**** have a `status` property, and its value ****MUST**** be an object composed of the following properties:
-        - The status object ****MUST**** have a `code` property, and its value ****MUST**** be an integer set to the [HTTP Status Code](https://developer.mozilla.org/en-US/docs/Web/HTTP/Status) appropriate for the status of the response.
-        - The status object ****MAY**** have a `detail` property, and if present its value ****MUST**** be a string that describes a terse summary of the status. It is ****recommended**** that the implementer set the message text to the standard title of the HTTP Status Code, when a title/message has already been defined for that code.
-    2. The object ****MAY**** have a `entries` property if the message request was successful. If present, its value ****MUST**** be the resulting message entries returned from the invocation of the corresponding message.
+Every response object ****MUST**** contain a `status` property composed as follows:
 
-#### Request-Level Status Coding
+- The `status` object ****MUST**** have a `code` property — an integer set to the appropriate [HTTP Status Code](https://developer.mozilla.org/en-US/docs/Web/HTTP/Status).
+- The `status` object ****MUST**** have a `detail` property — a string describing a terse summary of the status.
 
-If any of the scenarios described in this section are encountered during general message processing, the implementation ****must**** include a request-level `status` property, and its value must be an object as defined below.
+#### Reply Types
 
-**Target DID not found**
+Different interface methods return different response shapes. All share the `status` property.
 
-If the DID targeted by a request object is not found within the Decentralized Web Node, the implementation ****MUST**** produce a request-level `status` with the code `404`, and ****SHOULD**** use `Target DID not found within the Decentralized Web Node` as the status `detail` value.
-
-*Response Example:*
-
-::: example Target DID is not found
+**Generic Reply** — Used for writes, deletes, and configures:
 ```json
 {
-  "status": {
-    "code": 404,
-    "detail": "Target DID not found within the Decentralized Web Node"
+  "status": { "code": 202, "detail": "Accepted" }
+}
+```
+
+**Query Reply** — Used for `RecordsQuery` and `ProtocolsQuery`:
+```json
+{
+  "status": { "code": 200, "detail": "OK" },
+  "entries": [ ... ],
+  "cursor": { ... }
+}
+```
+- The `entries` property contains the matching message entries. If no results are found, `entries` ****MUST**** be an empty array.
+- The `cursor` property, if present, provides a pagination cursor for fetching the next page.
+
+**Read Reply** — Used for `RecordsRead`:
+
+For a live record:
+```json
+{
+  "status": { "code": 200, "detail": "OK" },
+  "entry": {
+    "recordsWrite": { ... },
+    "data": "<ReadableStream>"
   }
 }
 ```
-:::
 
-**General request-level processing errors**
-
-If a general request-level error in processing occurs that is not covered by one of the specific status cases above and prevent the implementation from correctly evaluating the request, the implementation ****MUST**** produce a request-level `status` with the code `500`, and ****SHOULD**** use `The request cannot not be processed` as the status `detail` value.
-
-*Response Example:*
-
-::: example General request processing error
+For a deleted record:
 ```json
 {
-  "status": {
-    "code": 500,
-    "detail": "The request could not be processed correctly"
+  "status": { "code": 404, "detail": "Not Found" },
+  "entry": {
+    "recordsDelete": { ... },
+    "initialWrite": { ... }
   }
 }
 ```
-:::
 
-#### Message-Level Status Coding
-
-If any of the scenarios described in this section are encountered during the processing of an individual message, the implementation ****must**** include a message-level `status` property, and its value must be an object as defined below.
-
-**Message succeeded for query/read-type interface that expects results**
-
-If a message is processed correctly and a set of result `entries` is expected, the implementation ****MUST**** include a message-level `status` object with its `code` property set to `200`, and ****SHOULD**** use `The message was successfully processed` as the status `detail` value.
-
-::: note
-If no results are found, the `status` remains `200`, and the implementation ****MUST**** return an empty `entries` array.
-:::
-
-*Request Example:*
-
-```json
-{  // Request Object
-  "messages": [  // Message Objects
-    {
-      "descriptor": {
-        "interface": "Records",
-        "method": "Query",
-        "schema": "https://schema.org/SocialMediaPosting"
-      }
-    },
-    ...
-  ]
-}
-```
-
-*Response Example:*
-
-::: example Example response object
+**Messages Read Reply** — Used for `MessagesRead`:
 ```json
 {
-  "replies": [
-    {
-      "status": { "code": 200, "detail": "OK" },
-      "entries": [...]
-    }
-  ]
+  "status": { "code": 200, "detail": "OK" },
+  "entry": {
+    "messageCid": "bafy...",
+    "message": { ... },
+    "data": "<ReadableStream>"
+  }
 }
 ```
-:::
+- The `data` property is only present if the message is a `RecordsWrite`.
 
-**Improperly constructed message**
-
-If a message is malformed or constructed with invalid properties/values, the implementation ****MUST**** include a message-level `status` object with its `code` property set to `400`, and ****SHOULD**** use `The message was malformed or improperly constructed` as the status `detail` value.
-
-*Request Example:*
-
-```json
-{  // Request Object
-  "messages": [  // Message Objects
-    {
-      "descriptorization": {
-        "interface": "Records",
-        "method": "Query",
-        "schemata": "https://schema.org/SocialMediaPosting"
-      }
-    }
-  ]
-}
-```
-
-*Response Example:*
-
-::: example Example response object
+**Subscribe Reply** — Used for `RecordsSubscribe` and `MessagesSubscribe`:
 ```json
 {
-  "replies": [
-    {
-      "status": { "code": 400, "detail": "The message was malformed or improperly constructed" }
-    }
-  ]
-}
-```
-:::
-
-**Message failed authorization requirements**
-
-If a message fails to meet authorization requirements during processing, the implementation ****MUST**** include a message-level `status` object with its `code` property set to `401`, and ****SHOULD**** use `The message failed authorization requirements` as the status `detail` value.
-
-*Request Example:*
-
-```json
-{  // Request Object
-  "messages": [  // Message Objects
-    { // Message
-      "descriptor": {
-        "interface": "Records",
-        "method": "Write",
-        "recordId": "b6464162-84af-4aab-aff5-f1f8438dfc1e",
-        "dataCid": CID(data),
-        "dateCreated": 123456789,
-        "schema": "https://schema.org/SocialMediaPosting",
-        "dataFormat": "application/json"
-      }
-
-      ^  `authorization` PROPERTY MISSING
-    }
-  ]
+  "status": { "code": 200, "detail": "OK" },
+  "subscription": {
+    "id": "<subscription-id>",
+    "close": "<function>"
+  }
 }
 ```
 
-*Response Example:*
-
-::: example Example response object
+**Count Reply** — Used for `RecordsCount`:
 ```json
 {
-  "replies": [
-    {
-      "status": { "code": 401, "detail": "OK" }
-    }
-  ]
-}
-```
-:::
-
-**Interface is not implemented**
-
-If a message attempts to invoke an interface `method` that is not the implementation does not support, the implementation ****MUST**** include a message-level `status` object with its `code` property set to `501`, and ****SHOULD**** use `The interface method is not implemented` as the status `detail` value.
-
-*Request Example:*
-
-```json
-{  // Request Object
-  "messages": [  // Message Objects
-    { // Message
-      "descriptor": {
-        "interface": "Records",
-        "method": "Write",
-        "recordId": "b6464162-84af-4aab-aff5-f1f8438dfc1e",
-        "dataCid": CID(data),
-        "schema": "https://schema.org/LikeAction",
-        "dataFormat": "application/json"
-      }
-    }
-  ]
+  "status": { "code": 200, "detail": "OK" },
+  "count": 42
 }
 ```
 
-*Response Example:*
-
-::: example Example response object
+**Messages Sync Reply** — Used for `MessagesSync`:
 ```json
 {
-  "replies": [
-    {
-      "status": {
-        "code": 501,
-        "detail": "The interface method is not implemented"
-      }
-    }
-  ]
+  "status": { "code": 200, "detail": "OK" },
+  "root": "<hex-hash>",
+  "hash": "<hex-hash>",
+  "entries": ["bafy...", "bafy..."]
 }
 ```
-:::
+- Which fields are present depends on the sync `action` (see [MessagesSync](#messagessync)).
 
-**Resource consumption limit exceeded**
+#### Status Codes
 
-If the DWeb Node instance receiving the request has determined that the rate of resource consumption has exceeded its tolerances and cannot process the request, the instance ****MUST**** respond with the following status entry:
-
-*Response Example:*
-
-::: example Example response object
-```json
-{
-  "replies": [
-    {
-      "status": {
-        "code": 429,
-        "detail": "Resource consumption has exceeded tolerances"
-      }
-    }
-  ]
-}
-```
-:::
+| Code | Meaning | Used By |
+|------|---------|---------|
+| **200** | OK — successful read, query, subscribe, count, or sync | Read, Query, Subscribe, Count, Sync |
+| **202** | Accepted — message stored successfully | Write, Delete, Configure |
+| **204** | No Content — initial write accepted without data stream | Write (initial write with no data) |
+| **400** | Bad Request — malformed or invalid message | All |
+| **401** | Unauthorized — failed authorization | All |
+| **404** | Not Found — record or message not found | Read, Delete |
+| **409** | Conflict — incoming message is not the newest | Write, Delete |
+| **501** | Not Implemented — interface method or required feature (e.g., EventStream) not available | Subscribe |
 
 ## Interfaces
 
@@ -711,661 +658,668 @@ experience for users.
 
 #### `RecordsRead`
 
-`RecordsRead` messages are JSON objects that include general [Message Descriptor](#message-descriptors) properties and the following additional properties, which ****MUST**** be composed as follows:
+`RecordsRead` messages read a single record from a [[ref:Decentralized Web Node]] using a filter object (the same filter format as `RecordsQuery`).
 
-- The message object ****MUST**** contain a `descriptor` property, and its value ****MUST**** be a JSON object composed as follows:
-  - The object ****MUST**** contain an `interface` property, and its value ****MUST**** be the string `Records`.
-  - The object ****MUST**** contain a `method` property, and its value ****MUST**** be the string `Read`.
-  - The object ****MUST**** contain a `messageTimestamp` property, and its value
-    ****MUST**** be of type string property, and its value ****MUST**** be an
-    [[spec:rfc3339]] ISO 8601 timestamp that ****MUST**** be set and interpreted
-    as the time the `RecordsRead` record itself was created by the requester.
-  - The object ****MUST**** contain a `recordId` property, and its value ****MUST**** be the `recordId` of the logical record with which the entry corresponds.
+##### Descriptor
 
-A reference of the json schema can be found in the
-[schemas](https://github.com/decentralized-identity/decentralized-web-node/blob/main/schemas/json-schemas/records/records-read.json)
-directory of the specification.
+- The message object ****MUST**** contain a `descriptor` property composed as follows:
+  - `interface` — ****MUST**** be `"Records"`.
+  - `method` — ****MUST**** be `"Read"`.
+  - `messageTimestamp` — ****MUST**** be an [[spec:rfc3339]] timestamp.
+  - `filter` — ****MUST**** be a `RecordsFilter` object (see [RecordsQuery Filters](#recordsquery)). Typically filtered by `recordId`.
+  - `permissionGrantId` — ****MAY**** be present.
+- The message ****MAY**** contain an `authorization` property. Published records can be read anonymously without authorization.
 
-<tab-panels selected-index="0">
-<nav>
-  <button type="button">Simple Records Read Example</button>
-  <button type="button">Sample JSON Schema</button>
-</nav>
-
-<section>
-
-::: example Records Read - Minimal Example
-
+::: example RecordsRead - Read by Record ID
 ```json
 {
-	"descriptor": {
-		"recordId": "b65b7r8n7bewv5w6eb7r8n7t78yj7hbevsv567n8r77bv65b7e6vwvd67b6",
-		"messageTimestamp": "2002-10-02T10:00:00-05:00Z",
-		"method": "Read",
-		"interface": "Records"
-	}
-}
-```
-</section>
-
-<section>
-
-::: example Records Read - JSON Schema
-
-```json
-{
-  "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "https://identity.foundation/dwn/json-schemas/records-read.json",
-  "type": "object",
-  "additionalProperties": false,
-  "required": [
-    "descriptor"
-  ],
-  "properties": {
-    "authorization": {
-      "$ref": "https://identity.foundation/dwn/json-schemas/general-jws.json"
-    },
-    "descriptor": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": [
-        "interface",
-        "method",
-        "messageTimestamp",
-        "recordId"
-      ],
-      "properties": {
-        "interface": {
-          "enum": [
-            "Records"
-          ],
-          "type": "string"
-        },
-        "method": {
-          "enum": [
-            "Read"
-          ],
-          "type": "string"
-        },
-        "messageTimestamp": {
-          "type": "string"
-        },
-        "recordId": {
-          "type": "string"
-        }
-      }
+  "descriptor": {
+    "interface": "Records",
+    "method": "Read",
+    "messageTimestamp": "2024-01-15T10:30:00.000000Z",
+    "filter": {
+      "recordId": "bafy..."
     }
   }
 }
 ```
-</section>
-</tab-panels>
+:::
+
+##### Response
+
+**Live record** (status `200`):
+```json
+{
+  "status": { "code": 200, "detail": "OK" },
+  "entry": {
+    "recordsWrite": { ... },
+    "data": "<ReadableStream>"
+  }
+}
+```
+
+**Deleted record** (status `404`):
+```json
+{
+  "status": { "code": 404, "detail": "Not Found" },
+  "entry": {
+    "recordsDelete": { ... },
+    "initialWrite": { ... }
+  }
+}
+```
+
+**Record not found** (status `404`):
+```json
+{
+  "status": { "code": 404, "detail": "Not Found" }
+}
+```
+
+##### Authorization
+
+Authorization is evaluated in the following cascade:
+1. Author is [[ref:Tenant]] — allowed.
+2. Record is published — allowed without authorization.
+3. Author is the `recipient` of the record — allowed.
+4. Author is the original author of the record — allowed.
+5. [[ref:Permission Grant]] — validate grant scope.
+6. Protocol authorization — check protocol `$actions` rules.
+7. Deny with status `401`.
 
 #### `RecordsQuery`
 
-`RecordsQuery` messages are JSON objects that include general [Message Descriptor](#message-descriptors) properties and the following additional properties, which ****must**** be composed as follows:
+`RecordsQuery` messages query for records matching specified filters, with support for sorting and pagination.
 
-- The message object ****MUST**** contain a `descriptor` property, and its value ****MUST**** be a JSON object composed as follows:
-  - The object ****MUST**** contain an `interface` property, and its value ****MUST**** be the string `Records`.
-  - The object ****MUST**** contain a `method` property, and its value ****MUST**** be the string `Query`.
-  - The object ****MUST**** contain a `messageTimestamp` property, and its value
-    ****MUST**** be of type string property, and its value ****MUST**** be an
-    [[spec:rfc3339]] ISO 8601 timestamp that ****MUST**** be set and interpreted
-    as the time the `RecordsQuery` message was created by the requester.
-  - The object ****MAY**** contain a `filter` property, and if present its value ****MUST**** be an object that ****MAY**** contain the following properties:
-    - The object ****MAY**** contain a `attester` property representing the
-      creator of the `Record(s)` did. If present its value ****MUST**** be a string in the form of a DID.
-    - The object ****MAY**** contain a `receipient` property representing the
-      recipient of the `Record(s)` DID If present its value ****MUST**** be a string in the form of a DID.
-    - The object ****MAY**** contain a `schema` property, and if present its value ****Must**** be a URI string that indicates the schema of the associated data.
-    - The object ****MAY**** contain a `recordId` property, and its value ****MUST**** be a [_Computed Record ID_](#computed-record-ids).
-    - The object ****MAY**** contain a `parentId` property determined from the protocol definition, and if present its
-      value ****MUST**** be a string that represents the computed record of
-      the parent object.
-    - The object ****MAY**** contain a `contextId` property, and its value ****MUST**** be the deterministic ID for a contextually linked set of objects.
-    - The object ****MAY**** contain a `dateCreated` property. If present, it
-      **MUST** include the `from` and `to` property described as a string range in the ISO 8601 format. 
-      - The from properties value ****MUST**** be of type string property, and its value ****MUST**** be an [[spec:rfc3339]] ISO 8601 timestamp.
-       - The to properties value ****MUST**** be of type string property, and its value ****MUST**** be an [[spec:rfc3339]] ISO 8601 timestamp.
-    - The object ****MAY**** contain a `protocol` property, and its value ****MUST**** be a URI that denotes the Protocol an object is a part of.
-      - If the object contains a `protocol` property the object ****MUST**** also contain a `protocolVersion` property, and its value ****Must**** be a [SemVer](https://semver.org/) string that denotes the version of the Protocol the object is a part of.
-    - The object ****MAY**** contain a `dataFormat` property, and its value ****MUST**** be a string that indicates the format of the data in accordance with its MIME type designation. The most common format is JSON, which is indicated by setting the value of the `dataFormat` property to `application/json`.
-    - The object ****MAY**** contain a `dateSort` field, and if present its value ****MUST**** be one of the following strings:
-        - `createdAscending`: return results in order from the earliest `dateCreated` value to the latest.
-        - `createdDescending`: return results in order from the latest `dateCreated` value to the earliest.
-        - `publishedAscending`: return results in order from the earliest `datePublished` value to the latest.
-        - `publishedDescending`: return results in order from the latest `datePublished` value to the earliest.
- 
-<tab-panels selected-index="0">
-<nav>
-  <button type="button">Simple Records Query Example</button>
-  <button type="button">Simple Records Query Example 2</button>
-  <button type="button">Simple Records Query Example 3</button>
-  <button type="button">Sample JSON Schema For Records Query</button>
-</nav>
+##### Descriptor
 
-<section>
+- The message object ****MUST**** contain a `descriptor` property composed as follows:
+  - `interface` — ****MUST**** be `"Records"`.
+  - `method` — ****MUST**** be `"Query"`.
+  - `messageTimestamp` — ****MUST**** be an [[spec:rfc3339]] timestamp.
+  - `filter` — ****MUST**** be a `RecordsFilter` object (see below).
+  - `dateSort` — ****MAY**** be present (see below).
+  - `pagination` — ****MAY**** be present (see below).
+  - `permissionGrantId` — ****MAY**** be present.
+- The message ****MAY**** contain an `authorization` property. Anonymous queries for published records are permitted.
 
-::: Get a single object by its ID reference:
+##### RecordsFilter
 
-```json
-{ // Message
-  "descriptor": {
-    "interface": "Records",
-    "method": "Query",
-    "filter": {
-      "recordId": "b6464162-84af-4aab-aff5-f1f8438dfc1e"
-    }
-  }
-}
-```
-</section>
+The `filter` object ****MAY**** contain any of the following properties:
 
-<section>
+| Property | Type | Description |
+|----------|------|-------------|
+| `recordId` | `string` | Filter by specific Record ID |
+| `author` | `string` or `string[]` | Filter by author DID(s) |
+| `attester` | `string` | Filter by attester DID |
+| `recipient` | `string` | Filter by recipient DID |
+| `protocol` | `string` | Filter by protocol URI |
+| `protocolPath` | `string` | Filter by protocol path |
+| `contextId` | `string` | Filter by context ID |
+| `schema` | `string` | Filter by schema URI |
+| `parentId` | `string` | Filter by parent record ID |
+| `dataFormat` | `string` | Filter by IANA media type |
+| `dataCid` | `string` | Filter by data CID |
+| `published` | `boolean` | Filter by publication state |
+| `tags` | `object` | Filter by tag values (supports exact match, `startsWith`, and range queries) |
+| `dataSize` | `RangeFilter` | Filter by data size range |
+| `dateCreated` | `RangeFilter` | Filter by creation date range |
+| `datePublished` | `RangeFilter` | Filter by publication date range |
+| `dateUpdated` | `RangeFilter` | Filter by `messageTimestamp` range |
 
-::: Get an object of a given schema type:
+**Range Filters** use an object with `gt`, `gte`, `lt`, `lte` properties (greater-than, greater-than-or-equal, less-than, less-than-or-equal).
 
-```json
-{ // Message
-  "descriptor": {
-    "interface": "Records",
-    "method": "Query",
-    "filter": {
-      "schema": "https://schema.org/MusicPlaylist"
-    }
-  }
-}
-```
-</section>
+**Tag Filters** support:
+- Exact match: `{ "tags": { "category": "news" } }`
+- Prefix match: `{ "tags": { "category": { "startsWith": "ne" } } }`
+- Range: `{ "tags": { "priority": { "gte": 1, "lte": 5 } } }`
 
-<section>
+##### Date Sort
 
-::: Get all objects of a given schema type:
+The `dateSort` field controls result ordering. Valid values:
+- `CreatedAscending` / `CreatedDescending` — sort by `dateCreated`
+- `PublishedAscending` / `PublishedDescending` — sort by `datePublished`
+- `UpdatedAscending` / `UpdatedDescending` — sort by `messageTimestamp`
 
-```json
-{ // Message
-  "descriptor": {
-    "interface": "Records",
-    "method": "Query",
-    "dateSort": "createdDescending",
-    "filter": {
-      "dataFormat": "image/gif"
-    }
-  }
-}
-```
-</section>
+##### Pagination
 
+The `pagination` object supports cursor-based pagination:
+- `cursor` — ****MAY**** be present. A `PaginationCursor` from a previous query response to fetch the next page.
+- `limit` — ****MAY**** be present. An integer limiting the number of results returned.
 
-<section>
-
-::: example Records Query - JSON Schema
+##### Response
 
 ```json
 {
-  "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "https://identity.foundation/dwn/json-schemas/records-query.json",
-  "type": "object",
-  "additionalProperties": false,
-  "required": [
-    "descriptor"
-  ],
-  "properties": {
-    "authorization": {
-      "$ref": "https://identity.foundation/dwn/json-schemas/general-jws.json"
-    },
-    "descriptor": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": [
-        "interface",
-        "method",
-        "messageTimestamp",
-        "filter"
-      ],
-      "properties": {
-        "interface": {
-          "enum": [
-            "Records"
-          ],
-          "type": "string"
-        },
-        "method": {
-          "enum": [
-            "Query"
-          ],
-          "type": "string"
-        },
-        "messageTimestamp": {
-          "$ref": "https://identity.foundation/dwn/json-schemas/defs.json#/definitions/date-time"
-        },
-        "filter": {
-          "type": "object",
-          "minProperties": 1,
-          "additionalProperties": false,
-          "properties": {
-            "protocol": {
-              "type": "string"
-            },
-            "attester": {
-              "$ref": "https://identity.foundation/dwn/json-schemas/defs.json#/definitions/did"
-            },
-            "recipient": {
-              "$ref": "https://identity.foundation/dwn/json-schemas/defs.json#/definitions/did"
-            },
-            "contextId": {
-              "type": "string"
-            },
-            "schema": {
-              "type": "string"
-            },
-            "recordId": {
-              "type": "string"
-            },
-            "parentId": {
-              "type": "string"
-            },
-            "dataFormat": {
-              "type": "string"
-            },
-            "dateCreated": {
-              "type": "object",
-              "minProperties": 1,
-              "additionalProperties": false,
-              "properties": {
-                "from": {
-                  "$ref": "https://identity.foundation/dwn/json-schemas/defs.json#/definitions/date-time"
-                },
-                "to": {
-                  "$ref": "https://identity.foundation/dwn/json-schemas/defs.json#/definitions/date-time"
-                }
-              }
-            }
-          }
-        },
-        "dateSort": {
-          "enum": [
-            "createdAscending",
-            "createdDescending",
-            "publishedAscending",
-            "publishedDescending"
-          ],
-          "type": "string"
-        }
-      }
-    }
-  }
+  "status": { "code": 200, "detail": "OK" },
+  "entries": [ ... ],
+  "cursor": { ... }
 }
 ```
-</section>
-</tab-panels>
+
+- `entries` contains an array of matching `RecordsWrite` messages. If no results are found, it ****MUST**** be an empty array.
+- `cursor`, if present, can be used in a subsequent query to fetch the next page of results.
+
+##### Authorization
+
+- **Anonymous queries** (no `authorization`): only published records are returned.
+- **Non-owner queries**: results are dynamically filtered to include only records the requester is authorized to see (published records, records where the requester is the recipient, records where the requester is the author, or records authorized via protocol rules).
+- **Protocol role-based queries**: the `protocolRole` in the authorization payload grants access to records the role is authorized to read.
+
+::: example RecordsQuery - Query by protocol and path with pagination
+```json
+{
+  "descriptor": {
+    "interface": "Records",
+    "method": "Query",
+    "messageTimestamp": "2024-01-15T10:30:00.000000Z",
+    "filter": {
+      "protocol": "https://example.com/protocol/social",
+      "protocolPath": "thread"
+    },
+    "dateSort": "CreatedDescending",
+    "pagination": { "limit": 25 }
+  },
+  "authorization": { ... }
+}
+```
+:::
 
 #### `RecordsWrite`
 
-`RecordsWrite` messages are JSON objects that include general [Message Descriptor](#message-descriptors) properties and the following additional properties, which ****must**** be composed as follows:
+`RecordsWrite` messages create or update records in a [[ref:Decentralized Web Node]]. A `RecordsWrite` is either an [[ref:Initial Write]] (creating a new record) or an update to an existing record.
 
-- The message object ****MUST**** contain a `recordId` property, and its value ****MUST**** be the `recordId` of the logical record the entry corresponds with. If the message is the initial entry for a new record, the value ****MUST**** be set to the resulting string from the [_Record ID Generation Process_](#recordid-generation).
-- If the message object is attached to a Protocol, and its value ****MUST**** be a [_Computed Context ID_](#computed-context-ids). If the message is not attached to a Protocol, it ****MUST NOT**** contain a `contextId` property.
-- The message object ****MUST**** contain a `descriptor` property, and its value ****MUST**** be a JSON object composed as follows:
-  - The object ****MUST**** contain an `interface` property, and its value ****MUST**** be the string `Records`.
-  - The object ****MUST**** contain a `method` property, and its value ****MUST**** be the string `Write`.
-  - The object ****MUST**** include a `parentId` property if the currently active entry for the record is a `RecordsDelete` or a `CollectionWrite` that has a declared a Commit Strategy. The object ****MUST NOT**** contain a `parentId` under any other circumstance. If present, the value of the `parentId` property ****MUST**** be the stringified [Version 1 CID](https://docs.ipfs.io/concepts/content-addressing/#identifier-formats) of the [DAG CBOR](https://github.com/ipld/specs/blob/master/block-layer/codecs/dag-cbor.md) encoded `descriptor` object of the previous `RecordsWrite` or `RecordsDelete` entry the message is intending to overwrite.
-  - The object ****MAY**** contain a `protocol` property, and its value ****Must**** be a URI that denotes the Protocol an object is a part of.
-    - If the object contains a `protocol` property the object ****MUST**** also contain a `protocolVersion` property, and its value ****Must**** be a [SemVer](https://semver.org/) string that denotes the version of the Protocol the object is a part of.
-  - The object ****MAY**** contain a `schema` property, and if present its value ****Must**** be a URI string that indicates the schema of the associated data and ****MUST**** be treated as an immutable value for the lifetime of the logical record.
-  - The object ****MAY**** contain a `commitStrategy` property, and if present its value ****Must**** be a string from the table of registered [Commit Strategies](#commit-strategies).
-  - The object ****MAY**** contain a `published` property, and if present its value ****Must**** be a boolean indicating the record's publication state. A value of `true` indicates the record has been published for public queries and consumption without requiring authorization. A value of `false` or the absence of the property indicates the record ****MUST NOT**** be served in response to public queries that lack proper authorization.
-
-  - The object ****MAY**** contain an `encryption` property; the object ****MUST**** contain the `encryption` property if the data is encrypted. The absence of this property indicates the data is not encrypted. If present, its value ****MUST**** be a JSON object composed as follows:
-    - The object ****MUST**** contain an `algorithm` string property denoting the symmetric encryption algorithm used to encrypt this message. Use the algorithm list names published in the [IANA
-   JOSE Algorithms registry](https://www.iana.org/assignments/jose/jose.xhtml).
-    - The object ****MUST**** contain an `initializationVector` property and its value ****MUST**** be a `base64Url` encoded string of the initialization vector used for the symmetric encryption.
-    - The object ****MUST**** contain a `keyEncryption` property and its value ****MUST**** be an array of encrypted key objects described as follows:
-      - The object ****MUST**** contain a `derivationScheme` property and it ****MUST**** have one of the following values:
-        - `protocolPath`
-        - `protocolContext`
-      - The object ****MUST**** contain a `rootKeyId` property and it ****MUST**** have a string value representing the fully qualified key ID of the root key used in deriving the public key that encrypts the symmetric encryption key.
-      - The object ****MUST**** contain an `algorithm` string property denoting the asymmetric encryption algorithm used to encrypt the symmetric encryption key.
-      - The object ****MAY**** contain other custom properties needed by the encryption chosen algorithm, such as `ephemeralPublicKey`, `initializationVector`, `messageAuthenticationCode`, etc.
-      - The object ****MUST**** contain an `encryptedKey` property and its value ****MUST**** be a `base64Url` encoded string of the encrypted symmetric key used to encrypt the data.
-      - The object ****MAY**** contain a `derivedPublicKey` property; if present its value ****MUST**** be an object representing the derived public key used to encrypt the symmetric key in JWK format as per [[spec:RFC7517]].
-
-  - The object ****MUST**** contain a `dateCreated` property, and its value ****MUST**** be an [[spec:rfc3339]] ISO 8601 timestamp that ****MUST**** be set and interpreted as the time the `RecordsWrite` was created by the DID owner or another permitted party.
-  - The object ****MAY**** contain a `datePublished` property; if present, its value ****MUST**** be an [[spec:rfc3339]] ISO 8601 timestamp that ****MUST**** be set and interpreted as the time the `RecordsWrite` was published by the DID owner or another permitted party.
+##### Message Structure
 
 ```json
-{ // Message
-  "recordId": "b65b7r8n7bewv5w6eb7r8n7t78yj7hbevsv567n8r77bv65b7e6vwvd67b6",
-  "descriptor": { // Message Descriptor
-    "parentId": CID(PREVIOUS_DESCRIPTOR),
-    "dataCid": CID(data),
-    "dateCreated": 123456789,
-    "published": true,
-    "encryption": "jwe",
+{
+  "recordId": "bafy...",
+  "contextId": "bafy.../bafy...",
+  "descriptor": {
     "interface": "Records",
     "method": "Write",
-    "schema": "https://schema.org/SocialMediaPosting",
-    "commitStrategy": "json-merge",
-    "dataFormat": DATA_FORMAT
-  }
+    "protocol": "https://example.com/protocol/social",
+    "protocolPath": "thread/reply",
+    "recipient": "did:example:bob",
+    "schema": "https://example.com/schemas/reply",
+    "tags": { "category": "general", "priority": 1 },
+    "parentId": "bafy...",
+    "dataCid": "bafy...",
+    "dataSize": 1024,
+    "dateCreated": "2024-01-15T10:30:00.000000Z",
+    "messageTimestamp": "2024-01-15T10:30:00.000000Z",
+    "published": false,
+    "datePublished": "2024-01-15T10:30:00.000000Z",
+    "dataFormat": "application/json",
+    "permissionGrantId": "bafy..."
+  },
+  "authorization": { ... },
+  "attestation": { ... },
+  "encryption": { ... },
+  "encodedData": "base64url-string"
 }
+```
+
+##### Top-Level Properties
+
+- The message ****MUST**** contain a `recordId` property — the [[ref:Record ID]] of the logical record. For initial writes, this is generated via the [Record ID Generation Process](#recordid-generation). For updates, this ****MUST**** match the initial write's Record ID.
+- The message ****MAY**** contain a `contextId` property. This ****MUST**** be present if the record belongs to a protocol, and ****MUST NOT**** be present otherwise. See [Computed Context IDs](#computed-context-ids).
+- The message ****MUST**** contain a `descriptor` property (see below).
+- The message ****MAY**** contain an `authorization` property (see [Message Authorization](#message-authorization)).
+- The message ****MAY**** contain an `attestation` property — a General JWS for third-party attestation (see [Attestation](#attestation)).
+- The message ****MAY**** contain an `encryption` property (see [Encryption](#encryption)).
+- The message ****MAY**** contain an `encodedData` property for inline data (data payloads of 30,000 bytes or fewer).
+
+##### Descriptor Properties
+
+- `interface` — ****MUST**** be `"Records"`.
+- `method` — ****MUST**** be `"Write"`.
+- `messageTimestamp` — ****MUST**** be an [[spec:rfc3339]] timestamp. Used for conflict resolution between writes.
+- `dateCreated` — ****MUST**** be an [[spec:rfc3339]] timestamp set when the record is first created. This is an **immutable** property.
+- `dataFormat` — ****MUST**** be a string corresponding to a registered [IANA Media Type](https://www.iana.org/assignments/media-types/media-types.xhtml) (e.g., `application/json`, `image/png`). This is a **mutable** property.
+- `dataCid` — ****MUST**** be the stringified CID of the DAG-PB (UnixFS) encoded data. This is a **mutable** property.
+- `dataSize` — ****MUST**** be an integer representing the byte size of the data. This is a **mutable** property.
+- `protocol` — ****MAY**** be present. If present, its value ****MUST**** be a URI denoting the protocol the record belongs to. This is an **immutable** property.
+- `protocolPath` — ****MAY**** be present. If `protocol` is present, `protocolPath` ****MUST**** also be present. Its value is the [[ref:Protocol Path]] (e.g., `"thread/reply"`). This is an **immutable** property.
+- `schema` — ****MAY**** be present. If present, its value ****MUST**** be a URI indicating the schema of the data. This is an **immutable** property.
+- `recipient` — ****MAY**** be present. If present, its value ****MUST**** be a DID string. This is an **immutable** property.
+- `parentId` — ****MAY**** be present. Represents the [[ref:Record ID]] of the parent record when creating a child record within a protocol hierarchy. This is derived from the parent's [[ref:Context ID]]. This is an **immutable** property.
+- `tags` — ****MAY**** be present. If present, its value ****MUST**** be an object of key-value pairs where values are strings, numbers, booleans, or arrays of strings/numbers. Tags are **mutable** and can be updated.
+- `published` — ****MAY**** be present. If `true`, the record is publicly accessible without authorization. Once set to `true`, it cannot be reverted to `false`. This is a **mutable** property (one-way: `false` → `true`).
+- `datePublished` — ****MAY**** be present. ****MUST**** be present if `published` is `true`. An [[spec:rfc3339]] timestamp of when the record was published. This is a **mutable** property.
+- `permissionGrantId` — ****MAY**** be present. The `recordId` of the [[ref:Permission Grant]] authorizing this write.
+
+##### Immutable vs Mutable Properties
+
+The following properties are **immutable** — they are set on the [[ref:Initial Write]] and ****MUST NOT**** change across updates: `protocol`, `protocolPath`, `schema`, `recipient`, `parentId`, `dateCreated`.
+
+The following properties are **mutable** — they may change on subsequent writes: `dataCid`, `dataSize`, `dataFormat`, `datePublished`, `published`, `messageTimestamp`, `tags`.
+
+##### Record Lifecycle
+
+1. **Initial Write**: The first `RecordsWrite` for a record. The [[ref:Entry ID]] equals the [[ref:Record ID]].
+2. **Updates**: Subsequent `RecordsWrite` messages with the same `recordId`. Immutable properties ****MUST**** remain unchanged. The newest `messageTimestamp` wins; if timestamps are equal, the lexicographically greater CID wins.
+3. **Delete**: A `RecordsDelete` message tombstones the record. The [[ref:Initial Write]] is always retained.
+4. **Write after Delete**: A new `RecordsWrite` after a `RecordsDelete` is permitted, effectively re-opening the record.
 ```
 #### `RecordsSubscribe`
 
-::: todo 
-TODO
-:::
+`RecordsSubscribe` messages create a real-time subscription to record events (writes and deletes) matching specified filters. This requires an [[ref:EventStream]] to be configured on the DWN.
+
+- The message object ****MUST**** contain a `descriptor` property composed as follows:
+  - `interface` — ****MUST**** be `"Records"`.
+  - `method` — ****MUST**** be `"Subscribe"`.
+  - `messageTimestamp` — ****MUST**** be an [[spec:rfc3339]] timestamp.
+  - `filter` — ****MUST**** be present. Uses the same filter format as [RecordsQuery](#recordsquery).
+  - `permissionGrantId` — ****MAY**** be present.
+- The message ****MAY**** contain an `authorization` property.
+
+##### Response
+
+On success, the response includes a `subscription` object:
+
+```json
+{
+  "status": { "code": 200, "detail": "OK" },
+  "subscription": {
+    "id": "<subscription-id>",
+    "close": "<function>"
+  }
+}
+```
+
+- The `subscription.id` is a unique identifier for the subscription.
+- The `subscription.close()` method terminates the subscription.
+
+If the DWN does not have an [[ref:EventStream]] configured, it ****MUST**** return status `501`.
+
+##### Subscription Events
+
+The subscription fires a callback for each matching `RecordsWrite` or `RecordsDelete` event. The callback receives a `MessageEvent` object:
+
+```json
+{
+  "message": { ... },
+  "initialWrite": { ... }
+}
+```
+
+- `message` — the `RecordsWrite` or `RecordsDelete` message that triggered the event.
+- `initialWrite` — the [[ref:Initial Write]] of the record (present for updates and deletes to provide context).
+
+##### Authorization
+
+Authorization follows the same pattern as `RecordsQuery`: the [[ref:Tenant]], permission grants, and protocol role-based access are all supported. Anonymous subscriptions are permitted for published records.
 
 #### `RecordsDelete`
 
-`RecordsDelete` messages are JSON objects that include general [Message Descriptor](#message-descriptors) properties and the following additional properties, which ****must**** be composed as follows:
-- The object ****MUST**** contain a `prune` property, and its value ****MUST**** be a boolean indicating whether to purge any children records (`true`) or to only tombstone the deleted record (`false`).
+`RecordsDelete` messages tombstone a record in a [[ref:Decentralized Web Node]]. A delete is a tombstone — the [[ref:Initial Write]] is always retained with `isLatestBaseState=false` to preserve immutable property verification and encryption context.
 
-- The message object ****MUST**** contain a `descriptor` property, and its value ****MUST**** be a JSON object composed as follows:
-  - The object ****MUST**** contain an `interface` property, and its value ****MUST**** be the string `Records`.
-  - The object ****MUST**** contain a `method` property, and its value ****MUST**** be the string `Delete`.
-  - The object ****MUST**** contain a `recordId` property, and its value ****MUST**** be the `recordId` of the logical record the entry corresponds with.
-  - The object ****MUST**** contain a `prune` property, and its value ****MUST**** be a boolean that signals whether descendent records should be pruned.
-  - The object ****MUST**** contain a `messageTimestamp` property, and its value
-    ****MUST**** be of type string property, and its value ****MUST**** be an  [[spec:rfc3339]] ISO 8601 timestamp that ****MUST**** be set and interpreted
-    as the time the `RecordsDelete` record itself was created by the requester.
+##### Descriptor
 
-<tab-panels selected-index="0">
-<nav>
-  <button type="button">Simple Records Delete Example</button>
-  <button type="button">Sample JSON Schema For Records Delete</button>
-</nav>
+- The message object ****MUST**** contain a `descriptor` property composed as follows:
+  - `interface` — ****MUST**** be `"Records"`.
+  - `method` — ****MUST**** be `"Delete"`.
+  - `recordId` — ****MUST**** be the [[ref:Record ID]] of the record to delete.
+  - `prune` — ****MUST**** be a boolean. When `true`, all descendant records (children, grandchildren, etc.) are also deleted via a cascading prune operation. When `false`, only the specified record is tombstoned.
+  - `messageTimestamp` — ****MUST**** be an [[spec:rfc3339]] timestamp.
+- The message ****MUST**** contain an `authorization` property.
 
-<section>
+##### Cascading Prune
 
-::: Sample Records Delete
+When `prune` is `true`, the implementation ****MUST**** recursively walk all records with a `parentId` matching the deleted record's `recordId` and delete them. This operation is crash-safe — it uses a resumable task system (`ResumableTaskManager`) to ensure completion even if the process is interrupted.
 
+##### Write After Delete
+
+A `RecordsWrite` message with a `messageTimestamp` newer than the `RecordsDelete` is permitted, effectively re-opening the record.
+
+::: example RecordsDelete
 ```json
-{ 
-  "descriptor": { 
-    "recordId": "b65b7r8n7bewv5w6eb7r8n7t78yj7hbevsv567n8r77bv65b7e6vwvd67b6",
-    "messageTimestamp": "2002-10-02T10:00:00-05:00Z",
+{
+  "descriptor": {
     "interface": "Records",
     "method": "Delete",
-    "prune": false 
-  }
+    "recordId": "bafy...",
+    "prune": false,
+    "messageTimestamp": "2024-01-15T12:00:00.000000Z"
+  },
+  "authorization": { ... }
 }
 ```
-</section>
+:::
 
-<section>
+#### `RecordsCount`
 
-::: example Records Delete - JSON Schema
+`RecordsCount` messages return the count of records matching specified filters without returning the actual record data. This uses the same filter and authorization model as `RecordsQuery`.
+
+##### Descriptor
+
+- The message object ****MUST**** contain a `descriptor` property composed as follows:
+  - `interface` — ****MUST**** be `"Records"`.
+  - `method` — ****MUST**** be `"Count"`.
+  - `messageTimestamp` — ****MUST**** be an [[spec:rfc3339]] timestamp.
+  - `filter` — ****MUST**** be a `RecordsFilter` object (same as [RecordsQuery](#recordsquery)).
+  - `permissionGrantId` — ****MAY**** be present.
+- The message ****MAY**** contain an `authorization` property.
+
+##### Response
 
 ```json
 {
-  "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://identity.foundation/dwn/json-schemas/records-delete.json",
-  "type": "object",
-  "additionalProperties": false,
-  "required": [
-    "authorization",
-    "descriptor"
-  ],
-  "properties": {
-    "authorization": {
-      "$ref": "https://identity.foundation/dwn/json-schemas/authorization-delegated-grant.json"
-    },
-    "descriptor": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": [
-        "interface",
-        "method",
-        "messageTimestamp",
-        "recordId",
-        "prune"
-      ],
-      "properties": {
-        "interface": {
-          "enum": [
-            "Records"
-          ],
-          "type": "string"
-        },
-        "method": {
-          "enum": [
-            "Delete"
-          ],
-          "type": "string"
-        },
-        "messageTimestamp": {
-          "type": "string"
-        },
-        "recordId": {
-          "type": "string"
-        },
-        "prune": {
-          "type": "boolean"
-        }
-      }
-    }
-  }
+  "status": { "code": 200, "detail": "OK" },
+  "count": 42
 }
 ```
-</section>
-</tab-panels>
 
-#### Computed Context IDs
+The implementation is optimized to count without loading full message data. This is useful for UI pagination indicators, quota checks, and other scenarios where only the count is needed.
 
-::: todo
-Detail how IDs are computed for record contexts.
-:::
+##### Authorization
+
+Authorization follows the same rules as `RecordsQuery`.
+
+#### Computed Context IDs {#computed-context-ids}
+
+The [[ref:Context ID]] provides a hierarchical path that links protocol records in a parent-child chain. Context IDs are only present on records that belong to a protocol.
+
+##### Computation
+
+The Context ID is a slash-separated chain of [[ref:Record ID]]s from the root of the protocol hierarchy to the current record:
+
+```
+contextId = rootRecordId/childRecordId/grandchildRecordId/...
+```
+
+- **Root records** (records at the top level of a protocol's structure) have a Context ID equal to their Record ID: `contextId === recordId`.
+- **Child records** append their own Record ID to the parent's Context ID: `contextId = parentContextId + "/" + recordId`.
+
+##### Example
+
+Given a protocol with structure `thread > reply > reaction`:
+
+| Record | Record ID | Context ID |
+|--------|-----------|------------|
+| Thread | `abc123` | `abc123` |
+| Reply to thread | `def456` | `abc123/def456` |
+| Reaction to reply | `ghi789` | `abc123/def456/ghi789` |
+
+##### Usage
+
+Context IDs serve several purposes:
+- **Protocol authorization scoping**: Permission grants can be scoped to a specific `contextId`, granting access to all records within that context subtree.
+- **Encryption key derivation**: The `protocolContext` key derivation scheme uses the root context ID to derive encryption keys.
+- **Hierarchical queries**: Records within a protocol context can be queried by their `contextId`.
 
 #### Retained Record Processing
 
-Retained messages in the Records interface are those that may be stored against the specific record they are associated with. Within the Records interface the `RecordsWrite`, `RecordsCommit`, `RecordsDelete` messages are among the set that may be retained to determine the history and current data state of a record. A conforming implementation ****MUST**** perform the following steps to process retained messages:
+Retained messages in the Records interface are `RecordsWrite` and `RecordsDelete` messages that determine the history and current data state of a record. A conforming implementation ****MUST**** perform the following steps to process retained messages:
 
 ##### If the message is a `RecordsWrite`:
 
-1. Generate the message's [_Entry ID_](#record-entry-id){id=record-entry-id} by performing the [_Record ID Generation Process_](#recordid-generation).
-    - ****IF**** the generated _Entry ID_ matches the `recordId` value of the message -- 
-      -  ****IF**** [_Initial Entry_](#initial-record-entry){id=initial-record-entry} exists for a record, store the entry as the [_Initial Entry_](#initial-record-entry) for the record 
-      -  ****IF**** no [_Initial Entry_](#initial-record-entry) exists and cease any further processing.
-    - ****ELSE**** the message may be an overwriting entry for the record; continue processing.
-2. If a message is not the [_Initial Entry_](#initial-record-entry), its `descriptor` ****MUST**** contain a `parentId` to determine the entry's position in the record's lineage. If a `parentId` is present proceed with processing, else discard the record and cease processing.
-3. Ensure all immutable values from the [_Initial Entry_](#initial-record-entry) remained unchanged if present in the inbound message. If any have been mutated, discard the message and cease processing.
-4. Retrieve the [_Latest Checkpoint Entry_](#latest-records-checkpoint){id=latest-records-checkpoint}, which will be either the [_Initial Entry_](#initial-record-entry) or the latest `RecordsDelete`, and compare the `parentId` value of the inbound message to the _Entry ID_ of the _Latest Checkpoint Entry_ derived from running the [_Record ID Generation Process_](#recordid-generation) on it. If the values match, proceed with processing, if the values do not match discard the message and cease processing.
-5. If an existing `RecordsWrite` entry linked to the [_Latest Checkpoint Entry_](#latest-records-checkpoint) ****is not**** present and the `dateCreated` value of the inbound message is greater than the [_Latest Checkpoint Entry_](#latest-records-checkpoint), store the message as the _Latest Entry_ and cease processing, else discard the inbound message and cease processing.
-6. If an exiting `RecordsWrite` entry linked to the [_Latest Checkpoint Entry_](#latest-records-checkpoint) ****is**** present all of the following conditions ****must**** be true:
-    - The `dateCreated` value of the inbound message is greater than the existing `RecordsWrite`, or if the `dateCreated` values are the same, the [_Entry ID_](#record-entry-id) of the inbound message is greater than the existing entry when the [_Entry IDs_](#record-entry-id) of the two are compared lexicographically.
-7. If all of the following conditions for Step 6 are true, store the inbound message as the _Latest Entry_ and discard the existing `RecordsWrite` entry that was attached to the [_Latest Checkpoint Entry_](#latest-records-checkpoint).
+1. Generate the message's [[ref:Entry ID]] (CID of the descriptor).
+    - ****IF**** the Entry ID matches the `recordId` value of the message, this is an [[ref:Initial Write]]:
+      - ****IF**** an Initial Write already exists for this record, respond with status `409` (conflict) and cease processing.
+      - ****IF**** no Initial Write exists, store the message as the Initial Write and cease processing.
+    - ****ELSE**** the message is an update; continue processing.
+2. Ensure all immutable properties from the Initial Write remain unchanged in the inbound message (`protocol`, `protocolPath`, `schema`, `recipient`, `parentId`, `dateCreated`). If any have been mutated, reject the message with status `400` and cease processing.
+3. Compare the inbound message against the current latest message for the record:
+    - If the inbound message's `messageTimestamp` is **newer** than the existing latest message, store the inbound message as the new latest entry and discard the previous latest (but always retain the Initial Write).
+    - If the `messageTimestamp` values are **equal**, the message with the lexicographically **greater** Entry ID (CID) wins.
+    - If the inbound message is **older** or loses the tiebreaker, respond with status `409` (conflict) and cease processing.
+
+::: note
+The [[ref:Initial Write]] is **always retained** — it is never deleted, even when the record is updated or deleted. It is needed for immutable property verification and encryption context.
+:::
 
 ##### If the message is a `RecordsDelete`:
 
-1. Ensure the record specified by the inbound message's `recordId` exists. If it does not, discard the message and cease processing.
-2. Ensure all immutable values from the [_Initial Entry_](#initial-record-entry) remained unchanged if present in the inbound message. If any have been mutated, discard the message and cease processing.
-3. Fetch the active `RecordsDelete` entry that exists for the record. If no such entry is present, proceed to the next step. If an active `RecordsDelete` entry for the record is present, the `dateCreated` value of the inbound message ****MUST**** be greater than the active `RecordsDelete` entry; if it is not, discard the message and cease processing.  
-4. Store the message as the [_Latest Checkpoint Entry_](#latest-records-checkpoint), delete all messages back to the [_Initial Entry_](#initial-record-entry), including their data, and cease processing.
-5. If the `descriptor` property `prune` is set to the value `true`, delete all the descendent messages associated with the `recordId`.
+1. Ensure the record specified by the inbound message's `recordId` exists. If it does not, respond with status `404` and cease processing.
+2. Compare the inbound message against the current latest message for the record using the same timestamp/CID conflict resolution as `RecordsWrite`. If the inbound message loses, respond with status `409` and cease processing.
+3. Store the `RecordsDelete` as the latest message. Retain the Initial Write with `isLatestBaseState=false`. Discard all intermediate `RecordsWrite` entries and their associated data.
+4. If the `prune` property is `true`, enqueue a resumable task to recursively delete all descendant records (records whose `parentId` matches the deleted record's `recordId`).
 
 ### Protocols
 
-DWeb Nodes are designed to act the substrate upon which a wide variety of decentralized applications and services can be written. With an interface like [Records](#records) alone, a DWeb Node owner and those they permission can write isolated records, but that alone is not enough to support and facilitate decentralized apps. Protocols introduces a mechanism for declaratively encoding an app or service's underlying protocol rules, including segmentation of records, relationships between records, data-level requirements, and constraints on how participants interact with a protocol. With the DWeb Node Protocols mechanism, one can model the underpinning protocols for a vast array of use cases in a way that enables interop-by-default between app implementations that ride on top of them.
+[[ref:Decentralized Web Nodes]] are designed to act as the substrate upon which a wide variety of decentralized applications and services can be written. With an interface like [Records](#records) alone, a DWN owner and those they permission can write isolated records, but that alone is not enough to support and facilitate decentralized apps. Protocols introduces a mechanism for declaratively encoding an app or service's underlying protocol rules, including segmentation of records, relationships between records, data-level requirements, and constraints on how participants interact with a protocol. With the DWN Protocols mechanism, one can model the underpinning protocols for a vast array of use cases in a way that enables interop-by-default between app implementations that ride on top of them.
 
 #### `ProtocolsConfigure`
 
-`ProtocolsConfigure` messages are JSON objects that include general [Message Descriptor](#message-descriptors) properties and the following additional properties, which ****must**** be composed as follows:
+`ProtocolsConfigure` messages install or update a protocol definition in a [[ref:Decentralized Web Node]].
 
-```json
-{
-  "interface": "Protocols", // required
-  "method": "Configure", // required
-  "protocolVersion": "1.0.0", // required
-  "definition": { PROTOCOL_DEFINITION_OBJ }, // optional
-}
-```
+##### Descriptor
 
-- The message object ****MUST**** contain a `recordId` property, and its value ****MUST**** be the `recordId` of the logical record the entry corresponds with.
-- The message object ****MUST**** contain a `descriptor` property, and its value ****MUST**** be a JSON object composed as follows:
-  - The object ****MUST**** contain an `interface` property, and its value ****MUST**** be the string `Protocols`.
-  - The object ****MUST**** contain a `method` property, and its value ****MUST**** be the string `Configure`.
-  - The object ****MUST**** contain a `definition` property, and its value ****Must**** be a [Protocol Definition](#protocol-definitions) object.
+- The message object ****MUST**** contain a `descriptor` property composed as follows:
+  - `interface` — ****MUST**** be `"Protocols"`.
+  - `method` — ****MUST**** be `"Configure"`.
+  - `messageTimestamp` — ****MUST**** be an [[spec:rfc3339]] timestamp.
+  - `definition` — ****MUST**** be a [Protocol Definition](#protocol-definitions) object.
+  - `permissionGrantId` — ****MAY**** be present.
+- The message ****MUST**** contain an `authorization` property.
 
-#### Protocol Definitions
-
-Protocol Definition objects are declarative rules within `ProtocolConfigure` messages that specify the types, relationships, and interactions that are permitted under a given protocol installed in a DWeb Node. Inbound callers who wish to interact with a protocol must adhere to these rules, which DWeb Nodes enforce.
-
-```json
-{
-  "interface": "Protocols",
-  "method": "Configure",
-  "definition": {
-    "protocol": "https://decentralized-social-example.org/protocol/",
-    "published": true,
-    "types": {
-      "post": {
-        "schema": "https://decentralized-social-example.org/schemas/post",
-        "dataFormat": ["application/json"],
-      },
-      "reply": {
-        "schema": "https://decentralized-social-example.org/schemas/reply",
-        "dataFormat": ["application/json"],
-      },
-      "image": {
-        "dataFormat": ["image/jpeg", "image/png", "image/gif"],
-      }
-    },
-    "structure": {
-      "post": {
-        "$actions": [{
-          "who": "anyone",
-          "can": "read",
-        }],
-        "reply": {
-          "$actions":[{
-            "who": "anyone",
-            "can": "write",
-          }],
-          "image": {
-            "$actions": [{
-              "who": "anyone",
-              "can": "read",
-            },{
-              "who": "author",
-              "of": "reply",
-              "can": "write",
-            }]
-          }
-        },
-        "image": {
-          "$actions":[{
-            "who": "anyone",
-            "can": "read",
-          }, {
-            "who": "author",
-            "of": "post",
-            "can": "write",
-          }]
-        }
-      }
-    }
-  }
-}
-```
-- The _Protocols Definition_ object ****MUST****  contain a `protocol` property, and its value ****Must**** be a URI that denotes the Protocol the configuration pertains to.
-- The _Protocols Definition_ ****MUST**** contain a `published` property, and its value ****Must**** be a boolean indicating the `ProtocolConfiguration`'s publication state. 
-- The _Protocols Definition_ object ****MUST**** contain a `types` property, and its value ****MUST**** be an object composed as follows:
-  - The keys of the object ****MUST**** be a string that represents the underlying type.
-  - The values representing those keys within the object ****MUST**** be an object composed as follows:
-    - The object ****MUST**** contain a `dataFormats` property, and its value ****MUST**** be an array of strings that indicate the format of the data in accordance with its MIME type designation. The most common format is JSON, which is indicated by setting the value of the `dataFormats` property to `['application/json]`.
-    - The object ****MAY**** contain a `schema` property, and if present its value ****MUST**** be a valid URI string that identifies the protocol the definition pertains to.
-- The _Protocols Definition_ object ****MUST**** contain a `structure` property, and its value ****MUST**** be a _Record Rules_ object whose keys match the labels defined in the _Protocols Definition_ object. This object is recursive, allowing subsequent record relationships to be defined within. Labeled members of the object are composed as follows:
-  - The keys of the object ****MUST**** be a string that matches one of the `types`
-  - The values representing those keys within the object ****MUST**** be an object composed as follows:
-    - The object ****MAY**** contain an `$actions` property and its value ****MUST**** be an array of rule set objects described as follows:
-      - The object ****MUST**** contain a `who` property and it ****MUST**** have one of the following values:
-        - `anyone`
-        - `author`
-        - `recipient`
-      - The object ****MUST**** contain a `can` property and it ****MUST**** have a value of either `read` or `write`
-      - The object ****MAY**** contain a `of` property and it ****MUST**** have a string value that references one of the `types`
-
-    - The object ****MAY**** contain an `$encryption` property to enable record encryption using the [Protocol Path derivation scheme](#protocol-path-scheme). If present, its value ****MUST**** be an object composed as follows:
-      - The object ****MUST**** contain a `publicKeyJwk` property representing a public key as per [[spec:RFC7517]].
-        This is the public key that a sender uses to encrypt the symmetric private key used to encrypt the Decentralized Web Node message.
-      - The object ****MUST**** contain a `rootKeyId` property and it ****MUST**** be the fully qualified key ID of the root key used to derive the `publicKeyJwk` using the protocol-path key derivation scheme.
-  
 ##### Processing Instructions
 
 When processing a `ProtocolsConfigure` message, a conforming implementation ****MUST**** perform the following steps:
 
-1. If the message has a `lastConfiguration` property, ensure the referenced CID value links to a valid previous configuration for the specified protocol + version;
-2. If the message:
-  2a. Does not contain a `protocolDefinition` property, process the configuration as if the protocol + version is closed for interaction.
-  2b. Does contain a `protocolDefinition` property, perform any indexing, setup, or optimization processes required to begin enforcing it within the implementation.
-3. Store the configuration.
+1. Validate the `definition` against the Protocol Definition schema.
+2. If the definition contains a `uses` property (cross-protocol references), verify that all referenced protocols are already installed in the DWN.
+3. **Conflict resolution**: If a configuration already exists for the same `protocol` URI, the message with the newest `messageTimestamp` wins. If timestamps are equal, the lexicographically greater CID wins.
+4. Perform any indexing, setup, or optimization processes required to enforce the protocol rules.
+5. If the protocol definition contains `$encryption` directives, derive and inject the encryption keys at install time.
+6. Store the configuration.
 
-#### `ProtocolsQuery`
+##### Authorization
 
-The `ProtocolsQuery` interface method allows an outside entity to query for any active protocols the owner has an active configuration for.
+The author of a `ProtocolsConfigure` message ****MUST**** be the [[ref:Tenant]], a delegate of the tenant, or hold a valid [[ref:Permission Grant]] with `Protocols`/`Configure` scope.
+
+#### Protocol Definitions
+
+Protocol Definition objects are declarative rule sets that specify the types, hierarchical relationships, access control, size constraints, encryption requirements, and tag schemas for records within a protocol.
 
 ```json
 {
-  "interface": "Protocols",
-  "method": "Query",
-  "filter": {
-    "protocol": "identity.foundation/protocols/credential-issuance",
-    "versions": ["1.0.0", "2.0.0"]
+  "protocol": "https://example.com/protocol/social",
+  "published": true,
+  "uses": {
+    "identity": "https://example.com/protocol/identity"
+  },
+  "types": {
+    "thread": {
+      "schema": "https://example.com/schemas/thread",
+      "dataFormats": ["application/json"]
+    },
+    "reply": {
+      "schema": "https://example.com/schemas/reply",
+      "dataFormats": ["application/json"],
+      "encryptionRequired": true
+    },
+    "image": {
+      "dataFormats": ["image/jpeg", "image/png", "image/gif"]
+    },
+    "participant": {
+      "schema": "https://example.com/schemas/participant",
+      "dataFormats": ["application/json"]
+    }
+  },
+  "structure": {
+    "thread": {
+      "$size": { "max": 10000 },
+      "$tags": {
+        "$requiredTags": ["category"],
+        "$allowUndefinedTags": false,
+        "category": { "type": "string" },
+        "priority": { "type": "number", "minimum": 1, "maximum": 5 }
+      },
+      "$actions": [
+        { "who": "anyone", "can": ["create"] },
+        { "who": "author", "of": "thread", "can": ["update", "delete"] },
+        { "role": "thread/participant", "can": ["read", "query"] }
+      ],
+      "participant": {
+        "$role": true,
+        "$actions": [
+          { "who": "author", "of": "thread", "can": ["create", "delete"] }
+        ]
+      },
+      "reply": {
+        "$size": { "max": 5000 },
+        "$encryption": {
+          "rootKeyId": "did:example:alice#key-1",
+          "publicKeyJwk": { ... }
+        },
+        "$actions": [
+          { "role": "thread/participant", "can": ["create", "read"] },
+          { "who": "author", "of": "reply", "can": ["update", "delete"] }
+        ],
+        "image": {
+          "$size": { "max": 5000000 },
+          "$actions": [
+            { "who": "author", "of": "reply", "can": ["create"] },
+            { "role": "thread/participant", "can": ["read"] }
+          ]
+        }
+      }
+    }
   }
 }
 ```
 
-#### Decentralized Web Node Protocol Languague
+##### Protocol Definition Properties
 
-Please see the following JSON Schema to describe the DWN Protocol Language: 
+- `protocol` — ****MUST**** be a URI that uniquely identifies the protocol.
+- `published` — ****MUST**** be a boolean. When `true`, the protocol configuration is discoverable via unauthenticated `ProtocolsQuery`.
+- `uses` — ****MAY**** be present. An object mapping alias strings to protocol URIs for [cross-protocol composition](#cross-protocol-composition).
+- `types` — ****MUST**** be an object defining the record types in the protocol. Each key is a type name, and each value is a [Protocol Type](#protocol-types) object.
+- `structure` — ****MUST**** be an object defining the hierarchical structure and rules. Each key ****MUST**** match a type name from `types`, and each value is a [Protocol Rule Set](#protocol-rule-sets).
 
-- The protocol **MUST** have a `protocol` property, which represents a URI that uniquely identifies the protocol. 
-- The protocol **MAY** have a `published` property. Published attribute indicates whether the `protocol` should be public. 
-- The protocol **MUST** have a `types` section, which represents a set of objects, with their intended data format. 
-   -  Each type **MUST** have a `schema` property, which _MAY_ represent a resolvable URI for a JSON Schema of the object. For example, the post object _MAY_ resolve to https://social-media.xyz/schemas/postSchema. 
-   -  Each type **MUST** have a `dataFormats` property, which **MUST** be an array of size at least **1**. These `dataFormats` are recommended to be of the [IANA Media Types](https://www.iana.org/assignments/media-types/media-types.xhtml), for example `text/plain` or `application/json`.
-- The protocol **MUST** have a `structure` section. The structure section defines the interaction rules of the protocol, and it must be a set of objects. 
-  -  Each object in the structure has the following properties:
-    -  It **MUST** have an `$actions` property. The `$actions` property is an object that describes the interaction rules of the object. The `$actions` property **MUST** have the following definition:
-    - It **MUST** have a `who` property, which **MUST** be set to one of the following values:
-        -  `anyone`
-        -  `author`
-        -  `recipient`. 
-    - It **MUST** have an `of` property, which is a string property that represents the scope of the `$action`. For example, `anyone OF post` means that anyone scoped to the `post` object. 
-    - It **MUST** have an `can` property, which **MUST** be one of the following values:
-      - `create` 
-      - `delete`
-      - `query`
-      - `subscribe`
-      - `read`
-      - `updated`
-      - `co-delete`
-      - `co-update`
+##### Protocol Types
 
+Each type object ****MAY**** contain:
+- `schema` — A URI identifying the JSON schema for records of this type. **Optional**.
+- `dataFormats` — An array of [IANA Media Type](https://www.iana.org/assignments/media-types/media-types.xhtml) strings. **Optional**.
+- `encryptionRequired` — A boolean. When `true`, all records of this type ****MUST**** include encryption. **Optional**.
+
+##### Protocol Actions
+
+The `$actions` array defines access control rules. Each action rule takes one of two forms:
+
+**Actor-based rules** (using `who`):
+```json
+{ "who": "anyone" | "author" | "recipient", "of": "<type-name>", "can": [...] }
+```
+- `who` — ****MUST**** be `"anyone"`, `"author"`, or `"recipient"`.
+- `of` — ****MAY**** be present. References a type name to scope the actor (e.g., `"author"` of `"thread"`).
+- `can` — ****MUST**** be an array of action strings.
+
+**Role-based rules** (using `role`):
+```json
+{ "role": "<protocol-path>", "can": [...] }
+```
+- `role` — ****MUST**** be the [[ref:Protocol Path]] of a type with `$role: true`.
+- `can` — ****MUST**** be an array of action strings.
+
+The following action values are defined:
+
+| Action | Description |
+|--------|-------------|
+| `create` | Create a new record (initial write) |
+| `read` | Read, query, subscribe, or count records |
+| `update` | Update a record authored by the same DID |
+| `co-update` | Update a record authored by a different DID |
+| `delete` | Delete a record authored by the same DID |
+| `co-delete` | Delete a record authored by a different DID |
+| `prune` | Cascading delete of a record and descendants authored by the same DID |
+| `co-prune` | Cascading delete of a record and descendants authored by a different DID |
+
+##### Protocol Rule Sets
+
+Each rule set object in the `structure` ****MAY**** contain the following directives:
+
+- `$actions` — Access control rules (see [Protocol Actions](#protocol-actions)).
+- `$role` — When `true`, records at this path serve as [[ref:Role]] assignments. The `recipient` of the role record is the DID granted the role.
+- `$size` — Size constraints: `{ min?: number, max?: number }` in bytes.
+- `$tags` — Tag schema enforcement:
+  - `$requiredTags` — Array of tag property names that ****MUST**** be present.
+  - `$allowUndefinedTags` — Boolean. When `false`, only tags defined in the schema are permitted.
+  - Additional properties define JSON Schema validation for individual tag values.
+- `$encryption` — Encryption configuration for the [Protocol Path derivation scheme](#protocol-path-scheme):
+  - `rootKeyId` — The fully qualified key ID of the root key.
+  - `publicKeyJwk` — The derived public key as per [[spec:RFC7517]].
+- `$ref` — A cross-protocol reference in `alias:path` format (see [Cross-Protocol Composition](#cross-protocol-composition)).
+- Nested type names — Each non-directive key ****MUST**** reference a type from `types` and contains a nested Protocol Rule Set, defining the parent-child hierarchy.
+
+##### Cross-Protocol Composition {#cross-protocol-composition}
+
+Protocols can reference record types defined in other protocols via the `uses` map and `$ref` nodes:
+
+1. The `uses` property maps alias strings to protocol URIs: `{ "identity": "https://example.com/protocol/identity" }`.
+2. Within `structure`, a `$ref` directive references a type from the aliased protocol: `{ "$ref": "identity:profile" }`.
+3. When installing a protocol with `uses`, the implementation ****MUST**** verify that all referenced protocols are already installed.
+
+#### `ProtocolsQuery`
+
+`ProtocolsQuery` messages query for installed protocol configurations.
+
+##### Descriptor
+
+- The message object ****MUST**** contain a `descriptor` property composed as follows:
+  - `interface` — ****MUST**** be `"Protocols"`.
+  - `method` — ****MUST**** be `"Query"`.
+  - `messageTimestamp` — ****MUST**** be an [[spec:rfc3339]] timestamp.
+  - `filter` — ****MAY**** be present. If present, its value ****MUST**** be an object with a `protocol` property (string URI) to filter by a specific protocol.
+  - `permissionGrantId` — ****MAY**** be present.
+- The message ****MAY**** contain an `authorization` property.
+
+##### Response
+
+```json
+{
+  "status": { "code": 200, "detail": "OK" },
+  "entries": [ ... ]
+}
+```
+
+- `entries` contains an array of `ProtocolsConfigure` messages matching the filter.
+
+##### Authorization
+
+- **Unauthenticated queries** (no `authorization`): only protocols with `published: true` are returned.
+- **Authenticated queries**: the authorization cascade is: [[ref:Tenant]] → [[ref:Permission Grant]] → fall back to published-only.
+
+::: example ProtocolsQuery
+```json
+{
+  "descriptor": {
+    "interface": "Protocols",
+    "method": "Query",
+    "messageTimestamp": "2024-01-15T10:30:00.000000Z",
+    "filter": {
+      "protocol": "https://example.com/protocol/social"
+    }
+  }
+}
+```
+:::
+
+#### DWN Protocol Language
+
+The following JSON Schemas define the DWN Protocol Language. These schemas are the source of truth for protocol definition validation.
 
 <tab-panels selected-index="0">
 <nav>
-  <button type="button">Protocol Definition Structure</button>
-  <button type="button">Protocol Ruleset</button>
+  <button type="button">Protocol Definition</button>
+  <button type="button">Protocol Rule Set</button>
 </nav>
 
 <section>
 
-::: Protocol Definition Structure -- JSON Schema
+::: Protocol Definition -- JSON Schema
 
 ```json
 {
-  "$id": "https://identity.foundation/dwn/json-schemas/protocol-definition.json",
+  "$id": "https://enbox.org/dwn/json-schemas/protocol-definition.json",
   "$schema": "http://json-schema.org/draft-07/schema#",
   "type": "object",
   "additionalProperties": false,
-  "required": [
-    "protocol",
-    "published",
-    "types",
-    "structure"
-  ],
+  "required": ["protocol", "published", "types", "structure"],
   "properties": {
     "protocol": {
       "type": "string"
@@ -1373,6 +1327,10 @@ Please see the following JSON Schema to describe the DWN Protocol Language:
     "published": {
       "type": "boolean"
     },
+    "uses": {
+      "type": "object",
+      "additionalProperties": { "type": "string" }
+    },
     "types": {
       "type": "object",
       "patternProperties": {
@@ -1380,16 +1338,12 @@ Please see the following JSON Schema to describe the DWN Protocol Language:
           "type": "object",
           "additionalProperties": false,
           "properties": {
-            "schema": {
-              "type": "string"
-            },
+            "schema": { "type": "string" },
             "dataFormats": {
               "type": "array",
-              "minItems": 1,
-              "items": {
-                "type": "string"
-              }
-            }
+              "items": { "type": "string" }
+            },
+            "encryptionRequired": { "type": "boolean" }
           }
         }
       }
@@ -1398,10 +1352,11 @@ Please see the following JSON Schema to describe the DWN Protocol Language:
       "type": "object",
       "patternProperties": {
         ".*": {
-          "$ref": "https://identity.foundation/dwn/json-schemas/protocol-rule-set.json"
+          "$ref": "https://enbox.org/dwn/json-schemas/protocol-rule-set.json"
         }
       }
     }
+  }
 }
 ```
 </section>
@@ -1412,20 +1367,18 @@ Please see the following JSON Schema to describe the DWN Protocol Language:
 
 ```json
 {
-  "$id": "https://identity.foundation/dwn/json-schemas/protocol-rule-set.json",
+  "$id": "https://enbox.org/dwn/json-schemas/protocol-rule-set.json",
   "$schema": "http://json-schema.org/draft-07/schema#",
   "type": "object",
-  "additionalProperties": false,
   "properties": {
     "$encryption": {
       "type": "object",
       "additionalProperties": false,
+      "required": ["rootKeyId", "publicKeyJwk"],
       "properties": {
-        "rootKeyId": {
-          "type": "string"
-        },
+        "rootKeyId": { "type": "string" },
         "publicKeyJwk": {
-          "$ref": "https://identity.foundation/dwn/json-schemas/public-jwk.json"
+          "$ref": "https://enbox.org/dwn/json-schemas/public-jwk.json"
         }
       }
     },
@@ -1436,64 +1389,40 @@ Please see the following JSON Schema to describe the DWN Protocol Language:
         "type": "object",
         "oneOf": [
           {
-            "required": [
-              "who",
-              "can"
-            ],
+            "required": ["who", "can"],
             "additionalProperties": false,
             "properties": {
               "who": {
                 "type": "string",
-                "enum": [
-                  "anyone",
-                  "author",
-                  "recipient"
-                ]
+                "enum": ["anyone", "author", "recipient"]
               },
-              "of": {
-                "type": "string"
-              },
+              "of": { "type": "string" },
               "can": {
                 "type": "array",
                 "minItems": 1,
                 "items": {
                   "type": "string",
                   "enum": [
-                    "co-delete",
-                    "co-update",
-                    "create",
-                    "delete",
-                    "read",
-                    "update"
+                    "co-delete", "co-prune", "co-update",
+                    "create", "delete", "prune", "read", "update"
                   ]
                 }
               }
             }
           },
           {
-            "required": [
-              "role",
-              "can"
-            ],
+            "required": ["role", "can"],
             "properties": {
-              "role": {
-                "$comment": "Must be the protocol path of a role record type",
-                "type": "string"
-              },
+              "role": { "type": "string" },
               "can": {
                 "type": "array",
                 "minItems": 1,
                 "items": {
                   "type": "string",
                   "enum": [
-                    "co-delete",
-                    "co-update",
-                    "create",
-                    "delete",
-                    "query",
-                    "subscribe",
-                    "read",
-                    "update"
+                    "co-delete", "co-prune", "co-update",
+                    "create", "delete", "prune",
+                    "query", "subscribe", "read", "update"
                   ]
                 }
               }
@@ -1503,27 +1432,36 @@ Please see the following JSON Schema to describe the DWN Protocol Language:
       }
     },
     "$role": {
-      "$comment": "When `true`, this turns a record into `role` that may be used within a context/sub-context",
       "type": "boolean"
+    },
+    "$ref": {
+      "type": "string"
     },
     "$size": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "min": {
-          "type": "number",
-          "minimum": 0
-        },
-        "max": {
-          "type": "number",
-          "minimum": 0
-        }
+        "min": { "type": "number", "minimum": 0 },
+        "max": { "type": "number", "minimum": 0 }
       }
+    },
+    "$tags": {
+      "type": "object",
+      "properties": {
+        "$requiredTags": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "$allowUndefinedTags": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": true
     }
   },
   "patternProperties": {
     "^[^$].*": {
-      "$ref": "https://identity.foundation/dwn/json-schemas/protocol-rule-set.json"
+      "$ref": "https://enbox.org/dwn/json-schemas/protocol-rule-set.json"
     }
   }
 }
@@ -1531,153 +1469,493 @@ Please see the following JSON Schema to describe the DWN Protocol Language:
 </section>
 </tab-panels>
 
-### Sync
+### Messages
 
-The Sync interface and its methods allow different Decentralized Web Nodes to communicate and sync on the state of the data they contain, including replication of messages and files.
+The Messages interface provides operations that work across all message types (not just Records). These are used for sync, cross-interface reads, and broad event subscriptions.
 
-## Permissions
-::: todo
-Detail how Permissions are requested, granted, revoked and processed
-:::
+#### `MessagesRead`
 
-Permissions are managed via a first-class DWN protocol `https://tbd.website/dwn/permissions` with the following definition:
+`MessagesRead` reads any message by its `messageCid`, regardless of interface. This is primarily used as part of the sync protocol to fetch missing messages.
+
+##### Descriptor
+
+- `interface` — ****MUST**** be `"Messages"`.
+- `method` — ****MUST**** be `"Read"`.
+- `messageTimestamp` — ****MUST**** be an [[spec:rfc3339]] timestamp.
+- `messageCid` — ****MUST**** be the CID of the message to read.
+- `permissionGrantId` — ****MAY**** be present.
+
+The message ****MUST**** contain an `authorization` property.
+
+##### Response
+
 ```json
 {
-   "published":true,
-   "protocol":"https://tbd.website/dwn/permissions",
-   "types":{
-      "request":{
-         "dataFormats":[
-            "application/json"
-         ]
-      },
-      "grant":{
-         "dataFormats":[
-            "application/json"
-         ]
-      },
-      "revocation":{
-         "dataFormats":[
-            "application/json"
-         ]
+  "status": { "code": 200, "detail": "OK" },
+  "entry": {
+    "messageCid": "bafy...",
+    "message": { ... },
+    "data": "<ReadableStream>"
+  }
+}
+```
+
+- `messageCid` — the CID of the message.
+- `message` — the full message object.
+- `data` — only present if the message is a `RecordsWrite` that has associated data.
+
+If the message is not found, the response ****MUST**** have status `404`.
+
+##### Authorization
+
+The author ****MUST**** be the [[ref:Tenant]] or hold a valid [[ref:Permission Grant]] with `Messages`/`Read` scope.
+
+#### `MessagesSubscribe`
+
+`MessagesSubscribe` creates a real-time subscription to **all** message events matching specified filters. Unlike `RecordsSubscribe` which only covers Records events, `MessagesSubscribe` covers all interfaces (Records, Protocols, Messages).
+
+##### Descriptor
+
+- `interface` — ****MUST**** be `"Messages"`.
+- `method` — ****MUST**** be `"Subscribe"`.
+- `messageTimestamp` — ****MUST**** be an [[spec:rfc3339]] timestamp.
+- `filters` — ****MUST**** be an array of `MessagesFilter` objects.
+- `permissionGrantId` — ****MAY**** be present.
+
+The message ****MUST**** contain an `authorization` property.
+
+##### MessagesFilter
+
+Each filter object ****MAY**** contain:
+
+| Property | Type | Description |
+|----------|------|-------------|
+| `interface` | `string` | Filter by interface name (Records, Protocols, Messages) |
+| `method` | `string` | Filter by method name |
+| `protocol` | `string` | Filter by protocol URI |
+| `messageTimestamp` | `RangeFilter` | Filter by message timestamp range |
+
+##### Response
+
+```json
+{
+  "status": { "code": 200, "detail": "OK" },
+  "subscription": {
+    "id": "<subscription-id>",
+    "close": "<function>"
+  }
+}
+```
+
+The subscription fires a `MessageEvent` callback for each matching event. The `MessageEvent` contains `{ message, initialWrite? }`.
+
+If the DWN does not have an [[ref:EventStream]] configured, it ****MUST**** return status `501`.
+
+##### Authorization
+
+The author ****MUST**** be the [[ref:Tenant]] or hold a valid [[ref:Permission Grant]] with `Messages`/`Subscribe` scope (optionally scoped to a protocol).
+
+### Sync
+
+The Sync interface enables different [[ref:Decentralized Web Nodes]] to communicate and synchronize their data state using SMT-based (Sparse Merkle Tree) set reconciliation. This approach provides efficient O(log n) detection of divergent data between nodes, and O(1) verification that nodes are in sync.
+
+#### `MessagesSync`
+
+`MessagesSync` messages perform set reconciliation between two DWN nodes. The protocol uses three actions to progressively narrow down differences.
+
+##### Descriptor
+
+- `interface` — ****MUST**** be `"Messages"`.
+- `method` — ****MUST**** be `"Sync"`.
+- `messageTimestamp` — ****MUST**** be an [[spec:rfc3339]] timestamp.
+- `action` — ****MUST**** be one of: `"root"`, `"subtree"`, or `"leaves"`.
+- `protocol` — ****MAY**** be present for per-protocol scoped sync.
+- `prefix` — ****MAY**** be present for `subtree` and `leaves` actions. A string of `0`s and `1`s representing the bit path in the SMT (max 256 bits).
+- `permissionGrantId` — ****MAY**** be present.
+
+##### Actions
+
+**`root`** — Returns the root hash of the tenant's Sparse Merkle Tree. If a `protocol` is specified, returns the protocol-specific root hash. If two nodes have the same root hash, they are fully in sync.
+
+```json
+{
+  "descriptor": {
+    "interface": "Messages",
+    "method": "Sync",
+    "messageTimestamp": "2024-01-15T10:30:00.000000Z",
+    "action": "root"
+  },
+  "authorization": { ... }
+}
+```
+
+Response: `{ "status": { "code": 200 }, "root": "<hex-hash>" }`
+
+**`subtree`** — Returns the hash at a given bit prefix in the tree. Used for binary search of divergent subtrees during set reconciliation.
+
+```json
+{
+  "descriptor": {
+    "interface": "Messages",
+    "method": "Sync",
+    "messageTimestamp": "2024-01-15T10:30:00.000000Z",
+    "action": "subtree",
+    "prefix": "0110"
+  },
+  "authorization": { ... }
+}
+```
+
+Response: `{ "status": { "code": 200 }, "hash": "<hex-hash>" }`
+
+**`leaves`** — Returns all `messageCid` values under a given bit prefix. Used to enumerate actual messages in a divergent subtree.
+
+```json
+{
+  "descriptor": {
+    "interface": "Messages",
+    "method": "Sync",
+    "messageTimestamp": "2024-01-15T10:30:00.000000Z",
+    "action": "leaves",
+    "prefix": "011010"
+  },
+  "authorization": { ... }
+}
+```
+
+Response: `{ "status": { "code": 200 }, "entries": ["bafy...", "bafy..."] }`
+
+##### Sync Flow
+
+1. **Compare root hashes** via `action: "root"`. If roots match, nodes are in sync — done.
+2. **Walk the tree** — if roots differ, use `action: "subtree"` with progressively longer prefixes to binary search for divergent subtrees.
+3. **Enumerate differences** — once a small enough divergent subtree is found, use `action: "leaves"` to get the `messageCid` values.
+4. **Fetch missing messages** — use `MessagesRead` to retrieve messages that exist on one node but not the other.
+5. **Apply messages** — process the missing messages on the receiving node.
+
+##### StateIndex / Sparse Merkle Tree
+
+The StateIndex maintains a Sparse Merkle Tree (SMT) for each tenant:
+
+- **Depth**: 256 levels (SHA-256 hash space).
+- **Keys**: SHA-256 hashes of `messageCid` values, mapped to bit paths in the tree.
+- **Default hashes**: Precomputed hashes for empty subtrees at each level, enabling efficient sparse representation.
+- **Root hash**: A deterministic hash representing the complete state of all messages for a tenant.
+- **Per-protocol sub-trees**: Separate SMTs for each protocol, enabling scoped synchronization of individual protocols between nodes.
+
+##### Per-Protocol Sync
+
+When a `protocol` is specified in the `MessagesSync` descriptor, the sync operation is scoped to only messages belonging to that protocol. This enables selective synchronization — for example, syncing only a specific app's data between nodes without transferring unrelated records.
+
+##### Authorization
+
+The author ****MUST**** be the [[ref:Tenant]] or hold a valid [[ref:Permission Grant]] with `Messages`/`Sync` scope. Protocol-scoped sync grants can restrict sync to a specific protocol.
+
+## Permissions
+
+Permissions are managed via a first-class DWN protocol at `https://tbd.website/dwn/permissions`. This protocol defines three record types — `request`, `grant`, and `grant/revocation` (nested) — that together form a complete authorization delegation system.
+
+### Permissions Protocol Definition
+
+```json
+{
+  "published": true,
+  "protocol": "https://tbd.website/dwn/permissions",
+  "types": {
+    "request": {
+      "dataFormats": ["application/json"]
+    },
+    "grant": {
+      "dataFormats": ["application/json"]
+    },
+    "revocation": {
+      "dataFormats": ["application/json"]
+    }
+  },
+  "structure": {
+    "request": {
+      "$size": { "max": 10000 },
+      "$actions": [
+        { "who": "anyone", "can": ["create"] }
+      ]
+    },
+    "grant": {
+      "$size": { "max": 10000 },
+      "$actions": [
+        { "who": "recipient", "of": "grant", "can": ["read", "query"] }
+      ],
+      "revocation": {
+        "$size": { "max": 10000 },
+        "$actions": [
+          { "who": "anyone", "can": ["read"] }
+        ]
       }
-   },
-   "structure":{
-      "request":{
-         "$size":{
-            "max":10000
-         },
-         "$actions":[
-            {
-               "who":"anyone",
-               "can":[
-                  "create"
-               ]
-            }
-         ]
-      },
-      "grant":{
-         "$size":{
-            "max":10000
-         },
-         "$actions":[
-            {
-               "who":"recipient",
-               "of":"grant",
-               "can":[
-                  "read",
-                  "query"
-               ]
-            }
-         ],
-         "revocation":{
-            "$size":{
-               "max":10000
-            },
-            "$actions":[
-               {
-                  "who":"anyone",
-                  "can":[
-                     "read"
-                  ]
-               }
-            ]
-         }
-      }
-   }
+    }
+  }
 }
 ```
 
 ### PermissionRequest
-::: todo
-Detail PermissionRequests
-:::
+
+A `PermissionRequest` is a `RecordsWrite` to the permissions protocol at the `request` path. Any DID can create a permission request to another DID's DWN.
+
+The data payload of a permission request ****MUST**** be a JSON object (`PermissionRequestData`) with the following properties:
+
+- `delegated` — ****MUST**** be a boolean. When `true`, the request is for a [[ref:Delegated Grant]] that allows acting on behalf of the grantor.
+- `description` — ****MAY**** be present. A human-readable description of the requested permission.
+- `scope` — ****MUST**** be a [Permission Scope](#permission-scopes) object defining the interface, method, and optional protocol bounds.
+- `conditions` — ****MAY**** be present. A [Permission Conditions](#permission-conditions) object.
+
 ### PermissionGrant
-::: todo
-Detail PermissionGrant
-:::
+
+A `PermissionGrant` is a `RecordsWrite` to the permissions protocol at the `grant` path. Only the [[ref:Tenant]] (or a delegate) can create grants.
+
+The data payload of a permission grant ****MUST**** be a JSON object (`PermissionGrantData`) with the following properties:
+
+- `description` — ****MAY**** be present. A human-readable description.
+- `requestId` — ****MAY**** be present. The `recordId` of the `PermissionRequest` this grant is responding to.
+- `dateExpires` — ****MUST**** be an [[spec:rfc3339]] timestamp. The grant is invalid after this time.
+- `delegated` — ****MAY**** be present. When `true`, the grantee can act on behalf of the grantor via `authorDelegatedGrant`.
+- `scope` — ****MUST**** be a [Permission Scope](#permission-scopes) object.
+- `conditions` — ****MAY**** be present. A [Permission Conditions](#permission-conditions) object.
+
+The `recipient` field of the grant record is the grantee DID.
+
+#### Grant Authorization Flow
+
+When a message includes a `permissionGrantId`, the implementation ****MUST**** validate:
+
+1. **Grantor/grantee match**: The grantor of the grant ****MUST**** be the [[ref:Tenant]] (or the tenant must be acting through delegation). The grantee ****MUST**** match the message author.
+2. **Active period**: The current time ****MUST**** be between the grant's `dateCreated` (from the `RecordsWrite` message) and `dateExpires`.
+3. **Revocation check**: There ****MUST NOT**** be an active `PermissionRevocation` record nested under the grant.
+4. **Scope match**: The message's interface and method ****MUST**** match the grant's scope. For Records scopes, the protocol (and optionally `protocolPath` or `contextId`) ****MUST**** match.
+5. **Conditions check**: If the grant has conditions (e.g., `publication: "Required"`), the message ****MUST**** satisfy them.
+
 ### PermissionRevocation
-::: todo
-Detail PermissionRevocation
-:::
+
+A `PermissionRevocation` is a `RecordsWrite` to the permissions protocol at the `grant/revocation` path (nested under a specific grant). This revokes the parent grant.
+
+The data payload of a permission revocation ****MUST**** be a JSON object (`PermissionRevocationData`) with the following properties:
+
+- `description` — ****MAY**** be present. A human-readable reason for revocation.
+
+### Delegation
+
+Grants with `delegated: true` allow the grantee to act on behalf of the grantor:
+
+- The message includes an `authorDelegatedGrant` property in the authorization model, containing the full delegated grant message.
+- The [[ref:Author]] is extracted from the **grantor** of the delegated grant, not from the direct signer.
+- This enables scenarios like an app acting on behalf of a user.
+
+### Permission Scopes {#permission-scopes}
+
+Permission scopes define the bounds of what a grant authorizes. There are three variants:
+
+**Protocols Scope:**
+```json
+{
+  "interface": "Protocols",
+  "method": "Configure" | "Query",
+  "protocol": "https://example.com/protocol/..." 
+}
+```
+- `protocol` is optional — when present, restricts to a specific protocol.
+
+**Messages Scope:**
+```json
+{
+  "interface": "Messages",
+  "method": "Read" | "Subscribe" | "Sync",
+  "protocol": "https://example.com/protocol/..."
+}
+```
+- `protocol` is optional — when present, restricts to messages for a specific protocol.
+
+**Records Scope:**
+```json
+{
+  "interface": "Records",
+  "method": "Read" | "Write" | "Query" | "Subscribe" | "Delete" | "Count",
+  "protocol": "https://example.com/protocol/...",
+  "contextId": "abc123/def456",
+  "protocolPath": "thread/reply"
+}
+```
+- `protocol` is **required** for Records scopes.
+- `contextId` and `protocolPath` are mutually exclusive — specify one or neither, not both.
+- `contextId` scopes the grant to a specific protocol context subtree.
+- `protocolPath` scopes the grant to a specific type path within the protocol.
+
+### Permission Conditions {#permission-conditions}
+
+```json
+{
+  "publication": "Required" | "Prohibited"
+}
+```
+
+- `publication` — When `"Required"`, the granted operation ****MUST**** produce a published record. When `"Prohibited"`, the granted operation ****MUST NOT**** produce a published record.
+
+### Protocol Tagging
+
+Permission records scoped to a protocol include a `tags.protocol` property on the underlying `RecordsWrite`. This enables efficient filtered queries for grants and requests by protocol.
 
 
 ## Encryption
 
-Each Decentralized Web Node (DWN) supports encryption at the individual message level. Encryption of data is performed using a symmetric key unique to each message. The symmetric key is then encrypted with one or more public keys derived using the HMAC-based Key Derivation Function as specified in [[spec:RFC5869]] together with one of the [key derivation path schemes](#key-derivation-path-schemes) defined in this specification.  Each key derivation path scheme is optimized for a particular usage pattern of the Decentralized Web Node. Application and protocol developers can select schemes that best fit their requirements.
+Each [[ref:Decentralized Web Node]] supports encryption at the individual message level. Encryption uses a two-layer approach:
 
-Encrypted messages must include an `encryption` property. This property contains the encrypted symmetric key(s) and metadata related to asymmetric key derivation. The `encryption` property allows the recipient, who possesses the corresponding private key, to decrypt the symmetric key and, consequently, the message data itself. For complete details on the `encryption` property, refer to [RecordsWrite](#recordswrite).
+1. **Symmetric encryption**: Data is encrypted with a unique AES-256-CTR key per message.
+2. **Asymmetric key wrapping**: The symmetric key is encrypted with one or more public keys derived via HKDF ([[spec:RFC5869]]) using one of the [key derivation schemes](#key-derivation-schemes) defined below.
 
-To enable encryption within a protocol, developers must declare the `$encryption` property in the protocol's definition as detailed in [Protocol Definitions](#protocol-definitions).
+Encrypted messages ****MUST**** include an `encryption` property on the `RecordsWrite` message. This property contains the encrypted symmetric key(s) and metadata for key derivation.
 
+To enable encryption within a protocol, developers ****MUST**** declare the `$encryption` property in the protocol's rule set (see [Protocol Definitions](#protocol-definitions)), or set `encryptionRequired: true` on a protocol type.
 
-### Key Derivation Path Schemes
+### EncryptionProperty Structure
 
-#### Protocol Path Scheme
-
-This scheme enables the owner of a Decentralized Web Node to derive and specify public keys at each level of the protocol path hierarchy, facilitating incoming encrypted communication from others without the need for additional bootstrapping.
-
-Due to the hierarchical nature of the keys, the private key corresponding to any given protocol path can decrypt all records in the descending protocol paths. This feature allows protocol designers to strategically distribute the private key at specific protocol path levels based on their specific requirements.
-
-The hierarchical derivation path segments of this scheme must follow the structure:
+The `encryption` property on a `RecordsWrite` message ****MUST**** be an object composed as follows:
 
 ```json
-["protocolPath", <protocol-url>, <root-level-record-type>, <next-level-record-type>, ...]
+{
+  "algorithm": "A256CTR",
+  "initializationVector": "<base64url>",
+  "keyEncryption": [
+    {
+      "rootKeyId": "did:example:alice#key-1",
+      "derivedPublicKey": { ... },
+      "derivationScheme": "protocolPath",
+      "algorithm": "ECIES-ES256K",
+      "initializationVector": "<base64url>",
+      "ephemeralPublicKey": { ... },
+      "messageAuthenticationCode": "<base64url>",
+      "encryptedKey": "<base64url>"
+    }
+  ]
+}
 ```
 
+- `algorithm` — ****MUST**** be `"A256CTR"` (AES-256 in Counter mode).
+- `initializationVector` — ****MUST**** be a `base64url` encoded string of the IV used for symmetric encryption.
+- `keyEncryption` — ****MUST**** be an array of `EncryptedKey` objects, one per recipient/derivation path.
 
-#### Protocol Context Scheme
+### EncryptedKey Structure
 
-This scheme allows the initiator of a new record context to derive and specify a public key that encrypts all symmetric keys within the context. The holder of the corresponding context derived private key can decrypt all messages within the context.
+Each `EncryptedKey` object ****MUST**** contain:
 
-Under this scheme, a recommended pattern for distributing the private key to a participant is to include the encrypted private key in the participant's _role record_ itself. This encryption uses the public key declared in the recipient's own instance of the configuration of the same protocol. This approach ensures that all essential cryptographic materials remain within the record context hierarchy.
+- `rootKeyId` — The fully qualified key ID of the root key used in key derivation (e.g., `did:example:alice#key-1`).
+- `derivedPublicKey` — ****MAY**** be present. The derived public key in JWK format ([[spec:RFC7517]]) used to encrypt the symmetric key.
+- `derivationScheme` — ****MUST**** be one of the four [key derivation schemes](#key-derivation-schemes).
+- `algorithm` — ****MUST**** be `"ECIES-ES256K"` (Elliptic Curve Integrated Encryption Scheme using secp256k1).
+- `initializationVector` — ****MUST**** be a `base64url` string of the IV for asymmetric encryption.
+- `ephemeralPublicKey` — ****MUST**** be a JWK representing the ephemeral public key used in ECIES.
+- `messageAuthenticationCode` — ****MUST**** be a `base64url` string of the MAC.
+- `encryptedKey` — ****MUST**** be a `base64url` encoded string of the encrypted symmetric key.
 
-The derivation path segments of this scheme must use the structure below:
+### Key Derivation Schemes {#key-derivation-schemes}
+
+All key derivation uses HKDF ([[spec:RFC5869]]) with SHA-256 on secp256k1 keys. There are four derivation schemes, each optimized for a different usage pattern:
+
+#### Protocol Path Scheme (`protocolPath`)
+
+Derives keys based on the protocol URI and type hierarchy path. Enables the DWN owner to specify public keys at each level of the protocol path hierarchy.
+
+Due to the hierarchical nature of the keys, a private key at a given protocol path level can decrypt all records at descending levels.
+
+Derivation path:
+```json
+["protocolPath", "<protocol-uri>", "<root-type>", "<child-type>", ...]
+```
+
+Example: `["protocolPath", "https://example.com/protocol/social", "thread", "reply"]`
+
+#### Protocol Context Scheme (`protocolContext`)
+
+Derives a key per protocol context (conversation/thread). The initiator of a new context derives the key, and participants receive the private key via their role record.
+
+Derivation path:
+```json
+["protocolContext", "<root-context-id>"]
+```
+
+Example: `["protocolContext", "bafy...abc123"]`
+
+#### Schemas Scheme (`schemas`)
+
+Derives keys based on the schema URI. Used for flat-space (non-protocol) records organized by schema.
+
+Derivation path:
+```json
+["schemas", "<schema-uri>"]
+```
+
+Example: `["schemas", "https://example.com/schemas/note"]`
+
+#### Data Formats Scheme (`dataFormats`)
+
+Derives keys based on the MIME type. Used for flat-space records organized by data format.
+
+Derivation path:
+```json
+["dataFormats", "<mime-type>"]
+```
+
+Example: `["dataFormats", "application/json"]`
+
+### DerivedPrivateJwk
+
+The `DerivedPrivateJwk` structure tracks the key derivation chain, enabling clients to derive the correct private key for decryption:
 
 ```json
-["protocolContext", <root-context-id>]
+{
+  "rootKeyId": "did:example:alice#key-1",
+  "derivationScheme": "protocolPath",
+  "derivationPath": ["protocolPath", "https://...", "thread", "reply"],
+  "derivedPrivateKey": { ... }
+}
 ```
 
+### Supported Encryption Algorithms
 
-### Supported Encryption Schemes
+A conforming implementation ****MUST**** support the following encryption combination:
 
-A conforming implementation ****MUST**** be capable of encrypting and decrypting data stored in Decentralized Web Nodes using the following combinations of cryptographic schemes. Each scheme is a pair, wherein the symmetric keys are used to encrypt the data being protected, then subsequently shared with permitted recipients via encryption of the symmetric keys using the asymmetric key of each recipient.
+| Asymmetric Key Wrapping | Symmetric Data Encryption |
+| ----------------------- | ------------------------- |
+| `ECIES-ES256K` (secp256k1) | `A256CTR` (AES-256-CTR) |
 
-| Asymmetric Key | Symmetric Key       |
-| -------------- | ------------------- |
-| `ECIES-ES256K` | `AES-CTR`           |
-| `X25519`       | `AES-GCM`           |
-| `X25519`       | `XSalsa20-Poly1305` |
-
-### Supported Encryption Formats
-
-A conforming implementation ****MUST**** be capable of encrypting and decrypting data stored in Decentralized Web Nodes using the following combinations of cryptographic schemes. Each scheme is a pair, wherein the symmetric keys are used to encrypt the data being protected, then subsequently shared with permitted recipients via encryption of the symmetric keys using the asymmetric key of each recipient.
-
-| Label    | Format              |
-| -------- | ------------------- |
-| `jwe`    | `AES-GCM`           |
-| `X25519` | `XSalsa20-Poly1305` |
+Only secp256k1 keys are supported for encryption key derivation.
 
 ## Normative References
 
-[[spec]]
+[[spec:RFC7515]]
+~ [JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515) — Used for message authorization and attestation signatures.
+
+[[spec:RFC7517]]
+~ [JSON Web Key (JWK)](https://www.rfc-editor.org/rfc/rfc7517) — Used for representing cryptographic keys in encryption and signing.
+
+[[spec:RFC7518]]
+~ [JSON Web Algorithms (JWA)](https://www.rfc-editor.org/rfc/rfc7518) — Defines algorithms used for signing (EdDSA, ES256K, ES256) and encryption.
+
+[[spec:RFC5869]]
+~ [HMAC-based Extract-and-Expand Key Derivation Function (HKDF)](https://www.rfc-editor.org/rfc/rfc5869) — Used for hierarchical key derivation in all four encryption key derivation schemes.
+
+[[spec:RFC3339]]
+~ [Date and Time on the Internet: Timestamps](https://www.rfc-editor.org/rfc/rfc3339) — All timestamps in DWN messages use this format.
+
+[IPLD CID Specification](https://github.com/multiformats/cid)
+~ Content Identifiers used for message CIDs, Record IDs, Entry IDs, and data CIDs.
+
+[DAG-CBOR Codec](https://github.com/ipld/specs/blob/master/block-layer/codecs/dag-cbor.md)
+~ CBOR-based codec used for encoding message descriptors for CID computation.
+
+[DAG-PB Codec](https://github.com/ipld/specs/blob/master/block-layer/codecs/dag-pb.md)
+~ Protocol Buffers-based codec (UnixFS) used for computing data CIDs.
+
+[DID Core (W3C)](https://www.w3.org/TR/did-core/)
+~ Decentralized Identifiers specification. DWN uses DIDs for identity, authentication, and authorization.
+
+[IANA Media Types](https://www.iana.org/assignments/media-types/media-types.xhtml)
+~ Used for the `dataFormat` property in record descriptors.
+
+[JSON Schema](https://json-schema.org/specification)
+~ Used for message validation and protocol type/tag schema enforcement.
