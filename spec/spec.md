@@ -901,7 +901,7 @@ The following properties are **mutable** — they may change on subsequent write
 2. **Updates**: Subsequent `RecordsWrite` messages with the same `recordId`. Immutable properties ****MUST**** remain unchanged. The newest `messageTimestamp` wins; if timestamps are equal, the lexicographically greater CID wins.
 3. **Delete**: A `RecordsDelete` message tombstones the record. The [[ref:Initial Write]] is always retained.
 4. **Write after Delete**: A new `RecordsWrite` after a `RecordsDelete` is permitted, effectively re-opening the record.
-```
+
 #### `RecordsSubscribe`
 
 `RecordsSubscribe` messages create a real-time subscription to record events (writes and deletes) matching specified filters. This requires an [[ref:EventStream]] to be configured on the DWN.
