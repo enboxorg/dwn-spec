@@ -2188,10 +2188,6 @@ Both suites use the same key agreement mechanism (ECDH-ES with X25519 and AES-25
 
 An implementation ****MUST**** be able to **decrypt** records encrypted with either suite. When **encrypting**, an implementation ****MAY**** use either suite. If no preference is specified, `A256GCM` ****SHOULD**** be the default.
 
-::: note
-The current `dwn-sdk-js` implementation uses a legacy encryption scheme (AES-256-CTR + ECIES-ES256K with secp256k1). Implementations ****SHOULD**** migrate to the JWE-based scheme defined here. During the transition period, implementations ****MAY**** accept both the legacy format and JWE for decryption.
-:::
-
 ### Encryption Property (JWE Structure) {#encryption-property}
 
 The `encryption` property on a `RecordsWrite` message ****MUST**** use the JWE General JSON Serialization ([[spec:RFC7516]] Section 7.2.1), with the following modification: the `ciphertext` field is ****omitted**** from the encryption property. The encrypted record data is stored in the DWN's data layer (referenced by `dataCid`) rather than inline in the JWE structure. This separation allows the DWN to store and transfer encrypted data using the same mechanisms as unencrypted data.
