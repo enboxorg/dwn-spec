@@ -491,9 +491,9 @@ The `authorization` property, when present, ****MUST**** be an object composed a
 - The object ****MAY**** contain an `ownerSignature` property. If present, its value ****MUST**** be a General JWS signed by the DWN [[ref:Tenant]]. This is used when the owner co-signs a record for retention in their DWN (e.g., storing a record authored by another DID).
 - The object ****MAY**** contain an `authorDelegatedGrant` property. If present, its value ****MUST**** be a complete `RecordsWrite` message representing the [[ref:Delegated Grant]] being invoked. When present, the [[ref:Author]] is extracted from the grantor of the delegated grant, not from the direct signer.
 - The object ****MAY**** contain an `ownerDelegatedGrant` property. If present, its value ****MUST**** be a complete `RecordsWrite` message representing a delegated grant for owner-level operations.
-- The object ****MUST**** contain an `authorKeyDeliveryPublicKey` property for `RecordsWrite` messages that include encryption in a multi-party protocol context. Its value ****MUST**** be an object containing:
-  - `rootKeyId` — the fully qualified key ID of the author's root X25519 encryption key.
-  - `publicKeyJwk` — the author's X25519 public key derived via the [Protocol Path Scheme](#protocol-path-scheme) for the key-delivery protocol's `contextKey` path. This enables the DWN owner to encrypt the context key back to the author without querying the author's DWN.
+- The object ****MUST**** contain an `authorKeyDeliveryPublicKey` property on `RecordsWrite` messages when **both** of the following conditions are true: (a) the write is **cross-DWN** (the author is writing to a DWN they do not own), and (b) the protocol context is **multi-party** (the root protocol path's subtree contains `$role` record types or relational `$actions` rules that grant other DIDs read access). Its value ****MUST**** be an object containing:
+  - `rootKeyId` — the fully qualified verification method ID of the author's root encryption key (e.g., `did:example:bob#enc`).
+  - `publicKeyJwk` — the author's public key derived via the [Protocol Path Scheme](#protocol-path-scheme) for the key-delivery protocol's `contextKey` path. This enables the DWN owner to encrypt the context decryption key back to the author without resolving the author's DID Document or querying the author's DWN.
 
 #### JWS Signature Structure
 
