@@ -10,6 +10,15 @@ Decentralized Web Node
 
 **Editors:**
 ~ [Liran Cohen](https://www.linkedin.com/in/itsliran/) (Enbox)
+~ [Andor Kesselman](https://www.linkedin.com/in/andorsk/)
+~ [Daniel Buchner](https://www.linkedin.com/in/dbuchner/) (Block)
+~ [Tobias Looker](https://www.linkedin.com/in/tplooker) (Mattr)
+
+**Contributors:**
+~ [Henry Tsai](https://www.linkedin.com/in/henry-tsai-6b884014/) (Microsoft)
+~ [XinAn Xu](https://www.linkedin.com/in/xinan-xu-b868a326/) (Microsoft)
+~ [Moe Jangda](https://www.linkedin.com/in/moejangda/) (Block)
+~ [Alan Karp](https://github.com/alanhkarp)
 
 **Participate:**
 ~ [GitHub repo](https://github.com/enboxorg/dwn-spec)
