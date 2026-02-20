@@ -1928,7 +1928,7 @@ Example: `["protocolPath", "https://example.com/protocol/social", "thread", "rep
 
 #### Protocol Context Scheme (`protocolContext`)
 
-Derives a key per protocol context (conversation/thread). The initiator of a new context derives the key, and participants receive the private key via their role record.
+Derives a key per protocol context (conversation/thread). The DWN owner derives the context key, and participants receive it via the [Key Delivery Protocol](#key-delivery-protocol).
 
 Derivation path:
 ```json
@@ -1982,6 +1982,72 @@ To decrypt a record, an implementation ****MUST****:
 4. Perform ECDH-ES key agreement using the derived private key and the `epk` (ephemeral public key) from the recipient header.
 5. Derive the KEK via Concat KDF and unwrap the CEK from `encrypted_key` using AES-256 Key Unwrap.
 6. Decrypt the `ciphertext` using the CEK with the algorithm specified by `enc`, verifying the authentication `tag`.
+
+### Key Delivery Protocol {#key-delivery-protocol}
+
+In multi-party protocol contexts (e.g., group conversations), records are encrypted using the [Protocol Context Scheme](#protocol-context-scheme). Since only the DWN owner can derive the context private key from their root key, other participants need a mechanism to receive it. The **key delivery protocol** provides this mechanism.
+
+#### Protocol Definition
+
+The key delivery protocol is a private DWN protocol with the following definition:
+
+```json
+{
+  "protocol": "https://enbox.org/protocols/key-delivery",
+  "published": false,
+  "types": {
+    "contextKey": {
+      "dataFormats": ["application/json"]
+    }
+  },
+  "structure": {
+    "contextKey": {
+      "$actions": [
+        { "who": "recipient", "of": "contextKey", "can": ["read"] }
+      ],
+      "$tags": {
+        "$requiredTags": ["protocol", "contextId"],
+        "$allowUndefinedTags": false,
+        "protocol": { "type": "string" },
+        "contextId": { "type": "string" }
+      }
+    }
+  }
+}
+```
+
+The protocol defines a single record type (`contextKey`) whose data is a JSON-serialized `DerivedPrivateJwk`. Only the `recipient` of a `contextKey` record can read it.
+
+#### Context Key Distribution
+
+When the DWN owner detects a new participant in a multi-party context (e.g., a new role assignment or a record from an external author), the implementation ****MUST****:
+
+1. Derive the context private key from the owner's root X25519 key using the [Protocol Context Scheme](#protocol-context-scheme).
+2. Serialize the derived key as a `DerivedPrivateJwk` JSON payload.
+3. Write a `contextKey` record to the owner's DWN with:
+   - `recipient` set to the participant's DID.
+   - `tags.protocol` set to the source protocol URI.
+   - `tags.contextId` set to the root context ID.
+   - The record data encrypted using the [Protocol Path Scheme](#protocol-path-scheme) for the key-delivery protocol (****NOT**** the Protocol Context Scheme, which would create a circular dependency).
+4. The record ****SHOULD**** be eagerly sent to the owner's remote DWN for immediate availability.
+
+#### `authorKeyDeliveryPublicKey`
+
+When an external author writes an encrypted record to another DID's DWN in a multi-party context, the author ****SHOULD**** include an `authorKeyDeliveryPublicKey` in the `RecordsWrite` authorization. This allows the DWN owner to encrypt the context key back to the author without querying the author's DWN.
+
+The `authorKeyDeliveryPublicKey` ****MUST**** be an object containing:
+
+- `rootKeyId` — The fully qualified key ID of the author's root X25519 encryption key.
+- `publicKeyJwk` — The author's X25519 public key derived via the Protocol Path Scheme for the key-delivery protocol's `contextKey` path: `["protocolPath", "https://enbox.org/protocols/key-delivery", "contextKey"]`.
+
+#### Participant Decryption Flow
+
+When a participant needs to decrypt a record encrypted with the Protocol Context Scheme:
+
+1. Query the context owner's DWN for `contextKey` records matching the source protocol and context ID.
+2. Decrypt the `contextKey` record using the participant's own Protocol Path key for the key-delivery protocol.
+3. Parse the `DerivedPrivateJwk` payload to obtain the context private key.
+4. Use the context private key to derive the leaf key and decrypt the application record's JWE.
 
 ### Future Work: Algorithm Negotiation
 
