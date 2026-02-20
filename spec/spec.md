@@ -1108,8 +1108,8 @@ The [[ref:Initial Write]] is **always retained** — it is never deleted, even w
 
 When processing a `ProtocolsConfigure` message, a conforming implementation ****MUST**** perform the following steps:
 
-1. Validate the `definition` against the Protocol Definition schema.
-2. If the definition contains a `uses` property (cross-protocol references), verify that all referenced protocols are already installed in the DWN.
+1. Validate the `definition` against the Protocol Definition schema, including code-level validation of `uses` (alias patterns, URL normalization, no self-references), `$ref` constraints (root-level only, pure attachment point), and cross-protocol `role`/`of` alias validity.
+2. If the definition contains a `uses` property (cross-protocol references), verify that: all referenced protocols are already installed in the DWN; all `$ref` type paths exist in the referenced protocol's structure; all cross-protocol `role` paths point to `$role: true` nodes; and all cross-protocol `of` paths exist in the referenced protocol's structure.
 3. **Version tracking**: All `ProtocolsConfigure` messages for the same `protocol` URI ****MUST**** be stored, not just the newest. The implementation ****MUST**** track which version is the latest via an `isLatestBaseState` flag (or equivalent). This is required for **temporal protocol governance**: records created under an older protocol version continue to be governed by that version's rules. When evaluating protocol authorization, the implementation ****MUST**** use the protocol definition that was active at the time the governed record was created (`messageTimestamp` of the governing `ProtocolsConfigure` ****MUST**** be less than or equal to the `messageTimestamp` of the record being authorized).
 4. **Conflict resolution**: If a configuration already exists for the same `protocol` URI with the same `messageTimestamp`, the message with the lexicographically greater CID wins.
 5. Perform any indexing, setup, or optimization processes required to enforce the protocol rules.
@@ -1196,9 +1196,9 @@ Protocol Definition objects are declarative rule sets that specify the types, hi
 
 - `protocol` — ****MUST**** be a URI that uniquely identifies the protocol.
 - `published` — ****MUST**** be a boolean. When `true`, the protocol configuration is discoverable via unauthenticated `ProtocolsQuery`.
-- `uses` — ****MAY**** be present. An object mapping alias strings to protocol URIs for [cross-protocol composition](#cross-protocol-composition).
+- `uses` — ****MAY**** be present. An object mapping alias strings to protocol URIs for [cross-protocol composition](#cross-protocol-composition). If present, it ****MUST**** have at least one entry. Alias keys ****MUST**** match the pattern `^[a-zA-Z][a-zA-Z0-9_-]*$`. Values ****MUST**** be valid, normalized protocol URIs. A protocol ****MUST NOT**** reference itself via `uses`.
 - `types` — ****MUST**** be an object defining the record types in the protocol. Each key is a type name, and each value is a [Protocol Type](#protocol-types) object.
-- `structure` — ****MUST**** be an object defining the hierarchical structure and rules. Each key ****MUST**** match a type name from `types`, and each value is a [Protocol Rule Set](#protocol-rule-sets).
+- `structure` — ****MUST**** be an object defining the hierarchical structure and rules. Each key ****MUST**** match a type name from `types` (unless it has a `$ref` directive — see [Cross-Protocol Composition](#cross-protocol-composition)), and each value is a [Protocol Rule Set](#protocol-rule-sets).
 
 ##### Protocol Types
 
@@ -1216,14 +1216,14 @@ The `$actions` array defines access control rules. Each action rule takes one of
 { "who": "anyone" | "author" | "recipient", "of": "<type-name>", "can": [...] }
 ```
 - `who` — ****MUST**** be `"anyone"`, `"author"`, or `"recipient"`.
-- `of` — ****MAY**** be present. References a type name to scope the actor (e.g., `"author"` of `"thread"`).
+- `of` — ****MAY**** be present. When `who` is `"author"` or `"recipient"`, `of` scopes the check to the record at the referenced type path. For local references, `of` ****MUST**** reference the current type or an ancestor in the protocol hierarchy. For cross-protocol references (see [Cross-Protocol Composition](#cross-protocol-composition)), `of` uses the `alias:path` format (e.g., `"threads:thread"`) and is matched by both `protocol` URI and `protocolPath`. When `who` is `"anyone"`, `of` ****MUST**** be omitted.
 - `can` — ****MUST**** be an array of action strings.
 
 **Role-based rules** (using `role`):
 ```json
 { "role": "<protocol-path>", "can": [...] }
 ```
-- `role` — ****MUST**** be the [[ref:Protocol Path]] of a type with `$role: true`.
+- `role` — ****MUST**** be the [[ref:Protocol Path]] of a type with `$role: true`. For local roles, this is a path within the same protocol (e.g., `"thread/participant"`). For cross-protocol roles, this uses the `alias:path` format (e.g., `"threads:thread/participant"`) where the alias maps to an external protocol's URI via the `uses` map and the path points to a `$role: true` node in that protocol.
 - `can` — ****MUST**** be an array of action strings.
 
 The following action values are defined:
@@ -1248,7 +1248,7 @@ There are no separate `query`, `subscribe`, or `count` action values. The `read`
 Each rule set object in the `structure` ****MAY**** contain the following directives:
 
 - `$actions` — Access control rules (see [Protocol Actions](#protocol-actions)).
-- `$role` — When `true`, records at this path serve as [[ref:Role]] assignments. The `recipient` of the role record is the DID granted the role.
+- `$role` — When `true`, records at this path serve as [[ref:Role]] assignments. The `recipient` of the role record is the DID granted the role. Role records ****MUST**** have a `recipient`. A given DID ****MUST NOT**** be assigned the same role more than once within the same parent context (duplicate recipients are rejected). Roles are scoped to their context — a role record under `thread/participant` grants the recipient access only within that thread's context. Deleting a role record revokes the role (the `isLatestBaseState` filter ensures deleted records are invisible during role lookups).
 - `$size` — Size constraints: `{ min?: number, max?: number }` in bytes.
 - `$tags` — Tag schema enforcement:
   - `$requiredTags` — Array of tag property names that ****MUST**** be present.
@@ -1257,16 +1257,165 @@ Each rule set object in the `structure` ****MAY**** contain the following direct
 - `$encryption` — Encryption configuration for the [Protocol Path derivation scheme](#protocol-path-scheme):
   - `rootKeyId` — The fully qualified key ID of the root X25519 encryption key.
   - `publicKeyJwk` — The derived X25519 public key as per [[spec:RFC7517]]. ****MUST**** have `crv` set to `X25519`.
-- `$ref` — A cross-protocol reference in `alias:path` format (see [Cross-Protocol Composition](#cross-protocol-composition)).
-- Nested type names — Each non-directive key ****MUST**** reference a type from `types` and contains a nested Protocol Rule Set, defining the parent-child hierarchy.
+- `$ref` — A cross-protocol reference in `alias:path` format (see [Cross-Protocol Composition](#cross-protocol-composition)). The value ****MUST**** match the pattern `^[a-zA-Z][a-zA-Z0-9_-]*:.+$` where the portion before `:` is an alias from the `uses` map and the portion after `:` is a protocol path in the referenced protocol's structure.
+- Nested type names — Each non-directive key ****MUST**** reference a type from `types` (unless the node has a `$ref` directive) and contains a nested Protocol Rule Set, defining the parent-child hierarchy.
 
 ##### Cross-Protocol Composition {#cross-protocol-composition}
 
-Protocols can reference record types defined in other protocols via the `uses` map and `$ref` nodes:
+Protocols can reference record types defined in other protocols, enabling composition of independent protocols into larger systems. This is achieved through the `uses` map and `$ref` nodes.
 
-1. The `uses` property maps alias strings to protocol URIs: `{ "identity": "https://example.com/protocol/identity" }`.
-2. Within `structure`, a `$ref` directive references a type from the aliased protocol: `{ "$ref": "identity:profile" }`.
-3. When installing a protocol with `uses`, the implementation ****MUST**** verify that all referenced protocols are already installed.
+###### The `uses` Map
+
+The `uses` property on a Protocol Definition maps short alias strings to the URIs of external protocols:
+
+```json
+{
+  "uses": {
+    "threads": "https://example.com/protocol/threads",
+    "identity": "https://example.com/protocol/identity"
+  }
+}
+```
+
+Alias keys ****MUST**** match the pattern `^[a-zA-Z][a-zA-Z0-9_-]*$`. Values ****MUST**** be valid, normalized protocol URIs. A protocol ****MUST NOT**** reference itself via `uses`. The map ****MUST**** contain at least one entry if present.
+
+###### The `$ref` Directive
+
+Within `structure`, a `$ref` directive creates an **attachment point** that links to a type in an external protocol:
+
+```json
+{
+  "structure": {
+    "thread": {
+      "$ref": "threads:thread"
+    },
+    "thread": {
+      "comment": {
+        "$actions": [
+          { "who": "anyone", "can": ["create"] },
+          { "role": "threads:thread/participant", "can": ["read", "co-delete"] }
+        ]
+      }
+    }
+  }
+}
+```
+
+A `$ref` node is subject to the following constraints:
+
+1. **Root level only**: `$ref` ****MUST**** only appear at the root level of the `structure` hierarchy (i.e., the protocol path of the `$ref` node ****MUST NOT**** contain a `/`). The referenced path itself may be multi-segment (e.g., `"threads:thread/participant"` is valid as long as the node is at root level).
+
+2. **Pure attachment point**: A `$ref` node ****MUST NOT**** have any of the following directives: `$actions`, `$role`, `$size`, `$tags`, or `$encryption`. Authorization for the referenced type is governed by its own protocol's rules. Children defined under the `$ref` node belong to the composing protocol and may have their own directives.
+
+3. **Types exemption**: A structure key with a `$ref` directive is exempt from the requirement that it appear in the local `types` map. Type definitions (schema, dataFormats, encryptionRequired) for the `$ref` position are resolved from the **referenced** protocol's `types` map.
+
+4. **Alias validity**: The alias portion of the `$ref` value ****MUST**** exist as a key in the `uses` map.
+
+###### Validation Pipeline
+
+Cross-protocol composition is validated in three phases:
+
+**Phase 1 — Parse-time validation** (when the `ProtocolsConfigure` message is parsed):
+- `uses` aliases match the required pattern; values are valid, normalized URIs; no self-references.
+- `$ref` values match the pattern `^[a-zA-Z][a-zA-Z0-9_-]*:.+$` and the alias portion exists in `uses`.
+- `$ref` nodes appear only at the root level and have no forbidden directives.
+- Cross-protocol `role` and `of` references in `$actions` have valid aliases in `uses`.
+
+**Phase 2 — Install-time validation** (when the handler processes the message):
+- All protocols referenced via `uses` ****MUST**** already be installed for the tenant. If any referenced protocol is not found, the installation ****MUST**** fail with status `400`.
+- All `$ref` type paths ****MUST**** exist in the referenced protocol's structure.
+- All cross-protocol `role` paths ****MUST**** point to a `$role: true` node in the referenced protocol's structure.
+- All cross-protocol `of` paths ****MUST**** exist in the referenced protocol's structure.
+
+**Phase 3 — Runtime validation** (when records are written, read, or queried):
+- Type verification resolves types from the referenced protocol for records at `$ref` positions.
+- Protocol path and context ID verification resolves the parent protocol URI for cross-protocol children.
+- Cross-protocol parent records ****MUST**** exist (queried by `recordId` without filtering by protocol, since the parent lives in a different protocol).
+- Cross-protocol roles are verified by querying for role records in the referenced protocol with matching `protocolPath`, `recipient`, and context prefix.
+- Temporal governance applies: all cross-protocol lookups use the governing timestamp, so records remain governed by the protocol versions active at creation time.
+
+###### Context ID Across Protocols
+
+When a record in a composing protocol has a `$ref` parent, the `contextId` chain spans protocol boundaries:
+
+```
+Thread (threads protocol):     contextId = "<threadRecordId>"
+Comment (comments protocol):   contextId = "<threadRecordId>/<commentRecordId>"
+Reaction (comments protocol):  contextId = "<threadRecordId>/<commentRecordId>/<reactionRecordId>"
+```
+
+The `parentId` is extracted from the parent's `contextId`. When constructing the record chain for authorization, the system queries for parent records by `recordId` without filtering by protocol URI, allowing the chain to naturally span protocol boundaries.
+
+###### Cross-Protocol Role Invocation
+
+To invoke a cross-protocol role, a client sets `protocolRole` in the message signature payload using the `alias:path` format (e.g., `"threads:thread/participant"`). The implementation resolves the alias to a protocol URI via the composing protocol's `uses` map, then queries for a matching role record in the referenced protocol.
+
+For nested roles (where the role path has multiple segments), the role record is further filtered by a `contextId` prefix derived from the current record's context, ensuring roles are scoped to their parent context.
+
+###### Cross-Protocol `of` Actor Matching
+
+When an `$actions` rule uses the `of` property with a cross-protocol reference (e.g., `"who": "author", "of": "threads:thread"`), the actor check must match on **both** the resolved protocol URI and the protocol path — not just the protocol path alone (which is sufficient for local `of` references).
+
+###### Example: Comments Protocol Composing with Threads
+
+```json
+{
+  "protocol": "https://example.com/protocol/comments",
+  "published": true,
+  "uses": {
+    "threads": "https://example.com/protocol/threads"
+  },
+  "types": {
+    "comment": {
+      "schema": "https://example.com/schemas/comment",
+      "dataFormats": ["application/json"]
+    },
+    "reaction": {
+      "dataFormats": ["application/json"]
+    }
+  },
+  "structure": {
+    "thread": {
+      "$ref": "threads:thread",
+      "comment": {
+        "$actions": [
+          { "who": "anyone", "can": ["create"] },
+          { "who": "author", "of": "comment", "can": ["update", "delete"] },
+          { "role": "threads:thread/participant", "can": ["read", "co-delete"] }
+        ],
+        "reaction": {
+          "$actions": [
+            { "who": "anyone", "can": ["create"] },
+            { "role": "threads:thread/participant", "can": ["read"] }
+          ]
+        }
+      }
+    }
+  }
+}
+```
+
+In this example:
+- The `thread` key at root level has `$ref: "threads:thread"`, creating an attachment point to the threads protocol's `thread` type. Children of the `thread` node belong to the composing (comments) protocol.
+- The `comment` type is a child of `thread`, so comments are nested under thread records from the external protocol.
+- The `threads:thread/participant` role allows participants in the threads protocol to read and co-delete comments, and read reactions.
+- The `who: "author", of: "comment"` rule allows comment authors to update/delete their own comments (local `of` reference).
+
+###### Protocol Authorization Evaluation {#protocol-authorization-evaluation}
+
+When evaluating whether an incoming message is authorized by protocol rules, the implementation ****MUST**** follow this algorithm:
+
+1. **Determine the governing timestamp**: For updates to existing records, use the initial write's `messageTimestamp`. For new records, use the latest protocol definition.
+2. **Fetch the protocol definition**: Look up the `ProtocolsConfigure` message with the greatest `messageTimestamp` ≤ the governing timestamp.
+3. **Resolve the rule set**: Navigate the protocol's `structure` hierarchy to find the rule set at the record's protocol path.
+4. **Check `$actions`**: If the rule set has no `$actions`, reject the message (no rules = no access).
+5. **Map the DWN method to required actions**: `RecordsWrite` (initial) → `create`; `RecordsWrite` (update by same author) → `update`; `RecordsWrite` (update by different author) → `co-update`; `RecordsRead`/`RecordsQuery`/`RecordsSubscribe`/`RecordsCount` → `read`; `RecordsDelete` (by same author) → `delete`; `RecordsDelete` (by different author) → `co-delete`; `RecordsDelete` with `prune` (by same author) → `prune`; `RecordsDelete` with `prune` (by different author) → `co-prune`.
+6. **Iterate action rules**: For each action rule in `$actions`:
+   - If the rule's `can` array does not include the required action, skip this rule.
+   - **Role-based rule**: If the message invokes a `protocolRole`, check if the rule's `role` matches. If it matches, verify that the invoker holds the role (has an active, non-deleted role record as `recipient` in the role's protocol with matching context prefix). If verified, authorize. If the role does not match this rule, skip.
+   - **Actor-based rule (`who: "anyone"`)**: Authorize immediately.
+   - **Actor-based rule (`who: "author"` or `"recipient"`)**: Construct the record chain by walking `parentId` pointers upward. Find the ancestor record at the `of` path. Check whether the message author matches the `author` or `recipient` of that ancestor. For cross-protocol `of`, match by both protocol URI and protocol path.
+7. If no rule authorizes the message, reject with `401`.
 
 #### `ProtocolsQuery`
 
@@ -1343,7 +1492,11 @@ The following JSON Schemas define the DWN Protocol Language. These schemas are t
     },
     "uses": {
       "type": "object",
-      "additionalProperties": { "type": "string" }
+      "minProperties": 1,
+      "patternProperties": {
+        "^[a-zA-Z][a-zA-Z0-9_-]*$": { "type": "string" }
+      },
+      "additionalProperties": false
     },
     "types": {
       "type": "object",
@@ -1448,7 +1601,8 @@ The following JSON Schemas define the DWN Protocol Language. These schemas are t
       "type": "boolean"
     },
     "$ref": {
-      "type": "string"
+      "type": "string",
+      "pattern": "^[a-zA-Z][a-zA-Z0-9_-]*:.+$"
     },
     "$size": {
       "type": "object",
