@@ -162,7 +162,7 @@ Decentralized Web Nodes are comprised of the following architectural layers:
 | **Transport** | HTTP and WebSocket endpoints for message delivery |
 | **Identity** | DID resolution (`did:dht`, `did:jwk`, `did:key`, `did:web`) |
 | **Signing** | JOSE (JWS with Ed25519, secp256k1, secp256r1) |
-| **Encryption** | ECIES-ES256K + AES-256-CTR, HKDF key derivation (4 schemes) |
+| **Encryption** | JWE (ECDH-ES+A256KW with X25519, AES-256-GCM / XChaCha20-Poly1305), HKDF key derivation (4 schemes) |
 | **Interfaces** | Records (Write/Read/Query/Subscribe/Delete/Count), Protocols (Configure/Query), Messages (Read/Subscribe/Sync) |
 | **Authorization** | Owner, delegate, permission grant, protocol rules (priority cascade) |
 | **Message Processing** | JSON Schema validation, parse, authenticate, authorize, handle |
@@ -346,8 +346,8 @@ Demonstrates `encryptionRequired` on a protocol type to enforce record-level enc
       },
       "message": {
         "$encryption": {
-          "rootKeyId": "did:example:alice#key-1",
-          "publicKeyJwk": {}
+          "rootKeyId": "did:example:alice#enc-1",
+          "publicKeyJwk": { "kty": "OKP", "crv": "X25519", "x": "..." }
         },
         "$actions": [
           { "role": "thread/participant", "can": ["create", "read", "query"] }
@@ -1241,8 +1241,8 @@ Each rule set object in the `structure` ****MAY**** contain the following direct
   - `$allowUndefinedTags` — Boolean. When `false`, only tags defined in the schema are permitted.
   - Additional properties define JSON Schema validation for individual tag values.
 - `$encryption` — Encryption configuration for the [Protocol Path derivation scheme](#protocol-path-scheme):
-  - `rootKeyId` — The fully qualified key ID of the root key.
-  - `publicKeyJwk` — The derived public key as per [[spec:RFC7517]].
+  - `rootKeyId` — The fully qualified key ID of the root X25519 encryption key.
+  - `publicKeyJwk` — The derived X25519 public key as per [[spec:RFC7517]]. ****MUST**** have `crv` set to `X25519`.
 - `$ref` — A cross-protocol reference in `alias:path` format (see [Cross-Protocol Composition](#cross-protocol-composition)).
 - Nested type names — Each non-directive key ****MUST**** reference a type from `types` and contains a nested Protocol Rule Set, defining the parent-child hierarchy.
 
@@ -1803,58 +1803,115 @@ Permission records scoped to a protocol include a `tags.protocol` property on th
 
 ## Encryption
 
-Each [[ref:Decentralized Web Node]] supports encryption at the individual message level. Encryption uses a two-layer approach:
+Each [[ref:Decentralized Web Node]] supports encryption at the individual message level using JSON Web Encryption ([[spec:RFC7516]]). Encryption uses a two-layer approach:
 
-1. **Symmetric encryption**: Data is encrypted with a unique AES-256-CTR key per message.
-2. **Asymmetric key wrapping**: The symmetric key is encrypted with one or more public keys derived via HKDF ([[spec:RFC5869]]) using one of the [key derivation schemes](#key-derivation-schemes) defined below.
+1. **Content encryption**: Data is encrypted with a randomly generated Content Encryption Key (CEK) using an AEAD cipher that provides both confidentiality and integrity.
+2. **Key agreement and wrapping**: The CEK is encrypted to one or more recipients via Elliptic Curve Diffie-Hellman Ephemeral-Static (ECDH-ES) key agreement ([[spec:RFC7748]]) with AES Key Wrap ([[spec:RFC3394]]), using keys derived via HKDF ([[spec:RFC5869]]) from one of the [key derivation schemes](#key-derivation-schemes) defined below.
 
-Encrypted messages ****MUST**** include an `encryption` property on the `RecordsWrite` message. This property contains the encrypted symmetric key(s) and metadata for key derivation.
+Encrypted messages ****MUST**** include an `encryption` property on the `RecordsWrite` message. This property ****MUST**** conform to the JWE JSON Serialization defined in [[spec:RFC7516]] Section 7.2.
 
 To enable encryption within a protocol, developers ****MUST**** declare the `$encryption` property in the protocol's rule set (see [Protocol Definitions](#protocol-definitions)), or set `encryptionRequired: true` on a protocol type.
 
-### EncryptionProperty Structure
+### Cipher Suites
 
-The `encryption` property on a `RecordsWrite` message ****MUST**** be an object composed as follows:
+A conforming implementation ****MUST**** support both of the following cipher suites:
+
+| Suite | Key Agreement (`alg`) | Content Encryption (`enc`) | Key Curve | Nonce |
+|-------|----------------------|----------------------------|-----------|-------|
+| **NIST** | `ECDH-ES+A256KW` | `A256GCM` | X25519 | 96-bit |
+| **Modern** | `ECDH-ES+A256KW` | `XC20P` | X25519 | 192-bit |
+
+Both suites use the same key agreement mechanism (ECDH-ES with X25519 and AES-256 Key Wrap). They differ only in the content encryption algorithm:
+
+- **`A256GCM`** (AES-256-GCM): NIST-approved AEAD cipher ([[spec:RFC7518]] Section 5.3). Hardware-accelerated on most platforms via Web Crypto API. 96-bit nonces ****MUST**** be randomly generated per message.
+- **`XC20P`** (XChaCha20-Poly1305): AEAD cipher with 192-bit nonces, making random nonce collisions negligible. Constant-time by design (no timing side channels). Widely deployed in Signal, WireGuard, and libsodium.
+
+An implementation ****MUST**** be able to **decrypt** records encrypted with either suite. When **encrypting**, an implementation ****MAY**** use either suite. If no preference is specified, `A256GCM` ****SHOULD**** be the default.
+
+::: note
+The current `dwn-sdk-js` implementation uses a legacy encryption scheme (AES-256-CTR + ECIES-ES256K with secp256k1). Implementations ****SHOULD**** migrate to the JWE-based scheme defined here. During the transition period, implementations ****MAY**** accept both the legacy format and JWE for decryption.
+:::
+
+### Encryption Property (JWE Structure) {#encryption-property}
+
+The `encryption` property on a `RecordsWrite` message ****MUST**** use the JWE General JSON Serialization ([[spec:RFC7516]] Section 7.2.1), structured as follows:
 
 ```json
 {
-  "algorithm": "A256CTR",
-  "initializationVector": "<base64url>",
-  "keyEncryption": [
+  "protected": "<base64url-encoded JWE Protected Header>",
+  "iv": "<base64url>",
+  "ciphertext": "<base64url>",
+  "tag": "<base64url>",
+  "recipients": [
     {
-      "rootKeyId": "did:example:alice#key-1",
-      "derivedPublicKey": { ... },
-      "derivationScheme": "protocolPath",
-      "algorithm": "ECIES-ES256K",
-      "initializationVector": "<base64url>",
-      "ephemeralPublicKey": { ... },
-      "messageAuthenticationCode": "<base64url>",
-      "encryptedKey": "<base64url>"
+      "header": {
+        "kid": "did:example:alice#key-1",
+        "epk": { "kty": "OKP", "crv": "X25519", "x": "<base64url>" },
+        "derivationScheme": "protocolPath",
+        "derivedPublicKey": { "kty": "OKP", "crv": "X25519", "x": "<base64url>" }
+      },
+      "encrypted_key": "<base64url>"
     }
   ]
 }
 ```
 
-- `algorithm` — ****MUST**** be `"A256CTR"` (AES-256 in Counter mode).
-- `initializationVector` — ****MUST**** be a `base64url` encoded string of the IV used for symmetric encryption.
-- `keyEncryption` — ****MUST**** be an array of `EncryptedKey` objects, one per recipient/derivation path.
+#### Protected Header
 
-### EncryptedKey Structure
+The JWE Protected Header ****MUST**** be a base64url-encoded JSON object containing:
 
-Each `EncryptedKey` object ****MUST**** contain:
+- `alg` — ****MUST**** be `"ECDH-ES+A256KW"`.
+- `enc` — ****MUST**** be `"A256GCM"` or `"XC20P"`.
 
-- `rootKeyId` — The fully qualified key ID of the root key used in key derivation (e.g., `did:example:alice#key-1`).
-- `derivedPublicKey` — ****MAY**** be present. The derived public key in JWK format ([[spec:RFC7517]]) used to encrypt the symmetric key.
-- `derivationScheme` — ****MUST**** be one of the four [key derivation schemes](#key-derivation-schemes).
-- `algorithm` — ****MUST**** be `"ECIES-ES256K"` (Elliptic Curve Integrated Encryption Scheme using secp256k1).
-- `initializationVector` — ****MUST**** be a `base64url` string of the IV for asymmetric encryption.
-- `ephemeralPublicKey` — ****MUST**** be a JWK representing the ephemeral public key used in ECIES.
-- `messageAuthenticationCode` — ****MUST**** be a `base64url` string of the MAC.
-- `encryptedKey` — ****MUST**** be a `base64url` encoded string of the encrypted symmetric key.
+#### Top-Level Properties
+
+- `iv` — ****MUST**** be a `base64url` encoded string of the initialization vector for content encryption.
+- `ciphertext` — ****MUST**** be a `base64url` encoded string of the encrypted record data.
+- `tag` — ****MUST**** be a `base64url` encoded string of the authentication tag produced by the AEAD cipher.
+- `recipients` — ****MUST**** be an array of recipient objects, one per recipient or derivation path.
+
+#### Recipient Object
+
+Each entry in the `recipients` array ****MUST**** contain:
+
+- `header` — A JWE Per-Recipient Unprotected Header containing:
+  - `kid` — The fully qualified key ID of the root key used in key derivation (e.g., `did:example:alice#key-1`).
+  - `epk` — The ephemeral public key in JWK format ([[spec:RFC7517]]) used for ECDH key agreement. ****MUST**** use curve `X25519`.
+  - `derivationScheme` — ****MUST**** be one of the four [key derivation schemes](#key-derivation-schemes): `"protocolPath"`, `"protocolContext"`, `"schemas"`, or `"dataFormats"`.
+  - `derivedPublicKey` — ****MAY**** be present. The derived public key in JWK format. Used with the `protocolContext` scheme to enable multi-party decryption.
+- `encrypted_key` — ****MUST**** be a `base64url` encoded string of the wrapped CEK (Content Encryption Key).
+
+### Key Agreement Process
+
+For each recipient, the key agreement and wrapping process ****MUST**** proceed as follows:
+
+1. Generate a random CEK (256-bit) and a random nonce (96-bit for `A256GCM`, 192-bit for `XC20P`).
+2. For each recipient:
+   a. Derive the recipient's X25519 public key from their root key using the appropriate [key derivation scheme](#key-derivation-schemes) and HKDF ([[spec:RFC5869]]).
+   b. Generate an ephemeral X25519 key pair.
+   c. Compute the shared secret via ECDH-ES: `Z = X25519(ephemeral_private, recipient_public)`.
+   d. Derive a Key Encryption Key (KEK) from `Z` using Concat KDF ([[spec:RFC7518]] Section 4.6.2) with the algorithm ID set to `A256KW`.
+   e. Wrap the CEK with the KEK using AES-256 Key Wrap ([[spec:RFC3394]]).
+3. Encrypt the record data with the CEK using the selected AEAD cipher (`A256GCM` or `XC20P`), producing the ciphertext and authentication tag.
 
 ### Key Derivation Schemes {#key-derivation-schemes}
 
-All key derivation uses HKDF ([[spec:RFC5869]]) with SHA-256 on secp256k1 keys. There are four derivation schemes, each optimized for a different usage pattern:
+All key derivation uses HKDF ([[spec:RFC5869]]) with SHA-256 on X25519 keys. The root key ****MUST**** be an X25519 key identified in the DID document. There are four derivation schemes, each optimized for a different usage pattern.
+
+HKDF is applied iteratively for each segment in the derivation path:
+
+```
+current_key = root_private_key
+for each segment in derivation_path:
+    current_key = HKDF-SHA-256(
+        IKM  = current_key,
+        salt = empty,
+        info = UTF-8(segment),
+        L    = 32
+    )
+```
+
+The resulting 32-byte value is the derived private key. The corresponding public key is computed as `X25519_public(derived_private_key)`.
 
 #### Protocol Path Scheme (`protocolPath`)
 
@@ -1911,33 +1968,53 @@ The `DerivedPrivateJwk` structure tracks the key derivation chain, enabling clie
   "rootKeyId": "did:example:alice#key-1",
   "derivationScheme": "protocolPath",
   "derivationPath": ["protocolPath", "https://...", "thread", "reply"],
-  "derivedPrivateKey": { ... }
+  "derivedPrivateKey": { "kty": "OKP", "crv": "X25519", "x": "<base64url>", "d": "<base64url>" }
 }
 ```
 
-### Supported Encryption Algorithms
+### Decryption Process
 
-A conforming implementation ****MUST**** support the following encryption combination:
+To decrypt a record, an implementation ****MUST****:
 
-| Asymmetric Key Wrapping | Symmetric Data Encryption |
-| ----------------------- | ------------------------- |
-| `ECIES-ES256K` (secp256k1) | `A256CTR` (AES-256-CTR) |
+1. Parse the JWE `protected` header to determine the `alg` and `enc` values.
+2. Find a `recipients` entry whose `header.kid` and `header.derivationScheme` match a key available to the decryptor.
+3. Derive the recipient's private key using the matching [key derivation scheme](#key-derivation-schemes) and HKDF.
+4. Perform ECDH-ES key agreement using the derived private key and the `epk` (ephemeral public key) from the recipient header.
+5. Derive the KEK via Concat KDF and unwrap the CEK from `encrypted_key` using AES-256 Key Unwrap.
+6. Decrypt the `ciphertext` using the CEK with the algorithm specified by `enc`, verifying the authentication `tag`.
 
-Only secp256k1 keys are supported for encryption key derivation.
+### Future Work: Algorithm Negotiation
+
+::: note
+This version of the specification defines a fixed key agreement algorithm (`ECDH-ES+A256KW` with X25519) and two content encryption algorithms. Future versions may introduce algorithm negotiation, allowing DWN owners to advertise supported cipher suites in their DID document or protocol definitions. Potential additions include:
+
+- **P-256 / secp256r1**: ECDH key agreement on the NIST P-256 curve for environments that require FIPS compliance.
+- **secp256k1**: ECDH key agreement on secp256k1 for compatibility with Bitcoin/Ethereum ecosystems.
+- **HPKE (RFC 9180)**: Hybrid Public Key Encryption as a modern replacement for ECDH-ES + Key Wrap.
+:::
 
 ## Normative References
 
+[[spec:RFC3394]]
+~ [Advanced Encryption Standard (AES) Key Wrap Algorithm](https://www.rfc-editor.org/rfc/rfc3394) — Used for wrapping the Content Encryption Key (CEK) in the ECDH-ES+A256KW key agreement scheme.
+
+[[spec:RFC5869]]
+~ [HMAC-based Extract-and-Expand Key Derivation Function (HKDF)](https://www.rfc-editor.org/rfc/rfc5869) — Used for hierarchical key derivation in all four encryption key derivation schemes.
+
 [[spec:RFC7515]]
 ~ [JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515) — Used for message authorization and attestation signatures.
+
+[[spec:RFC7516]]
+~ [JSON Web Encryption (JWE)](https://www.rfc-editor.org/rfc/rfc7516) — Defines the encryption property format for encrypted records. DWN uses the JWE General JSON Serialization.
 
 [[spec:RFC7517]]
 ~ [JSON Web Key (JWK)](https://www.rfc-editor.org/rfc/rfc7517) — Used for representing cryptographic keys in encryption and signing.
 
 [[spec:RFC7518]]
-~ [JSON Web Algorithms (JWA)](https://www.rfc-editor.org/rfc/rfc7518) — Defines algorithms used for signing (EdDSA, ES256K, ES256) and encryption.
+~ [JSON Web Algorithms (JWA)](https://www.rfc-editor.org/rfc/rfc7518) — Defines algorithms used for signing (EdDSA, ES256K, ES256), key agreement (ECDH-ES), key wrapping (A256KW), and content encryption (A256GCM).
 
-[[spec:RFC5869]]
-~ [HMAC-based Extract-and-Expand Key Derivation Function (HKDF)](https://www.rfc-editor.org/rfc/rfc5869) — Used for hierarchical key derivation in all four encryption key derivation schemes.
+[[spec:RFC7748]]
+~ [Elliptic Curves for Security](https://www.rfc-editor.org/rfc/rfc7748) — Defines the X25519 Diffie-Hellman function used for key agreement in DWN encryption.
 
 [[spec:RFC3339]]
 ~ [Date and Time on the Internet: Timestamps](https://www.rfc-editor.org/rfc/rfc3339) — All timestamps in DWN messages use this format.
