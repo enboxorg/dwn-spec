@@ -2194,13 +2194,14 @@ The current `dwn-sdk-js` implementation uses a legacy encryption scheme (AES-256
 
 ### Encryption Property (JWE Structure) {#encryption-property}
 
-The `encryption` property on a `RecordsWrite` message ****MUST**** use the JWE General JSON Serialization ([[spec:RFC7516]] Section 7.2.1), structured as follows:
+The `encryption` property on a `RecordsWrite` message ****MUST**** use the JWE General JSON Serialization ([[spec:RFC7516]] Section 7.2.1), with the following modification: the `ciphertext` field is ****omitted**** from the encryption property. The encrypted record data is stored in the DWN's data layer (referenced by `dataCid`) rather than inline in the JWE structure. This separation allows the DWN to store and transfer encrypted data using the same mechanisms as unencrypted data.
+
+The encryption property ****MUST**** be structured as follows:
 
 ```json
 {
   "protected": "<base64url-encoded JWE Protected Header>",
   "iv": "<base64url>",
-  "ciphertext": "<base64url>",
   "tag": "<base64url>",
   "recipients": [
     {
@@ -2226,9 +2227,12 @@ The JWE Protected Header ****MUST**** be a base64url-encoded JSON object contain
 #### Top-Level Properties
 
 - `iv` — ****MUST**** be a `base64url` encoded string of the initialization vector for content encryption.
-- `ciphertext` — ****MUST**** be a `base64url` encoded string of the encrypted record data.
 - `tag` — ****MUST**** be a `base64url` encoded string of the authentication tag produced by the AEAD cipher.
 - `recipients` — ****MUST**** be an array of recipient objects, one per recipient or derivation path.
+
+::: note
+The encrypted record data (ciphertext) is stored in the DWN's data layer and referenced by the `dataCid` in the `RecordsWrite` descriptor, not in the `encryption` property. This differs from standard JWE General JSON Serialization, which includes `ciphertext` as a top-level field.
+:::
 
 #### Recipient Object
 
@@ -2252,7 +2256,7 @@ For each recipient, the key agreement and wrapping process ****MUST**** proceed 
    c. Compute the shared secret via ECDH-ES: `Z = X25519(ephemeral_private, recipient_public)`.
    d. Derive a Key Encryption Key (KEK) from `Z` using Concat KDF ([[spec:RFC7518]] Section 4.6.2) with the algorithm ID set to `A256KW`.
    e. Wrap the CEK with the KEK using AES-256 Key Wrap ([[spec:RFC3394]]).
-3. Encrypt the record data with the CEK using the selected AEAD cipher (`A256GCM` or `XC20P`), producing the ciphertext and authentication tag.
+3. Encrypt the record data with the CEK using the selected AEAD cipher (`A256GCM` or `XC20P`), producing the ciphertext and authentication tag. The ciphertext is stored in the DWN's data layer (not in the `encryption` property); the `iv` and `tag` are stored in the `encryption` property.
 
 ### Key Derivation Schemes {#key-derivation-schemes}
 
@@ -2341,7 +2345,7 @@ To decrypt a record, an implementation ****MUST****:
 3. Derive the recipient's private key using the matching [key derivation scheme](#key-derivation-schemes) and HKDF.
 4. Perform ECDH-ES key agreement using the derived private key and the `epk` (ephemeral public key) from the recipient header.
 5. Derive the KEK via Concat KDF and unwrap the CEK from `encrypted_key` using AES-256 Key Unwrap.
-6. Decrypt the `ciphertext` using the CEK with the algorithm specified by `enc`, verifying the authentication `tag`.
+6. Decrypt the encrypted record data (retrieved from the DWN's data layer) using the CEK with the algorithm specified by `enc`, the `iv`, and the authentication `tag`.
 
 ### Key Delivery Protocol {#key-delivery-protocol}
 
