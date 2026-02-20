@@ -4,7 +4,7 @@
       "title": "Enbox Decentralized Web Node",
       "spec_directory": "./spec",
       "output_path": "./spec",
-      "logo": "./spec/images/logo.svg",
+      "logo": "images/logo.svg",
       "logo_link": "https://enbox.org",
       "source": {
         "host": "github",
