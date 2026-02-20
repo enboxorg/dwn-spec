@@ -1741,7 +1741,7 @@ The Sync interface enables different [[ref:Decentralized Web Nodes]] to communic
 - `messageTimestamp` — ****MUST**** be an [[spec:rfc3339]] timestamp.
 - `action` — ****MUST**** be one of: `"root"`, `"subtree"`, or `"leaves"`.
 - `protocol` — ****MAY**** be present for per-protocol scoped sync.
-- `prefix` — ****MAY**** be present for `subtree` and `leaves` actions. A string of `0`s and `1`s representing the bit path in the SMT (max 256 bits).
+- `prefix` — Required for `subtree` and `leaves` actions. ****MUST**** be a string containing only the characters `0` and `1`, representing a bit path in the SMT. ****MUST NOT**** exceed 256 characters in length.
 - `permissionGrantId` — ****MAY**** be present.
 
 ##### Actions
@@ -1796,31 +1796,180 @@ Response: `{ "status": { "code": 200 }, "hash": "<hex-hash>" }`
 
 Response: `{ "status": { "code": 200 }, "entries": ["bafy...", "bafy..."] }`
 
+##### Wire Format
+
+Hashes in `MessagesSync` responses ****MUST**** be encoded as lowercase hexadecimal strings, zero-padded to exactly 64 characters (representing 32 bytes). For example: `"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"`.
+
+Bit prefixes in requests ****MUST**** be strings containing only the characters `0` and `1`, with a maximum length of 256 characters. An empty string `""` is valid and refers to the root.
+
+The `entries` array in `leaves` responses contains `messageCid` strings in no guaranteed order.
+
+##### Error Handling
+
+| Status Code | Condition |
+|---|---|
+| `200` | Success |
+| `400` | Invalid message structure, unknown `action` value, or schema validation failure |
+| `401` | Authentication failure or authorization denied |
+| `500` | Internal error (e.g., invalid prefix reaching the handler, state index failure) |
+
+If the `prefix` field contains characters other than `0`/`1`, or exceeds 256 characters, the DWN ****MUST**** reject the request.
+
 ##### Sync Flow
 
-1. **Compare root hashes** via `action: "root"`. If roots match, nodes are in sync — done.
-2. **Walk the tree** — if roots differ, use `action: "subtree"` with progressively longer prefixes to binary search for divergent subtrees.
-3. **Enumerate differences** — once a small enough divergent subtree is found, use `action: "leaves"` to get the `messageCid` values.
-4. **Fetch missing messages** — use `MessagesRead` to retrieve messages that exist on one node but not the other.
-5. **Apply messages** — process the missing messages on the receiving node.
+Synchronization between two DWN nodes proceeds in phases:
 
-##### StateIndex / Sparse Merkle Tree
+**Phase 1 — Root comparison**: Query both nodes with `action: "root"` (optionally scoped to a `protocol`). If the root hashes are identical, the nodes are in sync — done.
 
-The StateIndex maintains a Sparse Merkle Tree (SMT) for each tenant:
+**Phase 2 — Tree walk**: If roots differ, use `action: "subtree"` to identify divergent regions. Starting from the root prefix `""`, compare subtree hashes at progressively longer prefixes:
 
-- **Depth**: 256 levels (SHA-256 hash space).
-- **Keys**: SHA-256 hashes of `messageCid` values, mapped to bit paths in the tree.
-- **Default hashes**: Precomputed hashes for empty subtrees at each level, enabling efficient sparse representation.
-- **Root hash**: A deterministic hash representing the complete state of all messages for a tenant.
-- **Per-protocol sub-trees**: Separate SMTs for each protocol, enabling scoped synchronization of individual protocols between nodes.
+1. Query both nodes for the hash at a given prefix.
+2. If the hashes match, the subtree is identical — skip it.
+3. If one side returns the default hash (empty subtree) while the other does not, all entries under that prefix exist only on the non-empty side — enumerate them directly with `action: "leaves"` instead of recursing further.
+4. If both sides are non-empty and differ, extend the prefix by appending `0` and `1` and repeat for both children.
+5. When a prefix reaches sufficient depth for the use case, switch to `action: "leaves"` and compute a set difference on the returned `messageCid` values.
+
+::: note
+The depth at which to stop the tree walk and switch to leaf enumeration is an implementation choice. Deeper walks produce smaller leaf sets but require more round trips. A depth of 16 covers 65,536 buckets, which is a reasonable balance for most deployments.
+:::
+
+**Phase 3 — Fetch missing messages**: For each `messageCid` that exists on one node but not the other, use `MessagesRead` to retrieve the full message (and associated data) from the node that has it.
+
+**Phase 4 — Apply messages**: Process the fetched messages on the receiving node. Messages have dependency relationships that ****MUST**** be respected during application:
+
+- A `ProtocolsConfigure` ****MUST**** be applied before any records that reference that protocol.
+- A parent record ****MUST**** be applied before its children (records with `parentId` pointing to it).
+- The initial `RecordsWrite` for a record ****MUST**** be applied before any subsequent updates to the same `recordId`.
+- A `RecordsDelete` ****MUST**** be applied after the initial write of the record it targets.
+- A permission grant ****MUST**** be applied before any message that references it via `permissionGrantId`.
+
+::: note
+Implementations can satisfy these ordering requirements through topological sorting, multiple passes with retry, or any other strategy. Some messages may fail on first attempt due to missing dependencies and succeed on retry after dependencies have been applied.
+:::
+
+::: note
+Sync is inherently bidirectional — each node may have messages the other lacks. Implementations typically perform both a "pull" (remote → local) and a "push" (local → remote) phase, or run the same algorithm from each node's perspective.
+:::
+
+#### Sparse Merkle Tree
+
+The Sparse Merkle Tree (SMT) is a fixed-depth binary Merkle tree over the SHA-256 key space. It provides a deterministic root hash that represents the complete set of messages stored for a tenant. Two nodes with the same root hash are guaranteed to contain exactly the same set of messages.
+
+##### Tree Structure
+
+The SMT has a depth of 256 levels (one level per bit of a SHA-256 hash). Each message occupies a leaf position determined by `SHA-256(messageCid)`, which maps the message's CID into the 256-bit key space.
+
+The tree contains three kinds of positions:
+
+- **Leaf**: A position occupied by a message. Stores the key hash and the `messageCid` value.
+- **Internal node**: A position with two children (left and right), each of which may be another internal node, a leaf, or empty.
+- **Empty position**: A position with no data. Represented implicitly via precomputed default hashes rather than stored explicitly.
+
+::: note
+This is a conceptual description of the tree's structure. Implementations may use any internal representation (collapsed paths, hash maps, database tables, etc.) as long as they produce identical root hashes and correct responses to subtree and leaf queries.
+:::
+
+##### Hash Functions
+
+All hashes in the SMT use SHA-256, producing 32-byte (256-bit) digests.
+
+**Key hash** — Maps a `messageCid` into the tree's key space:
+
+```
+keyHash = SHA-256(UTF-8(messageCid))
+```
+
+**Leaf hash** — Commits to both the key and value at a leaf position:
+
+```
+leafHash = SHA-256(0x00 || keyHash || UTF-8(messageCid))
+```
+
+The `0x00` prefix byte is a **domain separator** that distinguishes leaf hashes from internal node hashes, preventing second-preimage attacks between the two node types.
+
+**Internal node hash** — Commits to both children:
+
+```
+nodeHash = SHA-256(leftChildHash || rightChildHash)
+```
+
+The input is exactly 64 bytes (two concatenated 32-byte hashes). There is no domain separator for internal nodes.
+
+##### Bit Path Ordering
+
+The key hash determines a leaf's position in the tree by its individual bits, read from **most-significant bit first**:
+
+- Depth 0: most significant bit of byte 0 (bit 7)
+- Depth 1: next bit of byte 0 (bit 6)
+- ...
+- Depth 7: least significant bit of byte 0 (bit 0)
+- Depth 8: most significant bit of byte 1 (bit 7)
+- And so on through depth 255.
+
+At each depth, a `0` bit means **left child** and a `1` bit means **right child**.
+
+Formally, for a 32-byte hash `H`, the bit at depth `d` is:
+
+```
+byteIndex = floor(d / 8)
+bitIndex  = 7 - (d mod 8)
+bit       = (H[byteIndex] >> bitIndex) & 1
+```
+
+##### Default Hashes
+
+Empty subtrees are represented by precomputed **default hashes** — one for each depth level (0 through 256, inclusive — 257 values total):
+
+```
+DEFAULT[256] = ZERO_HASH    (32 bytes of 0x00)
+DEFAULT[d]   = SHA-256(DEFAULT[d+1] || DEFAULT[d+1])    for d = 255 down to 0
+```
+
+`DEFAULT[0]` is the root hash of a completely empty tree. `DEFAULT[d]` represents an empty subtree rooted at depth `d`. These values ****MUST**** be precomputed and are constant across all implementations.
+
+##### Determinism
+
+The SMT ****MUST**** be **insertion-order independent**: inserting the same set of `messageCid` values in any order ****MUST**** produce the same root hash.
+
+The SMT ****MUST**** also be **delete-consistent**: inserting messages A and B then deleting A ****MUST**** produce the same root hash as inserting only B. This requires that implementations collapse internal nodes when a deletion leaves a subtree containing only a single leaf — the internal chain above that leaf must be removed so the leaf's hash propagates directly to its ancestor.
+
+These two invariants are what make the root hash a reliable equality check between nodes.
+
+#### State Index
+
+The State Index is the component responsible for maintaining the SMT(s) for each tenant. It tracks which messages are in the tree and provides the query interface that `MessagesSync` uses.
+
+##### Tree Membership
+
+The State Index maintains two kinds of trees per tenant:
+
+- **Global tree**: Contains every message stored for the tenant, regardless of interface or protocol.
+- **Per-protocol trees**: One tree for each protocol URI that has messages. Contains only messages belonging to that protocol.
+
+The following message types are inserted into the State Index when they are successfully processed:
+
+| Message Type | Global Tree | Protocol Tree |
+|---|---|---|
+| `RecordsWrite` (with protocol) | Inserted | Inserted into the tree for the record's `protocol` |
+| `RecordsWrite` (no protocol) | Inserted | — |
+| `RecordsDelete` | Inserted | Inserted into the tree for the deleted record's `protocol` (if any) |
+| `ProtocolsConfigure` | Inserted | Inserted into the tree for the configured `protocol` |
+
+When a message supersedes a previous message (e.g., a `RecordsWrite` update replaces a prior write, or a `RecordsDelete` replaces the latest write), the superseded message's `messageCid` ****MUST**** be removed from all trees it was inserted into.
+
+::: note
+The State Index must be able to determine which trees a message belongs to when deleting it. Implementations may store reverse-lookup metadata, re-derive the protocol from the message, or use any other strategy.
+:::
 
 ##### Per-Protocol Sync
 
-When a `protocol` is specified in the `MessagesSync` descriptor, the sync operation is scoped to only messages belonging to that protocol. This enables selective synchronization — for example, syncing only a specific app's data between nodes without transferring unrelated records.
+When a `protocol` is specified in the `MessagesSync` descriptor, the sync operation is scoped to the per-protocol tree for that protocol URI. This enables selective synchronization — for example, syncing only a specific application's data between nodes without transferring unrelated records.
+
+The per-protocol tree includes both the `ProtocolsConfigure` message that defines the protocol and all records written under that protocol. This ensures that syncing a protocol also delivers its definition to the receiving node.
 
 ##### Authorization
 
-The author ****MUST**** be the [[ref:Tenant]] or hold a valid [[ref:Permission Grant]] with `Messages`/`Sync` scope. Protocol-scoped sync grants can restrict sync to a specific protocol.
+The author ****MUST**** be the [[ref:Tenant]] or hold a valid [[ref:Permission Grant]] with `Messages`/`Sync` scope. Protocol-scoped sync grants restrict the sync to a specific protocol — the `protocol` in the grant scope ****MUST**** match the `protocol` in the `MessagesSync` descriptor.
 
 ## Permissions
 
