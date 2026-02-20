@@ -98,9 +98,9 @@ record's lifecycle. When the Entry ID equals the Record ID, the message is
 the initial write.
 
 [[def:Context ID]]
-~ A hierarchical path that links protocol records in a parent-child chain.
-Computed as `rootRecordId/childRecordId/grandchildRecordId/...`. Only present
-on protocol records. Root records have a Context ID equal to their Record ID.
+~ A hierarchical path that links records in a parent-child chain within a protocol.
+Computed as `rootRecordId/childRecordId/grandchildRecordId/...`. Present on
+all records. Root records have a Context ID equal to their Record ID.
 
 [[def:Protocol]]
 ~ A declarative rule set that defines data types, hierarchical structure,
@@ -524,7 +524,7 @@ The signature payload is a JSON object that binds the authorization to the messa
 
 For `RecordsWrite` messages, the signature payload ****MUST**** additionally contain:
 - A `recordId` property — the [[ref:Record ID]] of the record.
-- A `contextId` property (if the record is part of a protocol).
+- A `contextId` property — the [[ref:Context ID]] of the record.
 - An `attestationCid` property (if the message includes an attestation).
 - An `encryptionCid` property (if the message includes encryption).
 
@@ -536,7 +536,7 @@ When processing a message, the implementation ****MUST**** evaluate authorizatio
 2. **Owner Delegate** — If the message includes an `ownerDelegatedGrant`, validate the delegated grant and authorize if valid.
 3. **Author is Tenant** — If the [[ref:Author]] of the message matches the [[ref:Tenant]] DID, the message is authorized.
 4. **Permission Grant** — If the message includes a `permissionGrantId`, validate the referenced [[ref:Permission Grant]] (check grantor/grantee, active date range, revocation status, scope match).
-5. **Protocol Authorization** — If the record belongs to a protocol, check the protocol's `$actions` rules for matching `who`/`role` authorization.
+5. **Protocol Authorization** — Check the record's protocol `$actions` rules for matching `who`/`role` authorization.
 6. **Deny** — If none of the above conditions are met, the message ****MUST**** be rejected with status `401`.
 
 ::: note
@@ -668,10 +668,11 @@ For a deleted record:
 ### Records
 
 To maximize decentralized app and service interoperability, the Records interface of Decentralized Web Nodes 
-provides a mechanism to store data relative to shared schemas. By storing data in accordance with a 
-given schema, which may be well-known in a given vertical or industry, apps and services can leverage 
-the same datasets across one another, enabling a cohesive, cross-platform, cross-device, cross-app 
-experience for users.
+provides a mechanism to store data governed by shared protocols. By storing data in accordance with a 
+protocol definition — which specifies schemas, access control rules, encryption requirements, and 
+hierarchical structure — apps and services can leverage the same datasets across one another, enabling 
+a cohesive, cross-platform, cross-device, cross-app experience for users. All records ****MUST**** belong 
+to a protocol.
 
 #### `RecordsRead`
 
@@ -840,7 +841,7 @@ For records that have been updated (i.e., the returned `RecordsWrite` is not the
   2. **Authored by requester** — unpublished records where the record's `author` matches the requester's DID.
   3. **Addressed to requester** — unpublished records where the record's `recipient` matches the requester's DID.
   4. **Protocol-authorized** — if the requester invokes a `protocolRole`, unpublished records at the authorized protocol path.
-- **Protocol role-based queries**: the `protocolRole` in the authorization payload triggers protocol authorization, which validates the role before granting visibility to the protocol path's records. Queries that filter by protocol fields but do not invoke a `protocolRole` do not trigger protocol authorization — visibility is limited to the three non-protocol categories above.
+- **Protocol role-based queries**: the `protocolRole` in the authorization payload triggers protocol authorization, which validates the role before granting visibility to the protocol path's records. Queries that do not invoke a `protocolRole` do not trigger protocol authorization — visibility is limited to the three categories above (published, authored, addressed).
 
 ::: example RecordsQuery - Query by protocol and path with pagination
 ```json
@@ -899,7 +900,7 @@ For records that have been updated (i.e., the returned `RecordsWrite` is not the
 ##### Top-Level Properties
 
 - The message ****MUST**** contain a `recordId` property — the [[ref:Record ID]] of the logical record. For initial writes, this is generated via the [Record ID Generation Process](#recordid-generation). For updates, this ****MUST**** match the initial write's Record ID.
-- The message ****MAY**** contain a `contextId` property. This ****MUST**** be present if the record belongs to a protocol, and ****MUST NOT**** be present otherwise. See [Computed Context IDs](#computed-context-ids).
+- The message ****MUST**** contain a `contextId` property. See [Computed Context IDs](#computed-context-ids).
 - The message ****MUST**** contain a `descriptor` property (see below).
 - The message ****MAY**** contain an `authorization` property (see [Message Authorization](#message-authorization)).
 - The message ****MAY**** contain an `attestation` property — a General JWS for third-party attestation (see [Attestation](#attestation)).
@@ -915,8 +916,8 @@ For records that have been updated (i.e., the returned `RecordsWrite` is not the
 - `dataFormat` — ****MUST**** be a string corresponding to a registered [IANA Media Type](https://www.iana.org/assignments/media-types/media-types.xhtml) (e.g., `application/json`, `image/png`). This is a **mutable** property.
 - `dataCid` — ****MUST**** be the stringified CID of the DAG-PB (UnixFS) encoded data. This is a **mutable** property.
 - `dataSize` — ****MUST**** be an integer representing the byte size of the data. This is a **mutable** property.
-- `protocol` — ****MAY**** be present. If present, its value ****MUST**** be a URI denoting the protocol the record belongs to. This is an **immutable** property.
-- `protocolPath` — ****MAY**** be present. If `protocol` is present, `protocolPath` ****MUST**** also be present. Its value is the [[ref:Protocol Path]] (e.g., `"thread/reply"`). This is an **immutable** property.
+- `protocol` — ****MUST**** be present. Its value ****MUST**** be a URI denoting the protocol the record belongs to. This is an **immutable** property.
+- `protocolPath` — ****MUST**** be present. Its value is the [[ref:Protocol Path]] (e.g., `"thread/reply"`). This is an **immutable** property.
 - `schema` — ****MAY**** be present. If present, its value ****MUST**** be a URI indicating the schema of the data. This is an **immutable** property.
 - `recipient` — ****MAY**** be present. If present, its value ****MUST**** be a DID string. This is an **immutable** property.
 - `parentId` — ****MAY**** be present. Represents the [[ref:Record ID]] of the parent record when creating a child record within a protocol hierarchy. This is derived from the parent's [[ref:Context ID]]. This is an **immutable** property.
@@ -1077,7 +1078,7 @@ Authorization follows the same rules as `RecordsQuery`.
 
 #### Computed Context IDs {#computed-context-ids}
 
-The [[ref:Context ID]] provides a hierarchical path that links protocol records in a parent-child chain. Context IDs are only present on records that belong to a protocol.
+The [[ref:Context ID]] provides a hierarchical path that links records in a parent-child chain within a protocol. Since all records belong to a protocol, every record has a Context ID.
 
 ##### Computation
 
@@ -1137,7 +1138,7 @@ The [[ref:Initial Write]] is **always retained** — it is never deleted, even w
 
 ### Protocols
 
-[[ref:Decentralized Web Nodes]] are designed to act as the substrate upon which a wide variety of decentralized applications and services can be written. With an interface like [Records](#records) alone, a DWN owner and those they permission can write isolated records, but that alone is not enough to support and facilitate decentralized apps. Protocols introduces a mechanism for declaratively encoding an app or service's underlying protocol rules, including segmentation of records, relationships between records, data-level requirements, and constraints on how participants interact with a protocol. With the DWN Protocols mechanism, one can model the underpinning protocols for a vast array of use cases in a way that enables interop-by-default between app implementations that ride on top of them.
+[[ref:Decentralized Web Nodes]] are designed to act as the substrate upon which a wide variety of decentralized applications and services can be written. Protocols introduces a mechanism for declaratively encoding an app or service's underlying protocol rules, including segmentation of records, relationships between records, data-level requirements, and constraints on how participants interact with a protocol. All records in a DWN ****MUST**** belong to a protocol, ensuring that access control, encryption, and structural rules are always governed by a protocol definition. With the DWN Protocols mechanism, one can model the underpinning protocols for a vast array of use cases in a way that enables interop-by-default between app implementations that ride on top of them.
 
 #### `ProtocolsConfigure`
 
@@ -2246,7 +2247,7 @@ Each entry in the `recipients` array ****MUST**** contain:
 - `header` — A JWE Per-Recipient Unprotected Header containing:
   - `kid` — The fully qualified key ID of the root key used in key derivation (e.g., `did:example:alice#key-1`).
   - `epk` — The ephemeral public key in JWK format ([[spec:RFC7517]]) used for ECDH key agreement. ****MUST**** use curve `X25519`.
-  - `derivationScheme` — ****MUST**** be one of the four [key derivation schemes](#key-derivation-schemes): `"protocolPath"`, `"protocolContext"`, `"schemas"`, or `"dataFormats"`.
+  - `derivationScheme` — ****MUST**** be one of the [key derivation schemes](#key-derivation-schemes): `"protocolPath"` or `"protocolContext"`.
   - `derivedPublicKey` — ****MAY**** be present. The derived public key in JWK format. Used with the `protocolContext` scheme to enable multi-party decryption.
 - `encrypted_key` — ****MUST**** be a `base64url` encoded string of the wrapped CEK (Content Encryption Key).
 
@@ -2265,7 +2266,7 @@ For each recipient, the key agreement and wrapping process ****MUST**** proceed 
 
 ### Key Derivation Schemes {#key-derivation-schemes}
 
-All key derivation uses HKDF ([[spec:RFC5869]]) with SHA-256 on X25519 keys. The root key ****MUST**** be an X25519 key identified in the DID document. There are four derivation schemes, each optimized for a different usage pattern.
+All key derivation uses HKDF ([[spec:RFC5869]]) with SHA-256 on X25519 keys. The root key ****MUST**** be an X25519 key identified in the DID document. There are two derivation schemes, each optimized for a different usage pattern.
 
 HKDF is applied iteratively for each segment in the derivation path:
 
@@ -2305,28 +2306,6 @@ Derivation path:
 ```
 
 Example: `["protocolContext", "bafy...abc123"]`
-
-#### Schemas Scheme (`schemas`)
-
-Derives keys based on the schema URI. Used for flat-space (non-protocol) records organized by schema.
-
-Derivation path:
-```json
-["schemas", "<schema-uri>"]
-```
-
-Example: `["schemas", "https://example.com/schemas/note"]`
-
-#### Data Formats Scheme (`dataFormats`)
-
-Derives keys based on the MIME type. Used for flat-space records organized by data format.
-
-Derivation path:
-```json
-["dataFormats", "<mime-type>"]
-```
-
-Example: `["dataFormats", "application/json"]`
 
 ### DerivedPrivateJwk
 
