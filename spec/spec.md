@@ -83,9 +83,10 @@ initial write. The Record ID remains stable across all updates and deletes of
 the same logical record.
 
 [[def:Entry ID]]
-~ The CID of a specific message's descriptor. Used to identify individual
-message versions within a record's lifecycle. When the Entry ID equals the
-Record ID, the message is the initial write.
+~ The CID of the DAG-CBOR encoded object `{ ...descriptor, author }` for a
+specific message. Used to identify individual message versions within a
+record's lifecycle. When the Entry ID equals the Record ID, the message is
+the initial write.
 
 [[def:Context ID]]
 ~ A hierarchical path that links protocol records in a parent-child chain.
@@ -437,7 +438,7 @@ The [[ref:Record ID]] for a logical record is deterministically generated from t
 3. Generate a [Version 1 CID](https://docs.ipfs.io/concepts/content-addressing/#identifier-formats) from the DAG-CBOR encoded object using SHA-256.
 4. The stringified CID is the Record ID.
 
-A message is the [[ref:Initial Write]] for a record when its [[ref:Entry ID]] (CID of the descriptor alone) equals its [[ref:Record ID]].
+A message is the [[ref:Initial Write]] for a record when its [[ref:Entry ID]] equals its [[ref:Record ID]]. Both are computed using the same formula: `CID({ ...descriptor, author })`.
 
 ### Interfaces and Methods
 
@@ -477,7 +478,11 @@ The `authorization` property, when present, ****MUST**** be an object composed a
     },
     "ownerSignature": { ... },
     "authorDelegatedGrant": { ... },
-    "ownerDelegatedGrant": { ... }
+    "ownerDelegatedGrant": { ... },
+    "authorKeyDeliveryPublicKey": {
+      "rootKeyId": "did:example:bob#enc-1",
+      "publicKeyJwk": { "kty": "OKP", "crv": "X25519", "x": "..." }
+    }
   }
 }
 ```
@@ -486,6 +491,9 @@ The `authorization` property, when present, ****MUST**** be an object composed a
 - The object ****MAY**** contain an `ownerSignature` property. If present, its value ****MUST**** be a General JWS signed by the DWN [[ref:Tenant]]. This is used when the owner co-signs a record for retention in their DWN (e.g., storing a record authored by another DID).
 - The object ****MAY**** contain an `authorDelegatedGrant` property. If present, its value ****MUST**** be a complete `RecordsWrite` message representing the [[ref:Delegated Grant]] being invoked. When present, the [[ref:Author]] is extracted from the grantor of the delegated grant, not from the direct signer.
 - The object ****MAY**** contain an `ownerDelegatedGrant` property. If present, its value ****MUST**** be a complete `RecordsWrite` message representing a delegated grant for owner-level operations.
+- The object ****MUST**** contain an `authorKeyDeliveryPublicKey` property for `RecordsWrite` messages that include encryption in a multi-party protocol context. Its value ****MUST**** be an object containing:
+  - `rootKeyId` — the fully qualified key ID of the author's root X25519 encryption key.
+  - `publicKeyJwk` — the author's X25519 public key derived via the [Protocol Path Scheme](#protocol-path-scheme) for the key-delivery protocol's `contextKey` path. This enables the DWN owner to encrypt the context key back to the author without querying the author's DWN.
 
 #### JWS Signature Structure
 
@@ -667,6 +675,7 @@ experience for users.
   - `method` — ****MUST**** be `"Read"`.
   - `messageTimestamp` — ****MUST**** be an [[spec:rfc3339]] timestamp.
   - `filter` — ****MUST**** be a `RecordsFilter` object (see [RecordsQuery Filters](#recordsquery)). Typically filtered by `recordId`.
+  - `dateSort` — ****MAY**** be present. When specified, `RecordsRead` behaves as a "top-1 query" — the implementation returns the single record that would appear first given the sort order. Valid values are the same as [RecordsQuery Date Sort](#date-sort): `CreatedAscending`, `CreatedDescending`, `PublishedAscending`, `PublishedDescending`, `UpdatedAscending`, `UpdatedDescending`.
   - `permissionGrantId` — ****MAY**** be present.
 - The message ****MAY**** contain an `authorization` property. Published records can be read anonymously without authorization.
 
@@ -885,7 +894,7 @@ The `pagination` object supports cursor-based pagination:
 - `recipient` — ****MAY**** be present. If present, its value ****MUST**** be a DID string. This is an **immutable** property.
 - `parentId` — ****MAY**** be present. Represents the [[ref:Record ID]] of the parent record when creating a child record within a protocol hierarchy. This is derived from the parent's [[ref:Context ID]]. This is an **immutable** property.
 - `tags` — ****MAY**** be present. If present, its value ****MUST**** be an object of key-value pairs where values are strings, numbers, booleans, or arrays of strings/numbers. Tags are **mutable** and can be updated.
-- `published` — ****MAY**** be present. If `true`, the record is publicly accessible without authorization. Once set to `true`, it cannot be reverted to `false`. This is a **mutable** property (one-way: `false` → `true`).
+- `published` — ****MAY**** be present. If `true`, the record is publicly accessible without authorization. This is a **mutable** property that can be toggled between `true` and `false` on subsequent updates, allowing records to be published and unpublished.
 - `datePublished` — ****MAY**** be present. ****MUST**** be present if `published` is `true`. An [[spec:rfc3339]] timestamp of when the record was published. This is a **mutable** property.
 - `permissionGrantId` — ****MAY**** be present. The `recordId` of the [[ref:Permission Grant]] authorizing this write.
 
@@ -900,7 +909,7 @@ The following properties are **mutable** — they may change on subsequent write
 1. **Initial Write**: The first `RecordsWrite` for a record. The [[ref:Entry ID]] equals the [[ref:Record ID]].
 2. **Updates**: Subsequent `RecordsWrite` messages with the same `recordId`. Immutable properties ****MUST**** remain unchanged. The newest `messageTimestamp` wins; if timestamps are equal, the lexicographically greater CID wins.
 3. **Delete**: A `RecordsDelete` message tombstones the record. The [[ref:Initial Write]] is always retained.
-4. **Write after Delete**: A new `RecordsWrite` after a `RecordsDelete` is permitted, effectively re-opening the record.
+4. **Write after Delete**: A `RecordsWrite` message for a record that has been deleted ****MUST**** be rejected with status `400`. Once a record is deleted, it cannot be re-opened via a new write. A new record with a new Record ID must be created instead.
 
 #### `RecordsSubscribe`
 
@@ -971,7 +980,7 @@ When `prune` is `true`, the implementation ****MUST**** recursively walk all rec
 
 ##### Write After Delete
 
-A `RecordsWrite` message with a `messageTimestamp` newer than the `RecordsDelete` is permitted, effectively re-opening the record.
+A `RecordsWrite` message for a deleted record ****MUST**** be rejected with status `400`. Once a record is tombstoned via `RecordsDelete`, it cannot be re-opened. A new record with a new Record ID must be created instead.
 
 ::: example RecordsDelete
 ```json
@@ -1101,10 +1110,11 @@ When processing a `ProtocolsConfigure` message, a conforming implementation ****
 
 1. Validate the `definition` against the Protocol Definition schema.
 2. If the definition contains a `uses` property (cross-protocol references), verify that all referenced protocols are already installed in the DWN.
-3. **Conflict resolution**: If a configuration already exists for the same `protocol` URI, the message with the newest `messageTimestamp` wins. If timestamps are equal, the lexicographically greater CID wins.
-4. Perform any indexing, setup, or optimization processes required to enforce the protocol rules.
-5. If the protocol definition contains `$encryption` directives, derive and inject the encryption keys at install time.
-6. Store the configuration.
+3. **Version tracking**: All `ProtocolsConfigure` messages for the same `protocol` URI ****MUST**** be stored, not just the newest. The implementation ****MUST**** track which version is the latest via an `isLatestBaseState` flag (or equivalent). This is required for **temporal protocol governance**: records created under an older protocol version continue to be governed by that version's rules. When evaluating protocol authorization, the implementation ****MUST**** use the protocol definition that was active at the time the governed record was created (`messageTimestamp` of the governing `ProtocolsConfigure` ****MUST**** be less than or equal to the `messageTimestamp` of the record being authorized).
+4. **Conflict resolution**: If a configuration already exists for the same `protocol` URI with the same `messageTimestamp`, the message with the lexicographically greater CID wins.
+5. Perform any indexing, setup, or optimization processes required to enforce the protocol rules.
+6. If the protocol definition contains `$encryption` directives, derive and inject the encryption keys at install time.
+7. Store the configuration.
 
 ##### Authorization
 
@@ -1221,13 +1231,17 @@ The following action values are defined:
 | Action | Description |
 |--------|-------------|
 | `create` | Create a new record (initial write) |
-| `read` | Read, query, subscribe, or count records |
+| `read` | Read, query, subscribe, and count records. This single action authorizes all read-oriented operations: `RecordsRead`, `RecordsQuery`, `RecordsSubscribe`, and `RecordsCount`. |
 | `update` | Update a record authored by the same DID |
 | `co-update` | Update a record authored by a different DID |
 | `delete` | Delete a record authored by the same DID |
 | `co-delete` | Delete a record authored by a different DID |
 | `prune` | Cascading delete of a record and descendants authored by the same DID |
 | `co-prune` | Cascading delete of a record and descendants authored by a different DID |
+
+::: note
+There are no separate `query`, `subscribe`, or `count` action values. The `read` action serves as the unified access control for all read-oriented operations. This simplifies protocol definitions while ensuring consistent authorization semantics.
+:::
 
 ##### Protocol Rule Sets
 
@@ -1421,8 +1435,7 @@ The following JSON Schemas define the DWN Protocol Language. These schemas are t
                   "type": "string",
                   "enum": [
                     "co-delete", "co-prune", "co-update",
-                    "create", "delete", "prune",
-                    "query", "subscribe", "read", "update"
+                    "create", "delete", "prune", "read", "update"
                   ]
                 }
               }
@@ -1530,10 +1543,14 @@ Each filter object ****MAY**** contain:
 
 | Property | Type | Description |
 |----------|------|-------------|
-| `interface` | `string` | Filter by interface name (Records, Protocols, Messages) |
-| `method` | `string` | Filter by method name |
+| `interface` | `string` | Filter by interface name. Valid values: `Records`, `Protocols`, `Messages`. |
+| `method` | `string` | Filter by method name. Valid values: `Configure`, `Delete`, `Write`. Only state-mutating methods produce events. |
 | `protocol` | `string` | Filter by protocol URI |
 | `messageTimestamp` | `RangeFilter` | Filter by message timestamp range |
+
+::: note
+Only state-mutating operations emit events to the [[ref:EventStream]]: `RecordsWrite`, `RecordsDelete`, and `ProtocolsConfigure`. Read, query, subscribe, count, and sync operations do not produce events.
+:::
 
 ##### Response
 
@@ -1682,7 +1699,7 @@ Permissions are managed via a first-class DWN protocol at `https://tbd.website/d
     "grant": {
       "$size": { "max": 10000 },
       "$actions": [
-        { "who": "recipient", "of": "grant", "can": ["read", "query"] }
+        { "who": "recipient", "of": "grant", "can": ["read"] }
       ],
       "revocation": {
         "$size": { "max": 10000 },
