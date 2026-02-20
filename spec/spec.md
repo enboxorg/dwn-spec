@@ -754,41 +754,52 @@ Authorization is evaluated in the following cascade:
 
 ##### RecordsFilter
 
-The `filter` object ****MAY**** contain any of the following properties:
+The `filter` object ****MUST**** contain at least one property. It ****MAY**** contain any combination of the following:
 
 | Property | Type | Description |
 |----------|------|-------------|
-| `recordId` | `string` | Filter by specific Record ID |
-| `author` | `string` or `string[]` | Filter by author DID(s) |
-| `attester` | `string` | Filter by attester DID |
-| `recipient` | `string` | Filter by recipient DID |
-| `protocol` | `string` | Filter by protocol URI |
-| `protocolPath` | `string` | Filter by protocol path |
-| `contextId` | `string` | Filter by context ID |
-| `schema` | `string` | Filter by schema URI |
-| `parentId` | `string` | Filter by parent record ID |
-| `dataFormat` | `string` | Filter by IANA media type |
-| `dataCid` | `string` | Filter by data CID |
+| `recordId` | `string` | Exact match on Record ID |
+| `author` | `string` or `string[]` | Filter by author DID(s). An array matches any of the listed DIDs. |
+| `attester` | `string` | Exact match on attester DID |
+| `recipient` | `string` or `string[]` | Filter by recipient DID(s). An array matches any of the listed DIDs. |
+| `protocol` | `string` | Exact match on protocol URI (normalized) |
+| `protocolPath` | `string` | Exact match on protocol path |
+| `contextId` | `string` | **Prefix match** on context ID — returns all records whose context ID starts with this value, enabling queries across an entire context hierarchy |
+| `schema` | `string` | Exact match on schema URI (normalized) |
+| `parentId` | `string` | Exact match on parent record ID |
+| `dataFormat` | `string` | Exact match on IANA media type |
+| `dataCid` | `string` | Exact match on data CID |
 | `published` | `boolean` | Filter by publication state |
-| `tags` | `object` | Filter by tag values (supports exact match, `startsWith`, and range queries) |
-| `dataSize` | `RangeFilter` | Filter by data size range |
-| `dateCreated` | `RangeFilter` | Filter by creation date range |
+| `tags` | `object` | Filter by tag values (see below) |
+| `dataSize` | `RangeFilter` | Filter by data size in bytes |
+| `dateCreated` | `RangeFilter` | Filter by record creation date range |
 | `datePublished` | `RangeFilter` | Filter by publication date range |
-| `dateUpdated` | `RangeFilter` | Filter by `messageTimestamp` range |
+| `dateUpdated` | `RangeFilter` | Filter by last update date range (maps to `messageTimestamp` internally) |
 
 **Range Filters** use an object with `gt`, `gte`, `lt`, `lte` properties (greater-than, greater-than-or-equal, less-than, less-than-or-equal).
 
 **Tag Filters** support:
-- Exact match: `{ "tags": { "category": "news" } }`
+- Exact match: `{ "tags": { "category": "news" } }` (string, number, or boolean values)
 - Prefix match: `{ "tags": { "category": { "startsWith": "ne" } } }`
 - Range: `{ "tags": { "priority": { "gte": 1, "lte": 5 } } }`
+
+###### Filter Semantics
+
+The following implicit behaviors apply when evaluating filters:
+
+- **`datePublished` implies `published: true`**: If a `datePublished` range is specified, only published records are considered, regardless of the `published` field's value.
+- **`contextId` is a prefix match**: A `contextId` filter value of `"abc"` matches records with context IDs `"abc"`, `"abc/def"`, `"abc/def/ghi"`, etc. This enables querying all records in a context hierarchy.
+- **`dateUpdated` maps to `messageTimestamp`**: The `dateUpdated` filter corresponds to the record's `messageTimestamp`, which is updated on each write.
+- **Empty arrays are no-ops**: If `author` or `recipient` is set to an empty array `[]`, the filter field is ignored (treated as if it were not present).
 
 ##### Date Sort
 
 The `dateSort` field controls result ordering. Valid values:
 - `CreatedAscending` / `CreatedDescending` — sort by `dateCreated`
-- `PublishedAscending` / `PublishedDescending` — sort by `datePublished`
+- `PublishedAscending` / `PublishedDescending` — sort by `datePublished` (implicitly restricts results to published records)
 - `UpdatedAscending` / `UpdatedDescending` — sort by `messageTimestamp`
+
+If `dateSort` is omitted, results ****MUST**** be sorted by `dateCreated` in ascending order.
 
 ##### Pagination
 
@@ -806,14 +817,21 @@ The `pagination` object supports cursor-based pagination:
 }
 ```
 
-- `entries` contains an array of matching `RecordsWrite` messages. If no results are found, it ****MUST**** be an empty array.
-- `cursor`, if present, can be used in a subsequent query to fetch the next page of results.
+- `entries` — an array of matching `RecordsWrite` messages. Only `RecordsWrite` messages are returned; deleted records are excluded (their latest base state is a `RecordsDelete`, which does not match). If no results are found, `entries` ****MUST**** be an empty array.
+- `cursor` — if present, can be passed in a subsequent query's `pagination.cursor` to fetch the next page.
+
+For records that have been updated (i.e., the returned `RecordsWrite` is not the [[ref:Initial Write]]), the response entry ****MUST**** include an `initialWrite` property containing the record's initial `RecordsWrite` message. This provides consumers with access to the record's immutable properties regardless of which write is current.
 
 ##### Authorization
 
-- **Anonymous queries** (no `authorization`): only published records are returned.
-- **Non-owner queries**: results are dynamically filtered to include only records the requester is authorized to see (published records, records where the requester is the recipient, records where the requester is the author, or records authorized via protocol rules).
-- **Protocol role-based queries**: the `protocolRole` in the authorization payload grants access to records the role is authorized to read.
+- **Anonymous queries** (no `authorization`): ****MUST**** return only published records.
+- **Owner queries** (author is [[ref:Tenant]]): ****MUST**** return all matching records with no visibility restrictions.
+- **Non-owner queries**: results ****MUST**** be dynamically filtered to include only records the requester is authorized to see. The DWN constructs a union of the following visibility categories:
+  1. **Published records** — always included (unless the filter explicitly sets `published: false`).
+  2. **Authored by requester** — unpublished records where the record's `author` matches the requester's DID.
+  3. **Addressed to requester** — unpublished records where the record's `recipient` matches the requester's DID.
+  4. **Protocol-authorized** — if the requester invokes a `protocolRole`, unpublished records at the authorized protocol path.
+- **Protocol role-based queries**: the `protocolRole` in the authorization payload triggers protocol authorization, which validates the role before granting visibility to the protocol path's records. Queries that filter by protocol fields but do not invoke a `protocolRole` do not trigger protocol authorization — visibility is limited to the three non-protocol categories above.
 
 ::: example RecordsQuery - Query by protocol and path with pagination
 ```json
@@ -913,19 +931,33 @@ The following properties are **mutable** — they may change on subsequent write
 
 #### `RecordsSubscribe`
 
-`RecordsSubscribe` messages create a real-time subscription to record events (writes and deletes) matching specified filters. This requires an [[ref:EventStream]] to be configured on the DWN.
+`RecordsSubscribe` creates a real-time subscription to record events (writes and deletes) matching specified filters, and atomically returns the current matching records as an initial snapshot. This eliminates the race condition that would exist if clients had to query and subscribe separately — no events are missed between establishing the subscription and receiving the current state.
+
+This requires an [[ref:EventStream]] to be configured on the DWN.
+
+##### Descriptor
 
 - The message object ****MUST**** contain a `descriptor` property composed as follows:
   - `interface` — ****MUST**** be `"Records"`.
   - `method` — ****MUST**** be `"Subscribe"`.
   - `messageTimestamp` — ****MUST**** be an [[spec:rfc3339]] timestamp.
   - `filter` — ****MUST**** be present. Uses the same filter format as [RecordsQuery](#recordsquery).
+  - `dateSort` — ****MAY**** be present. Controls ordering of the initial `entries`. Same values as [RecordsQuery Date Sort](#date-sort).
+  - `pagination` — ****MAY**** be present. Controls pagination of the initial `entries`. Same format as [RecordsQuery Pagination](#pagination).
   - `permissionGrantId` — ****MAY**** be present.
-- The message ****MAY**** contain an `authorization` property.
+- The message ****MAY**** contain an `authorization` property. Anonymous subscriptions for published records are permitted.
+
+##### Processing
+
+When a DWN receives a `RecordsSubscribe` message, it ****MUST**** perform the following steps atomically:
+
+1. **Register the event listener** for the subscription filter. From this point, any matching events are captured.
+2. **Query the current state** using the same filter, authorization, and pagination parameters. This produces the initial snapshot.
+3. **Return both** the subscription and the initial entries in a single response.
+
+This ordering ensures that any write occurring between steps 1 and 2 is delivered via the event listener. The client may receive duplicate events for records that appear in both the initial entries and the event stream; clients ****SHOULD**** deduplicate by `messageCid`.
 
 ##### Response
-
-On success, the response includes a `subscription` object:
 
 ```json
 {
@@ -933,18 +965,22 @@ On success, the response includes a `subscription` object:
   "subscription": {
     "id": "<subscription-id>",
     "close": "<function>"
-  }
+  },
+  "entries": [ ... ],
+  "cursor": { ... }
 }
 ```
 
-- The `subscription.id` is a unique identifier for the subscription.
-- The `subscription.close()` method terminates the subscription.
+- `subscription.id` — a unique identifier for the subscription.
+- `subscription.close()` — terminates the subscription.
+- `entries` — an array of matching `RecordsWrite` messages representing the current state at subscription time. Same format as [RecordsQuery Response](#response-1). Entries for non-initial writes include an `initialWrite` property. If no records match, `entries` ****MUST**** be an empty array.
+- `cursor` — if present, can be passed to a `RecordsQuery` with the same filter to fetch additional pages of historical records.
 
 If the DWN does not have an [[ref:EventStream]] configured, it ****MUST**** return status `501`.
 
 ##### Subscription Events
 
-The subscription fires a callback for each matching `RecordsWrite` or `RecordsDelete` event. The callback receives a `MessageEvent` object:
+After the initial response, the subscription fires a callback for each matching `RecordsWrite` or `RecordsDelete` event. The callback receives a `RecordEvent` object:
 
 ```json
 {
@@ -954,11 +990,15 @@ The subscription fires a callback for each matching `RecordsWrite` or `RecordsDe
 ```
 
 - `message` — the `RecordsWrite` or `RecordsDelete` message that triggered the event.
-- `initialWrite` — the [[ref:Initial Write]] of the record (present for updates and deletes to provide context).
+- `initialWrite` — the [[ref:Initial Write]] of the record (present for updates and deletes to provide the record's immutable properties).
+
+::: note
+Unlike `RecordsQuery` which returns only `RecordsWrite` messages, the subscription event stream delivers both `RecordsWrite` and `RecordsDelete` events. This enables subscribers to maintain an accurate local view of the record state — including detecting when records are deleted.
+:::
 
 ##### Authorization
 
-Authorization follows the same pattern as `RecordsQuery`: the [[ref:Tenant]], permission grants, and protocol role-based access are all supported. Anonymous subscriptions are permitted for published records.
+Authorization follows the same pattern as `RecordsQuery`: the [[ref:Tenant]], permission grants, and protocol role-based access are all supported. Anonymous subscriptions are permitted for published records. The same visibility rules apply to both the initial entries and ongoing events.
 
 #### `RecordsDelete`
 
