@@ -153,11 +153,13 @@ equaling the Record ID. The initial write is always retained even after
 updates or deletion, as it contains the immutable properties and encryption
 context needed for verification.
 
-[[def:EventStream]]
-~ A pub/sub system that powers real-time subscriptions in a
+[[def:EventLog]]
+~ A persistent, ordered event log that powers real-time subscriptions in a
 [[ref:Decentralized Web Node]]. When configured, it enables `RecordsSubscribe`
-and `MessagesSubscribe` operations. Implementations that do not configure an
-EventStream return status `501` for subscribe requests.
+and `MessagesSubscribe` operations. Events are persisted with monotonic sequence
+numbers before delivery, enabling cursor-based resume after disconnects.
+Implementations that do not configure an EventLog return status `501` for
+subscribe requests.
 
 ## Topology
 
@@ -661,7 +663,7 @@ For a deleted record:
 | **401** | Unauthorized — failed authorization | All |
 | **404** | Not Found — record or message not found | Read, Delete |
 | **409** | Conflict — incoming message is not the newest | Write, Delete |
-| **501** | Not Implemented — interface method or required feature (e.g., EventStream) not available | Subscribe |
+| **501** | Not Implemented — interface method or required feature (e.g., EventLog) not available | Subscribe |
 
 ## Interfaces
 
@@ -943,7 +945,7 @@ The following properties are **mutable** — they may change on subsequent write
 
 `RecordsSubscribe` creates a real-time subscription to record events (writes and deletes) matching specified filters, and atomically returns the current matching records as an initial snapshot. This eliminates the race condition that would exist if clients had to query and subscribe separately — no events are missed between establishing the subscription and receiving the current state.
 
-This requires an [[ref:EventStream]] to be configured on the DWN.
+This requires an [[ref:EventLog]] to be configured on the DWN.
 
 ##### Descriptor
 
@@ -986,7 +988,7 @@ This ordering ensures that any write occurring between steps 1 and 2 is delivere
 - `entries` — an array of matching `RecordsWrite` messages representing the current state at subscription time. Same format as [RecordsQuery Response](#response-1). Entries for non-initial writes include an `initialWrite` property. If no records match, `entries` ****MUST**** be an empty array.
 - `cursor` — if present, can be passed to a `RecordsQuery` with the same filter to fetch additional pages of historical records.
 
-If the DWN does not have an [[ref:EventStream]] configured, it ****MUST**** return status `501`.
+If the DWN does not have an [[ref:EventLog]] configured, it ****MUST**** return status `501`.
 
 ##### Subscription Events
 
@@ -1753,7 +1755,7 @@ Each filter object ****MAY**** contain:
 | `messageTimestamp` | `RangeFilter` | Filter by message timestamp range |
 
 ::: note
-Only state-mutating operations emit events to the [[ref:EventStream]]: `RecordsWrite`, `RecordsDelete`, and `ProtocolsConfigure`. Read, query, subscribe, count, and sync operations do not produce events.
+Only state-mutating operations emit events to the [[ref:EventLog]]: `RecordsWrite`, `RecordsDelete`, and `ProtocolsConfigure`. Read, query, subscribe, count, and sync operations do not produce events.
 :::
 
 ##### Response
@@ -1770,7 +1772,7 @@ Only state-mutating operations emit events to the [[ref:EventStream]]: `RecordsW
 
 The subscription fires a `MessageEvent` callback for each matching event. The `MessageEvent` contains `{ message, initialWrite? }`.
 
-If the DWN does not have an [[ref:EventStream]] configured, it ****MUST**** return status `501`.
+If the DWN does not have an [[ref:EventLog]] configured, it ****MUST**** return status `501`.
 
 ##### Authorization
 
