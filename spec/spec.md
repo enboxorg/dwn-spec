@@ -380,7 +380,11 @@ Demonstrates `encryptionRequired` on a protocol type to enforce record-level enc
 
 ## Service Endpoints
 
-The following DID Document Service Endpoint entry ****MUST**** be present in the DID Document of a target DID for resolution to properly locate the URI for addressing a DID owner's [[ref:Decentralized Web Nodes]]:
+A [[ref:Decentralized Web Node]] is located via a DID Document service entry. Not all DIDs require service endpoints — see [Identities Without Service Endpoints](#identities-without-service-endpoints).
+
+### DID Document Service Entry
+
+The following DID Document Service Endpoint entry ****MUST**** be present in the DID Document of a target DID for clients to discover and address the DID owner's [[ref:Decentralized Web Nodes]]:
 
 ```json
 {
@@ -399,15 +403,40 @@ The following DID Document Service Endpoint entry ****MUST**** be present in the
 - The service entry ****MUST**** have an `id` property with a fragment value of `#dwn`.
 - The service entry ****MUST**** have a `type` property set to `DecentralizedWebNode`.
 - The service entry ****MUST**** have a `serviceEndpoint` property set to one of the following:
-  - A `string` value representing the URL of the DWN.
-  - An array of `string` values, each representing the URL of a DWN instance. Multiple endpoints indicate replicated nodes that sync to the same state.
-- Service endpoint URLs ****MUST**** use HTTPS.
+  - A `string` value — either a URL for the DWN, or a DID URI that resolves to a DID Document containing its own DWN service entry (see [DID-as-Service-Endpoint](#did-as-service-endpoint)).
+  - An array of `string` values, each being a URL or DID URI as described above. Multiple endpoints indicate replicated nodes that sync to the same state.
+- Encryption and signing keys are resolved from the DID document's verification methods, not from the service endpoint entry.
 
-The DWN server serves both HTTP and WebSocket endpoints at the service endpoint URL:
-- **HTTP**: Used for request-response message processing (writes, reads, queries, etc.).
-- **WebSocket**: Used for real-time subscriptions and event streaming.
+::: note
+This specification does not prescribe a transport protocol. The `serviceEndpoint` URLs identify the network location of a DWN; the transport layer (HTTP, WebSocket, or other) is defined by a separate transport specification. Production deployments ****SHOULD**** use encrypted transport (e.g., HTTPS, WSS).
+:::
 
-Encryption and signing keys are resolved from the DID document's verification methods, not from the service endpoint entry.
+### DID-as-Service-Endpoint {#did-as-service-endpoint}
+
+A `serviceEndpoint` value ****MAY**** be a DID URI instead of a URL. This enables scenarios where multiple DIDs share a common DWN infrastructure without duplicating endpoint configuration — for example, an organization DID whose members' DID documents each point to the organization's DID for DWN resolution.
+
+When a client encounters a DID URI as a `serviceEndpoint` value, it ****MUST**** resolve that DID, locate its `#dwn` service entry, and use the resolved endpoint URLs. This process ****MAY**** recurse if the resolved DID's service endpoint is itself a DID URI.
+
+To prevent infinite loops or excessive resolution chains, implementations ****MUST**** enforce a maximum resolution depth of **3**. If the depth limit is exceeded without finding a concrete URL, the endpoint ****MUST**** be treated as unresolvable and skipped.
+
+```
+DID A  →  serviceEndpoint: "did:dht:orgB"    (depth 1)
+DID B  →  serviceEndpoint: "https://dwn.org"  (depth 2, resolved)
+```
+
+### Multiple Endpoints
+
+When a DID document contains multiple [[ref:Service Endpoint]] URLs (after resolving any DID URIs), a client ****SHOULD**** treat them as equivalent replicas. The client ****MAY**** select any endpoint for a given request. Clients ****SHOULD**** implement failover by attempting alternative endpoints when a request fails.
+
+### Identities Without Service Endpoints {#identities-without-service-endpoints}
+
+Not all DIDs require a DWN service endpoint. DID methods that produce self-contained DID documents without service entries (such as `did:jwk` and `did:key`) are valid for use as:
+
+- **Delegate identities**: A DID used solely as a delegate (via [[ref:Delegated Grant]]) does not need its own DWN. The delegate signs messages on behalf of a grantor, and those messages are processed by the grantor's DWN.
+- **Local-only identities**: A DID used only with a local DWN instance (not replicated to any remote node) does not require a publicly discoverable service endpoint. The application provides the DWN connection directly rather than resolving it from the DID document.
+- **Signing-only identities**: A DID used only for attestation or signature verification does not interact with a DWN at all.
+
+When a client attempts to resolve DWN endpoints for a DID that has no `#dwn` service entry, it ****MUST NOT**** treat this as an error. The client ****SHOULD**** return an empty set of endpoints, allowing the caller to decide whether the absence is expected (e.g., delegate identity) or an error (e.g., attempting to send a message to a remote DWN).
 
 
 ## Messages
