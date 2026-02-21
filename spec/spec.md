@@ -156,8 +156,13 @@ context needed for verification.
 [[def:EventLog]]
 ~ A persistent, ordered event log that powers real-time subscriptions in a
 [[ref:Decentralized Web Node]]. When configured, it enables `RecordsSubscribe`
-and `MessagesSubscribe` operations. Events are persisted with monotonic sequence
-numbers before delivery, enabling cursor-based resume after disconnects.
+and `MessagesSubscribe` operations. Events are persisted before delivery, and
+each event is assigned an opaque cursor string whose format is
+implementation-defined (e.g. numeric sequence, Redis Stream ID, NATS stream
+sequence). Consumers never construct cursors — they persist cursor values
+returned by the EventLog and pass them back to resume after disconnects.
+When a subscription includes a cursor, stored events are replayed first,
+followed by an End-of-Stored-Events (EOSE) marker, then live events.
 Implementations that do not configure an EventLog return status `501` for
 subscribe requests.
 
@@ -632,6 +637,7 @@ For a deleted record:
   }
 }
 ```
+For `RecordsSubscribe` in snapshot mode (no cursor), the reply also includes `entries` and an optional pagination `cursor`. Events delivered through the subscription callback use a discriminated union format with `type` (`"event"` or `"eose"`) — see the individual interface sections for details.
 
 **Count Reply** — Used for `RecordsCount`:
 ```json
@@ -943,7 +949,10 @@ The following properties are **mutable** — they may change on subsequent write
 
 #### `RecordsSubscribe`
 
-`RecordsSubscribe` creates a real-time subscription to record events (writes and deletes) matching specified filters, and atomically returns the current matching records as an initial snapshot. This eliminates the race condition that would exist if clients had to query and subscribe separately — no events are missed between establishing the subscription and receiving the current state.
+`RecordsSubscribe` creates a real-time subscription to record events (writes and deletes) matching specified filters. It supports two modes:
+
+- **Snapshot mode** (default, no cursor): Atomically returns the current matching records as an initial snapshot alongside the subscription. This eliminates the race condition that would exist if clients had to query and subscribe separately — no events are missed between establishing the subscription and receiving the current state.
+- **Cursor mode** (with cursor): Replays missed events from the [[ref:EventLog]] starting after a previously persisted cursor, sends an EOSE (End-of-Stored-Events) marker, then continues with live events. This enables clients to reconnect after a disconnect without missing or re-fetching data.
 
 This requires an [[ref:EventLog]] to be configured on the DWN.
 
@@ -955,13 +964,16 @@ This requires an [[ref:EventLog]] to be configured on the DWN.
   - `messageTimestamp` — ****MUST**** be an [[spec:rfc3339]] timestamp.
   - `filter` — ****MUST**** be present. Uses the same filter format as [RecordsQuery](#recordsquery).
   - `dateSort` — ****MAY**** be present. Controls ordering of the initial `entries`. Same values as [RecordsQuery Date Sort](#date-sort).
-  - `pagination` — ****MAY**** be present. Controls pagination of the initial `entries`. Same format as [RecordsQuery Pagination](#pagination).
+  - `pagination` — ****MAY**** be present. Controls pagination of the initial `entries`. Same format as [RecordsQuery Pagination](#pagination). Only applicable in no-cursor mode.
+  - `cursor` — ****MAY**** be present. An opaque [[ref:EventLog]] cursor string obtained from a prior subscription event or EventLog interaction. When present, the subscription operates in **cursor mode** (see [Processing](#processing)). When absent, the subscription operates in **snapshot mode**.
   - `permissionGrantId` — ****MAY**** be present.
 - The message ****MAY**** contain an `authorization` property. Anonymous subscriptions for published records are permitted.
 
 ##### Processing
 
-When a DWN receives a `RecordsSubscribe` message, it ****MUST**** perform the following steps atomically:
+`RecordsSubscribe` operates in one of two modes depending on whether `cursor` is present in the descriptor:
+
+**Snapshot mode** (no `cursor`): For clients subscribing for the first time. The DWN ****MUST**** perform the following steps atomically:
 
 1. **Register the event listener** for the subscription filter. From this point, any matching events are captured.
 2. **Query the current state** using the same filter, authorization, and pagination parameters. This produces the initial snapshot.
@@ -969,7 +981,16 @@ When a DWN receives a `RecordsSubscribe` message, it ****MUST**** perform the fo
 
 This ordering ensures that any write occurring between steps 1 and 2 is delivered via the event listener. The client may receive duplicate events for records that appear in both the initial entries and the event stream; clients ****SHOULD**** deduplicate by `messageCid`.
 
+**Cursor mode** (with `cursor`): For clients reconnecting after a disconnect. The DWN ****MUST**** delegate to the [[ref:EventLog]]:
+
+1. **Subscribe to the EventLog** with the provided cursor and filters. The EventLog replays stored events after the cursor position, delivers an EOSE (End-of-Stored-Events) marker, then continues with live events.
+2. **Return** the subscription. No `entries` array is included in the response — all events (catch-up and live) are delivered through the subscription callback.
+
+The catch-up → live transition (including buffering and deduplication of events that arrive during replay) is owned by the [[ref:EventLog]] implementation. The `dateSort` and `pagination` descriptor fields are ignored in cursor mode.
+
 ##### Response
+
+**Snapshot mode** response (no `cursor` in descriptor):
 
 ```json
 {
@@ -986,26 +1007,62 @@ This ordering ensures that any write occurring between steps 1 and 2 is delivere
 - `subscription.id` — a unique identifier for the subscription.
 - `subscription.close()` — terminates the subscription.
 - `entries` — an array of matching `RecordsWrite` messages representing the current state at subscription time. Same format as [RecordsQuery Response](#response-1). Entries for non-initial writes include an `initialWrite` property. If no records match, `entries` ****MUST**** be an empty array.
-- `cursor` — if present, can be passed to a `RecordsQuery` with the same filter to fetch additional pages of historical records.
+- `cursor` — a **pagination cursor** for fetching additional pages of historical records via `RecordsQuery` with the same filter. This is distinct from the EventLog cursor on subscription events.
+
+**Cursor mode** response (with `cursor` in descriptor):
+
+```json
+{
+  "status": { "code": 200, "detail": "OK" },
+  "subscription": {
+    "id": "<subscription-id>",
+    "close": "<function>"
+  }
+}
+```
+
+No `entries` or pagination `cursor` are returned. All events — both catch-up replays and live — are delivered through the subscription callback (see [Subscription Events](#subscription-events)).
 
 If the DWN does not have an [[ref:EventLog]] configured, it ****MUST**** return status `501`.
 
 ##### Subscription Events
 
-After the initial response, the subscription fires a callback for each matching `RecordsWrite` or `RecordsDelete` event. The callback receives a `RecordEvent` object:
+The subscription delivers messages as a discriminated union. Each message has a `type` field:
+
+**Event** (`type: "event"`): A record write or delete event.
 
 ```json
 {
-  "message": { ... },
-  "initialWrite": { ... }
+  "type": "event",
+  "cursor": "<opaque-eventlog-cursor>",
+  "event": {
+    "message": { ... },
+    "initialWrite": { ... }
+  }
 }
 ```
 
-- `message` — the `RecordsWrite` or `RecordsDelete` message that triggered the event.
-- `initialWrite` — the [[ref:Initial Write]] of the record (present for updates and deletes to provide the record's immutable properties).
+- `cursor` — an opaque [[ref:EventLog]] cursor string. Clients ****SHOULD**** persist this value so they can resume the subscription from this point after a disconnect by passing it as the `cursor` descriptor field in a new `RecordsSubscribe`.
+- `event.message` — the `RecordsWrite` or `RecordsDelete` message that triggered the event.
+- `event.initialWrite` — the [[ref:Initial Write]] of the record (present for updates and deletes to provide the record's immutable properties).
+
+**EOSE** (`type: "eose"`): End-of-Stored-Events marker. Only delivered when the subscription was created with a `cursor` (cursor mode). Signals that all stored events after the provided cursor have been replayed. All subsequent messages are live events.
+
+```json
+{
+  "type": "eose",
+  "cursor": "<opaque-eventlog-cursor>"
+}
+```
+
+- `cursor` — the cursor of the last replayed stored event. If no stored events matched, this echoes the input cursor (meaning the client was already caught up).
 
 ::: note
 Unlike `RecordsQuery` which returns only `RecordsWrite` messages, the subscription event stream delivers both `RecordsWrite` and `RecordsDelete` events. This enables subscribers to maintain an accurate local view of the record state — including detecting when records are deleted.
+:::
+
+::: note
+Subscriptions created without a `cursor` (snapshot mode) never receive an EOSE marker — all messages delivered through the callback are live events.
 :::
 
 ##### Authorization
@@ -1731,7 +1788,7 @@ The author ****MUST**** be the [[ref:Tenant]] or hold a valid [[ref:Permission G
 
 #### `MessagesSubscribe`
 
-`MessagesSubscribe` creates a real-time subscription to **all** message events matching specified filters. Unlike `RecordsSubscribe` which only covers Records events, `MessagesSubscribe` covers all interfaces (Records, Protocols, Messages).
+`MessagesSubscribe` creates a real-time subscription to **all** message events matching specified filters. Unlike `RecordsSubscribe` which only covers Records events, `MessagesSubscribe` covers all interfaces (Records, Protocols, Messages). When a `cursor` is provided, the [[ref:EventLog]] replays missed events before transitioning to live delivery (see [RecordsSubscribe](#recordssubscribe) for the full cursor/EOSE semantics).
 
 ##### Descriptor
 
@@ -1739,6 +1796,7 @@ The author ****MUST**** be the [[ref:Tenant]] or hold a valid [[ref:Permission G
 - `method` — ****MUST**** be `"Subscribe"`.
 - `messageTimestamp` — ****MUST**** be an [[spec:rfc3339]] timestamp.
 - `filters` — ****MUST**** be an array of `MessagesFilter` objects.
+- `cursor` — ****MAY**** be present. An opaque [[ref:EventLog]] cursor string obtained from a prior subscription event or EventLog interaction. When present, stored events after the cursor are replayed through the subscription, followed by an EOSE marker, then live events. When absent, only live events are delivered.
 - `permissionGrantId` — ****MAY**** be present.
 
 The message ****MUST**** contain an `authorization` property.
@@ -1770,7 +1828,33 @@ Only state-mutating operations emit events to the [[ref:EventLog]]: `RecordsWrit
 }
 ```
 
-The subscription fires a `MessageEvent` callback for each matching event. The `MessageEvent` contains `{ message, initialWrite? }`.
+The subscription delivers messages as a discriminated union with the same structure as [RecordsSubscribe Subscription Events](#subscription-events):
+
+**Event** (`type: "event"`): Carries the event payload and an opaque cursor.
+
+```json
+{
+  "type": "event",
+  "cursor": "<opaque-eventlog-cursor>",
+  "event": {
+    "message": { ... },
+    "initialWrite": { ... }
+  }
+}
+```
+
+- `cursor` — an opaque [[ref:EventLog]] cursor string. Clients ****SHOULD**** persist this value to resume from this point on reconnection.
+- `event.message` — the message that triggered the event (any state-mutating message type).
+- `event.initialWrite` — the [[ref:Initial Write]], present when the event is a `RecordsWrite` update or `RecordsDelete`.
+
+**EOSE** (`type: "eose"`): End-of-Stored-Events marker. Only delivered when `cursor` was provided in the descriptor. Signals that catch-up replay is complete; all subsequent messages are live.
+
+```json
+{
+  "type": "eose",
+  "cursor": "<opaque-eventlog-cursor>"
+}
+```
 
 If the DWN does not have an [[ref:EventLog]] configured, it ****MUST**** return status `501`.
 
