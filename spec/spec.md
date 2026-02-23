@@ -481,9 +481,7 @@ The following DID Document Service Endpoint entry ****MUST**** be present in the
   - An array of `string` values and/or maps as described above. Multiple endpoints indicate nodes that sync to the same state.
 - Encryption and signing keys are resolved from the DID document's verification methods, not from the service endpoint entry.
 
-::: note
-The [W3C DID Core specification](https://www.w3.org/TR/did-core/#services) explicitly allows `serviceEndpoint` to be "a string, a map, or a set composed of one or more strings and/or maps." The map format defined here is fully DID-spec compliant.
-:::
+
 
 #### Endpoint Entry Properties {#endpoint-entry-properties}
 
@@ -550,7 +548,7 @@ When a DWN receives a `RecordsRead` for a record whose message exists locally bu
 2. The node ****SHOULD**** issue a `RecordsRead` to the peer endpoint, forwarding the original authorization or using its own delegated authorization.
 3. If the peer returns the data, the node ****SHOULD**** return it to the original requester as if it were a local read.
 4. The node ****MAY**** cache the returned data locally for future requests.
-5. If no peer endpoint is reachable or no peer holds the data, the node ****SHOULD**** return the message without data or an appropriate error status indicating the data is temporarily unavailable.
+5. If no peer endpoint is reachable or no peer holds the data, the node ****SHOULD**** return an error status indicating the data is unavailable.
 
 ::: note
 Read proxying is transparent to the requesting party. The requester sees a normal `RecordsRead` response regardless of whether the data was served from local storage, fetched from IPFS, or proxied from a peer DWN endpoint. The proxying behavior is an implementation detail of the responding node.
