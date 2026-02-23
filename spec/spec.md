@@ -501,6 +501,21 @@ DID B  →  serviceEndpoint: "https://dwn.org"  (depth 2, resolved)
 
 When a DID document contains multiple [[ref:Service Endpoint]] URLs (after resolving any DID URIs), a client ****SHOULD**** treat them as equivalent replicas. The client ****MAY**** select any endpoint for a given request. Clients ****SHOULD**** implement failover by attempting alternative endpoints when a request fails.
 
+#### Forwarding to Peer Endpoints {#forwarding-to-peer-endpoints}
+
+When a DWN server successfully processes a `RecordsWrite` or `RecordsDelete` message for a [[ref:Tenant]], it ****MAY**** forward that message to the tenant's other DWN service endpoints as discovered from the tenant's DID document. This enables provider-level replication without requiring the tenant's agent to mediate synchronization between endpoints.
+
+When forwarding:
+- The server ****MUST**** send the original signed message (including the author's signature) unmodified. The receiving endpoint validates the message using the original author's authorization — the forwarding server does not re-sign the message.
+- The server ****SHOULD**** resolve the tenant's DWN service endpoints by performing DID resolution and cache the result with an appropriate TTL.
+- The server ****SHOULD**** treat a `409` (conflict) response from a peer endpoint as success (the peer already has the message).
+- The server ****SHOULD**** implement retry with exponential backoff for transient failures.
+- Because the forwarded message is indistinguishable from a direct client submission (it carries the original author's signature with no transport-level provenance), a receiving endpoint that also supports forwarding may attempt to forward the same message back to the original sender. This is harmless — the `409` (conflict) response terminates the cycle in a single round trip. Implementations ****SHOULD**** track recently forwarded `messageCid` values (e.g., via a short-lived cache) to avoid unnecessary outbound requests, but ****MUST NOT**** rely on this as a correctness mechanism.
+
+::: note
+Forwarding is a provider-level optimization. It complements but does not replace SMT-based sync — the [[ref:State Index]] reconciliation protocol remains the authoritative mechanism for achieving convergence between a tenant's DWN endpoints.
+:::
+
 ### Identities Without Service Endpoints {#identities-without-service-endpoints}
 
 Not all DIDs require a DWN service endpoint. DID methods that produce self-contained DID documents without service entries (such as `did:jwk` and `did:key`) are valid for use as:
@@ -1526,6 +1541,9 @@ Each rule set object in the `structure` ****MAY**** contain the following direct
     - `"reject"` — When the limit is reached, new `RecordsWrite` (initial write) messages at this path are rejected with status `400` until existing records are deleted or squashed.
     - `"purgeOldest"` — When the limit is reached, the DWN ****MUST**** automatically delete the record with the oldest `messageTimestamp` at this path within the same parent context to make room for the new record. The deletion is performed as an implicit operation (no `RecordsDelete` message is created).
 - `$squash` — When `true`, enables squash writes at this protocol path. A squash write is a `RecordsWrite` with `squash: true` in the descriptor that atomically creates a new record (the snapshot) and deletes all sibling records at the same protocol path within the same parent context that have a `messageTimestamp` strictly older than the squash record's `messageTimestamp`. See [Squash Writes](#squash-writes) for full processing semantics.
+- `$delivery` — Specifies a delivery strategy hint for records at this protocol path. See [Record Delivery](#record-delivery). The value ****MUST**** be one of:
+  - `"direct"` — The DWN hosting the record ****SHOULD**** proactively deliver new records to all participants' DWN endpoints. Suitable for small participant sets (2–50).
+  - `"subscribe"` — Participant DWN providers ****SHOULD**** establish `RecordsSubscribe` connections to the origin DWN for real-time event delivery. Suitable for asymmetric fan-out or unbounded audiences.
 - `$ref` — A cross-protocol reference in `alias:path` format (see [Cross-Protocol Composition](#cross-protocol-composition)). The value ****MUST**** match the pattern `^[a-zA-Z][a-zA-Z0-9_-]*:.+$` where the portion before `:` is an alias from the `uses` map and the portion after `:` is a protocol path in the referenced protocol's structure.
 - Nested type names — Each non-directive key ****MUST**** reference a type from `types` (unless the node has a `$ref` directive) and contains a nested Protocol Rule Set, defining the parent-child hierarchy.
 
@@ -1685,6 +1703,143 @@ When evaluating whether an incoming message is authorized by protocol rules, the
    - **Actor-based rule (`who: "anyone"`)**: Authorize immediately.
    - **Actor-based rule (`who: "author"` or `"recipient"`)**: Construct the record chain by walking `parentId` pointers upward. Find the ancestor record at the `of` path. Check whether the message author matches the `author` or `recipient` of that ancestor. For cross-protocol `of`, match by both protocol URI and protocol path.
 7. If no rule authorizes the message, reject with `401`.
+
+#### Record Delivery {#record-delivery}
+
+Record delivery is a mechanism by which a DWN server proactively delivers records to the DWN endpoints of participants in a multi-party protocol context. Without delivery, each participant's agent must independently poll or subscribe to the origin DWN to discover new records — a model that scales poorly as participant count grows.
+
+Delivery is a **provider-level optimization**: it reduces latency and agent burden but is not required for correctness. Protocols function identically without delivery — participants can always fall back to agent-initiated sync or direct subscription. Implementations that do not support delivery ****MUST**** still accept and correctly process records that arrive via delivery (they are standard signed messages processed through `processMessage`).
+
+##### The `$delivery` Directive
+
+Protocol authors declare a delivery strategy per protocol path using the `$delivery` directive on a [Protocol Rule Set](#protocol-rule-sets). The directive is a hint to DWN server implementations about how records at this path should be delivered to participants.
+
+Different paths in the same protocol ****MAY**** use different delivery strategies:
+
+::: example Mixed Delivery Strategies
+```json
+{
+  "protocol": "https://example.com/protocol/community",
+  "published": true,
+  "types": {
+    "member": {},
+    "announcement": { "dataFormats": ["application/json"] },
+    "channel": {},
+    "participant": {},
+    "message": { "dataFormats": ["application/json"] },
+    "dm": { "dataFormats": ["application/json"] }
+  },
+  "structure": {
+    "member": { "$role": true },
+    "announcement": {
+      "$delivery": "subscribe",
+      "$actions": [
+        { "role": "member", "can": ["create"] },
+        { "who": "anyone", "can": ["read"] }
+      ]
+    },
+    "channel": {
+      "participant": { "$role": true },
+      "message": {
+        "$delivery": "direct",
+        "$actions": [
+          { "role": "channel/participant", "can": ["create", "read"] }
+        ]
+      }
+    },
+    "dm": {
+      "$delivery": "direct",
+      "$actions": [
+        { "who": "author", "of": "dm", "can": ["read"] },
+        { "who": "recipient", "of": "dm", "can": ["read", "create"] }
+      ]
+    }
+  }
+}
+```
+:::
+
+In this example, announcements use `subscribe` (one admin writes, many members read), channel messages use `direct` (bounded participant set), and DMs use `direct` (two participants).
+
+##### Context Establishment
+
+Before a participant's DWN can accept delivered records for a protocol context, it ****MUST**** have the prerequisite records that establish the participant's authorization within that context. At minimum, context establishment requires:
+
+1. The **root record** of the protocol context (the record whose `contextId` equals its `recordId`).
+2. The participant's **role record** (a record at a `$role: true` path with the participant as `recipient`).
+3. Any **context encryption keys** required for decryption (see [Key Delivery Protocol](#key-delivery-protocol)).
+
+When a new role record is written (a participant is added to a context), the DWN server ****SHOULD**** deliver the context establishment records to the new participant's DWN endpoints, regardless of the `$delivery` strategy declared on other paths. This bootstraps the context so that subsequent record delivery can be authorized by the receiving DWN.
+
+##### Determining Delivery Targets {#determining-delivery-targets}
+
+A DWN server determines the set of DIDs that should receive a delivered record by inspecting the protocol definition's `$actions` rules at the record's `protocolPath`:
+
+1. **Explicit recipient**: If the record has a `recipient` field, that DID is a delivery target.
+2. **Role-based discovery**: For each `$actions` rule that grants `read` via a `role`, query for all active (non-deleted) role records at that role's protocol path within the record's context. Each role record's `recipient` is a delivery target.
+3. **Actor-based discovery**: For each `$actions` rule with `who: "author"` or `"recipient"` and an `of` path, walk the record chain to find the ancestor at the `of` path and extract its `author` or `recipient`.
+4. **`who: "anyone"` rules**: Targets cannot be enumerated. Records at paths with only `who: "anyone"` read rules are not suitable for push-based delivery. The `subscribe` strategy is recommended for such paths.
+
+The DWN server ****SHOULD**** resolve each target DID's DWN service endpoints via DID resolution and cache the results.
+
+##### Provider-Grouped Delivery
+
+When delivering to multiple target DIDs, the DWN server ****SHOULD**** group targets by their DWN service endpoint. If multiple target DIDs share the same DWN endpoint (i.e., are hosted by the same provider), the server ****SHOULD**** send the record **once** to that endpoint along with a delivery manifest listing the target tenant DIDs. The receiving server processes the record via `processMessage` for each listed tenant.
+
+This optimization reduces cross-network messages from O(N) (one per participant) to O(P) (one per provider), where P is typically much smaller than N.
+
+##### Direct Delivery (`$delivery: "direct"`) {#direct-delivery}
+
+When `$delivery` is set to `"direct"`, the DWN server hosting the record ****SHOULD**** deliver new records to all participants' DWN endpoints upon receipt.
+
+Processing:
+
+1. When a `RecordsWrite` or `RecordsDelete` is successfully processed at a protocol path with `$delivery: "direct"`, the server ****SHOULD**** [determine the delivery targets](#determining-delivery-targets).
+2. The server ****SHOULD**** group targets by provider and send the original signed message to each provider endpoint.
+3. The receiving server ****MUST**** process the delivered message via `processMessage` for each target tenant. Standard authorization (the [Authorization Priority Cascade](#authorization-priority-cascade)) applies — the message is authorized based on the original author's signature and the protocol's `$actions` rules, not based on the delivering server's identity.
+4. A `409` response (conflict / duplicate) from a target endpoint ****SHOULD**** be treated as success.
+5. The server ****SHOULD**** implement retry with exponential backoff for transient delivery failures.
+
+::: note
+Direct delivery is best suited for protocols with small, enumerable participant sets — such as direct messages, small group chats, and request/response workflows. For large participant sets or unbounded audiences, the `subscribe` strategy is more appropriate.
+:::
+
+##### Subscribe Delivery (`$delivery: "subscribe"`) {#subscribe-delivery}
+
+When `$delivery` is set to `"subscribe"`, participant DWN providers ****SHOULD**** establish `RecordsSubscribe` connections to the origin DWN to receive records in real time. This inverts the delivery model: instead of the origin pushing to all participants, participants' providers pull from the origin.
+
+Processing:
+
+1. A participant's DWN provider ****SHOULD**** open a `RecordsSubscribe` connection to the origin DWN (the DWN where the protocol context's root record resides) filtered by `protocol`, `contextId`, and optionally `protocolPath`.
+2. The subscription ****MUST**** be authorized using the participant's protocol role (via `protocolRole` in the subscribe message) or other applicable authorization.
+3. Provider-grouped subscriptions: If a provider hosts multiple participants in the same context, it ****SHOULD**** open a **single** subscription and distribute events locally, rather than one subscription per participant.
+4. The provider ****SHOULD**** use cursor-based subscriptions for gapless catch-up after disconnection — persisting the last received cursor and passing it on reconnection.
+5. When the provider receives a subscription event, it ****SHOULD**** call `processMessage` for each local tenant that is a participant in the context.
+
+::: note
+Subscribe delivery is best suited for asymmetric fan-out patterns — such as social feeds, announcements, and public bulletin boards — where there are few writers and many readers, or where the reader set cannot be enumerated (e.g., `who: "anyone"` read rules).
+:::
+
+##### Interaction with Forwarding
+
+Record delivery and [endpoint forwarding](#forwarding-to-peer-endpoints) serve complementary purposes:
+
+- **Forwarding** replicates a record to the **same tenant's** other DWN endpoints (same DID, different providers).
+- **Delivery** distributes a record to **different tenants'** DWN endpoints (different DIDs who are participants in the same protocol context).
+
+A DWN server that supports both features ****SHOULD**** perform forwarding and delivery independently. A record delivered to a tenant ****MAY**** be forwarded to that tenant's other DWN endpoints (since it is a new record from that tenant's perspective). To avoid redundant delivery fan-out, implementations ****SHOULD**** only trigger outbound delivery for records where the `$delivery`-relevant context (the root record and role records) is hosted locally — i.e., the server is the **origin** for that protocol context. A server that merely hosts a participant's replica of the context ****SHOULD NOT**** independently initiate delivery, as the origin server is responsible for that. As with forwarding, `processMessage` idempotency (`409` responses) ensures that duplicate delivery attempts are harmless.
+
+##### SMT Reconciliation as Consistency Backstop
+
+Regardless of the `$delivery` strategy, the [[ref:State Index]] and `MessagesSync` protocol remain the authoritative mechanism for convergence between any two DWN instances. Delivery is an optimization for latency — it reduces the time between a record being written and other participants having access to it. The SMT-based set reconciliation protocol guarantees eventual consistency even when delivery fails, is delayed, or is not supported by a provider.
+
+Implementations ****SHOULD**** continue to perform periodic SMT reconciliation between DWN instances that participate in shared protocol contexts, independent of whether delivery is active.
+
+##### Future Work
+
+Additional delivery strategies are under consideration for a future revision of this specification:
+
+- **`"relay"`** — A distributed fan-out strategy where delivery responsibility is shared across participating providers using deterministic assignment (e.g., rendezvous hashing). This reduces the origin provider's fan-out burden from O(P) to O(k) where k << P, making it suitable for very large participant sets (thousands of participants across hundreds of providers). Each assigned relay provider forwards to a deterministic subset of peer providers.
 
 #### `ProtocolsQuery`
 
@@ -1898,6 +2053,10 @@ The following JSON Schemas define the DWN Protocol Language. These schemas are t
     },
     "$squash": {
       "type": "boolean"
+    },
+    "$delivery": {
+      "type": "string",
+      "enum": ["direct", "subscribe"]
     },
     "$tags": {
       "type": "object",
