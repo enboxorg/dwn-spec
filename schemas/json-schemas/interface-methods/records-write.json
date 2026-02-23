@@ -140,6 +140,16 @@
         },
         "dataFormat": {
           "type": "string"
+        },
+        "tags": {
+          "type": "object"
+        },
+        "squash": {
+          "type": "boolean",
+          "enum": [true]
+        },
+        "permissionGrantId": {
+          "type": "string"
         }
       },
       "additionalProperties": false,

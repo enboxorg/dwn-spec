@@ -36,7 +36,7 @@
                   "type": "string",
                   "enum": [
                     "co-delete", "co-prune", "co-update",
-                    "create", "delete", "prune", "read", "update"
+                    "create", "delete", "prune", "read", "squash", "update"
                   ]
                 }
               }
@@ -54,7 +54,7 @@
                   "type": "string",
                   "enum": [
                     "co-delete", "co-prune", "co-update",
-                    "create", "delete", "prune", "read", "update"
+                    "create", "delete", "prune", "read", "squash", "update"
                   ]
                 }
               }
@@ -77,6 +77,29 @@
         "min": { "type": "number", "minimum": 0 },
         "max": { "type": "number", "minimum": 0 }
       }
+    },
+    "$immutable": {
+      "$comment": "When true, records at this protocol path cannot be updated after initial write",
+      "type": "boolean"
+    },
+    "$recordLimit": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["max", "strategy"],
+      "properties": {
+        "max": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "strategy": {
+          "type": "string",
+          "enum": ["reject", "purgeOldest"]
+        }
+      }
+    },
+    "$squash": {
+      "$comment": "When true, enables squash writes at this protocol path — a RecordsWrite with squash: true atomically creates a snapshot and deletes all older sibling records",
+      "type": "boolean"
     },
     "$tags": {
       "type": "object",

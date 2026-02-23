@@ -198,6 +198,7 @@ This promotes interoperability between users and apps, avoiding bespoke implemen
   <button type="button">Protocol With Roles</button>
   <button type="button">Protocol With Tags</button>
   <button type="button">Encryption-Required Protocol</button>
+  <button type="button">Collaborative Document (Squash)</button>
 </nav>
 
 <section>
@@ -374,6 +375,78 @@ Demonstrates `encryptionRequired` on a protocol type to enforce record-level enc
   }
 }
 ```
+</section>
+
+<section>
+
+Demonstrates `$squash` and `$immutable` for a collaborative document editing protocol. Multiple collaborators write immutable patch records (using JSON Merge Patch or CRDT binary updates). A designated editor role can periodically squash all patches into a consolidated snapshot, reclaiming storage and providing a clean base state.
+
+::: example Collaborative Document (Squash) - Multi-Party Editing
+
+```json
+{
+  "protocol": "https://example.com/protocol/collab-doc",
+  "published": true,
+  "types": {
+    "document": {
+      "schema": "https://example.com/schemas/document-meta",
+      "dataFormats": ["application/json"]
+    },
+    "collaborator": {
+      "dataFormats": ["application/json"]
+    },
+    "editor": {
+      "dataFormats": ["application/json"]
+    },
+    "patch": {
+      "dataFormats": [
+        "application/merge-patch+json",
+        "application/json",
+        "application/x-automerge",
+        "application/x-loro"
+      ]
+    }
+  },
+  "structure": {
+    "document": {
+      "$actions": [
+        { "who": "anyone", "can": ["create"] },
+        { "who": "author", "of": "document", "can": ["update", "delete"] }
+      ],
+      "collaborator": {
+        "$role": true,
+        "$actions": [
+          { "who": "author", "of": "document", "can": ["create", "delete"] }
+        ]
+      },
+      "editor": {
+        "$role": true,
+        "$actions": [
+          { "who": "author", "of": "document", "can": ["create", "delete"] }
+        ]
+      },
+      "patch": {
+        "$immutable": true,
+        "$squash": true,
+        "$recordLimit": { "max": 1000, "strategy": "reject" },
+        "$actions": [
+          { "role": "document/collaborator", "can": ["create", "read"] },
+          { "role": "document/editor", "can": ["create", "read", "squash"] }
+        ]
+      }
+    }
+  }
+}
+```
+
+In this protocol:
+1. Anyone can create a document. The document author manages collaborator and editor roles.
+2. Collaborators write immutable patch records (JSON Merge Patch, Automerge, Loro, or plain JSON).
+3. Editors can squash — creating a snapshot record that atomically deletes all older patches.
+4. A `$recordLimit` of 1000 with `"reject"` strategy forces a squash before the patch count grows unbounded.
+5. After a squash, queries return the snapshot plus any post-snapshot patches — everything needed to reconstruct current state.
+6. The DWN never interprets patch or snapshot content — merge logic is entirely application-level.
+
 </section>
 </tab-panels>
 
@@ -925,7 +998,8 @@ For records that have been updated (i.e., the returned `RecordsWrite` is not the
     "published": false,
     "datePublished": "2024-01-15T10:30:00.000000Z",
     "dataFormat": "application/json",
-    "permissionGrantId": "bafy..."
+    "permissionGrantId": "bafy...",
+    "squash": true
   },
   "authorization": { ... },
   "attestation": { ... },
@@ -962,10 +1036,11 @@ For records that have been updated (i.e., the returned `RecordsWrite` is not the
 - `published` — ****MAY**** be present. If `true`, the record is publicly accessible without authorization. This is a **mutable** property that can be toggled between `true` and `false` on subsequent updates, allowing records to be published and unpublished.
 - `datePublished` — ****MAY**** be present. ****MUST**** be present if `published` is `true`. An [[spec:rfc3339]] timestamp of when the record was published. This is a **mutable** property.
 - `permissionGrantId` — ****MAY**** be present. The `recordId` of the [[ref:Permission Grant]] authorizing this write.
+- `squash` — ****MAY**** be present. If present, ****MUST**** be `true`. When `true`, this record is a squash (snapshot) write. The protocol rule set at this record's `protocolPath` ****MUST**** have `$squash: true`; otherwise the message is rejected with status `400`. A squash write ****MUST**** be an [[ref:Initial Write]] (a new record, not an update). See [Squash Writes](#squash-writes) for processing semantics. This is an **immutable** property.
 
 ##### Immutable vs Mutable Properties
 
-The following properties are **immutable** — they are set on the [[ref:Initial Write]] and ****MUST NOT**** change across updates: `protocol`, `protocolPath`, `schema`, `recipient`, `parentId`, `dateCreated`.
+The following properties are **immutable** — they are set on the [[ref:Initial Write]] and ****MUST NOT**** change across updates: `protocol`, `protocolPath`, `schema`, `recipient`, `parentId`, `dateCreated`, `squash`.
 
 The following properties are **mutable** — they may change on subsequent writes: `dataCid`, `dataSize`, `dataFormat`, `datePublished`, `published`, `messageTimestamp`, `tags`.
 
@@ -1224,6 +1299,54 @@ The [[ref:Initial Write]] is **always retained** — it is never deleted, even w
 3. Store the `RecordsDelete` as the latest message. Retain the Initial Write with `isLatestBaseState=false`. Discard all intermediate `RecordsWrite` entries and their associated data.
 4. If the `prune` property is `true`, enqueue a resumable task to recursively delete all descendant records (records whose `parentId` matches the deleted record's `recordId`).
 
+#### Squash Writes {#squash-writes}
+
+A squash write is a `RecordsWrite` with `squash: true` in its descriptor. Squash writes provide an atomic "snapshot and purge" primitive for protocol paths that accumulate many immutable records over time — such as collaborative document patches, telemetry streams, or multi-party form contributions. The squash record replaces all older sibling records at the same protocol path and parent context with a single consolidated record, reclaiming storage while preserving a clean base state for future writes.
+
+Squash writes are the `RecordsWrite` analog of `prune` on `RecordsDelete` — a write that causes deletions as a side effect.
+
+##### Requirements
+
+1. The protocol rule set at the record's `protocolPath` ****MUST**** have `$squash: true`. If not, reject with status `400`.
+2. A squash write ****MUST**** be an [[ref:Initial Write]] (a new record). Squash writes that are updates to an existing record ****MUST**** be rejected with status `400`.
+3. Authorization ****MUST**** be evaluated using the `squash` action. If no `$actions` rule explicitly grants the `squash` action, the implementation ****MUST**** fall back to checking the `create` action — any DID authorized to `create` at this path is also authorized to `squash` when no explicit `squash` rule exists. This fallback enables simple protocols to work without additional boilerplate while allowing complex protocols to restrict squash authority to specific roles.
+
+##### Processing
+
+When a `RecordsWrite` with `squash: true` is successfully stored, the implementation ****MUST**** perform the following additional steps:
+
+1. **Identify squash targets**: Query all records at the same `protocolPath` with the same `parentId` (same parent context) whose `messageTimestamp` is strictly less than the squash record's `messageTimestamp`.
+2. **Delete squash targets**: Delete all matching records and their associated data. Each deleted record's [[ref:Initial Write]] is also removed (unlike normal `RecordsDelete` tombstones, squash targets are fully purged — there is no need to retain initial writes for records that have been superseded by a snapshot). This operation is crash-safe — it uses a resumable task system (`ResumableTaskManager`) to ensure completion even if the process is interrupted.
+3. **Emit delete events**: For each deleted record, emit a delete event to the [[ref:EventLog]] (if configured) so that subscribers are notified of the removals.
+
+##### Squash Backstop — Rejecting Stale Writes
+
+When processing any `RecordsWrite` (squash or non-squash) at a protocol path with `$squash: true`, the implementation ****MUST**** enforce the squash backstop:
+
+1. Find the most recent squash record (a record with `squash: true`) at the same `protocolPath` with the same `parentId`.
+2. If one exists and the inbound message's `messageTimestamp` is less than or equal to the squash record's `messageTimestamp`, reject the inbound message with status `409` (conflict) and cease processing.
+
+This prevents late-arriving records that predate a squash from being accepted. The squash record acts as a temporal floor — no record older than the most recent squash can exist at that path and context.
+
+##### Recursive Squash
+
+A squash record is itself a normal record at its protocol path. A subsequent squash write with a newer `messageTimestamp` will delete the earlier squash record along with any records written after it. This enables recursive compaction for long-lived documents — each squash consolidates the previous snapshot plus all subsequent patches into a new snapshot.
+
+##### Query Behavior After Squash
+
+After a squash, a `RecordsQuery` at the squashed protocol path and parent context returns:
+
+1. The squash record (the snapshot)
+2. Any records with `messageTimestamp` newer than the squash record
+
+This gives clients everything they need to reconstruct the current state — the base snapshot plus any patches applied on top of it — without stale or redundant data.
+
+##### Interaction with Other Directives
+
+- **`$immutable`**: Squash writes pair naturally with `$immutable`. An `$immutable` path with `$squash: true` creates an append-only log with periodic compaction — records cannot be updated, but a squash can consolidate them.
+- **`$recordLimit`**: When a `$recordLimit` is set with `strategy: "reject"`, the record limit can serve as a natural pressure valve that forces periodic squashing. Once the limit is reached, no new records can be created until a squash reduces the count.
+- **`$role`**: Squash authority can be scoped to a specific role via `$actions`, enabling patterns like leader election where only a designated editor role can compact the document history.
+
 ### Protocols
 
 [[ref:Decentralized Web Nodes]] are designed to act as the substrate upon which a wide variety of decentralized applications and services can be written. Protocols introduces a mechanism for declaratively encoding an app or service's underlying protocol rules, including segmentation of records, relationships between records, data-level requirements, and constraints on how participants interact with a protocol. All records in a DWN ****MUST**** belong to a protocol, ensuring that access control, encryption, and structural rules are always governed by a protocol definition. With the DWN Protocols mechanism, one can model the underpinning protocols for a vast array of use cases in a way that enables interop-by-default between app implementations that ride on top of them.
@@ -1376,6 +1499,7 @@ The following action values are defined:
 | `co-delete` | Delete a record authored by a different DID |
 | `prune` | Cascading delete of a record and descendants authored by the same DID |
 | `co-prune` | Cascading delete of a record and descendants authored by a different DID |
+| `squash` | Create a squash (snapshot) record that atomically deletes all older sibling records at the same protocol path within the same parent context. Only valid at protocol paths with `$squash: true`. If no `$actions` rule explicitly grants `squash`, authorization falls back to the `create` action — any DID with `create` permission can squash. |
 
 ::: note
 There are no separate `query`, `subscribe`, or `count` action values. The `read` action serves as the unified access control for all read-oriented operations. This simplifies protocol definitions while ensuring consistent authorization semantics.
@@ -1395,6 +1519,13 @@ Each rule set object in the `structure` ****MAY**** contain the following direct
 - `$encryption` — Encryption configuration for the [Protocol Path derivation scheme](#protocol-path-scheme):
   - `rootKeyId` — The fully qualified key ID of the root X25519 encryption key.
   - `publicKeyJwk` — The derived X25519 public key as per [[spec:RFC7517]]. ****MUST**** have `crv` set to `X25519`.
+- `$immutable` — When `true`, records at this protocol path cannot be updated after the [[ref:Initial Write]]. A `RecordsWrite` that is an update (Entry ID ≠ Record ID) to a record at an `$immutable` path ****MUST**** be rejected with status `400`. Deletion is still permitted (records can be tombstoned via `RecordsDelete`). This directive is useful for append-only log patterns where each record is a distinct, unmodifiable contribution.
+- `$recordLimit` — Constrains the number of records that may exist at this protocol path within a given parent context. The value ****MUST**** be an object with the following properties:
+  - `max` — ****MUST**** be a positive integer. The maximum number of live (non-deleted) records permitted at this path within the same parent context.
+  - `strategy` — ****MUST**** be one of `"reject"` or `"purgeOldest"`:
+    - `"reject"` — When the limit is reached, new `RecordsWrite` (initial write) messages at this path are rejected with status `400` until existing records are deleted or squashed.
+    - `"purgeOldest"` — When the limit is reached, the DWN ****MUST**** automatically delete the record with the oldest `messageTimestamp` at this path within the same parent context to make room for the new record. The deletion is performed as an implicit operation (no `RecordsDelete` message is created).
+- `$squash` — When `true`, enables squash writes at this protocol path. A squash write is a `RecordsWrite` with `squash: true` in the descriptor that atomically creates a new record (the snapshot) and deletes all sibling records at the same protocol path within the same parent context that have a `messageTimestamp` strictly older than the squash record's `messageTimestamp`. See [Squash Writes](#squash-writes) for full processing semantics.
 - `$ref` — A cross-protocol reference in `alias:path` format (see [Cross-Protocol Composition](#cross-protocol-composition)). The value ****MUST**** match the pattern `^[a-zA-Z][a-zA-Z0-9_-]*:.+$` where the portion before `:` is an alias from the `uses` map and the portion after `:` is a protocol path in the referenced protocol's structure.
 - Nested type names — Each non-directive key ****MUST**** reference a type from `types` (unless the node has a `$ref` directive) and contains a nested Protocol Rule Set, defining the parent-child hierarchy.
 
@@ -1547,7 +1678,7 @@ When evaluating whether an incoming message is authorized by protocol rules, the
 2. **Fetch the protocol definition**: Look up the `ProtocolsConfigure` message with the greatest `messageTimestamp` ≤ the governing timestamp.
 3. **Resolve the rule set**: Navigate the protocol's `structure` hierarchy to find the rule set at the record's protocol path.
 4. **Check `$actions`**: If the rule set has no `$actions`, reject the message (no rules = no access).
-5. **Map the DWN method to required actions**: `RecordsWrite` (initial) → `create`; `RecordsWrite` (update by same author) → `update`; `RecordsWrite` (update by different author) → `co-update`; `RecordsRead`/`RecordsQuery`/`RecordsSubscribe`/`RecordsCount` → `read`; `RecordsDelete` (by same author) → `delete`; `RecordsDelete` (by different author) → `co-delete`; `RecordsDelete` with `prune` (by same author) → `prune`; `RecordsDelete` with `prune` (by different author) → `co-prune`.
+5. **Map the DWN method to required actions**: `RecordsWrite` (initial) → `create`; `RecordsWrite` (initial with `squash: true`) → `squash` (with fallback to `create` if no rule grants `squash` — see [Squash Writes](#squash-writes)); `RecordsWrite` (update by same author) → `update`; `RecordsWrite` (update by different author) → `co-update`; `RecordsRead`/`RecordsQuery`/`RecordsSubscribe`/`RecordsCount` → `read`; `RecordsDelete` (by same author) → `delete`; `RecordsDelete` (by different author) → `co-delete`; `RecordsDelete` with `prune` (by same author) → `prune`; `RecordsDelete` with `prune` (by different author) → `co-prune`.
 6. **Iterate action rules**: For each action rule in `$actions`:
    - If the rule's `can` array does not include the required action, skip this rule.
    - **Role-based rule**: If the message invokes a `protocolRole`, check if the rule's `role` matches. If it matches, verify that the invoker holds the role (has an active, non-deleted role record as `recipient` in the role's protocol with matching context prefix). If verified, authorize. If the role does not match this rule, skip.
@@ -1709,7 +1840,7 @@ The following JSON Schemas define the DWN Protocol Language. These schemas are t
                   "type": "string",
                   "enum": [
                     "co-delete", "co-prune", "co-update",
-                    "create", "delete", "prune", "read", "update"
+                    "create", "delete", "prune", "read", "squash", "update"
                   ]
                 }
               }
@@ -1726,7 +1857,7 @@ The following JSON Schemas define the DWN Protocol Language. These schemas are t
                   "type": "string",
                   "enum": [
                     "co-delete", "co-prune", "co-update",
-                    "create", "delete", "prune", "read", "update"
+                    "create", "delete", "prune", "read", "squash", "update"
                   ]
                 }
               }
@@ -1749,6 +1880,24 @@ The following JSON Schemas define the DWN Protocol Language. These schemas are t
         "min": { "type": "number", "minimum": 0 },
         "max": { "type": "number", "minimum": 0 }
       }
+    },
+    "$immutable": {
+      "type": "boolean"
+    },
+    "$recordLimit": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["max", "strategy"],
+      "properties": {
+        "max": { "type": "integer", "minimum": 1 },
+        "strategy": {
+          "type": "string",
+          "enum": ["reject", "purgeOldest"]
+        }
+      }
+    },
+    "$squash": {
+      "type": "boolean"
     },
     "$tags": {
       "type": "object",
@@ -2007,6 +2156,7 @@ The depth at which to stop the tree walk and switch to leaf enumeration is an im
 - The initial `RecordsWrite` for a record ****MUST**** be applied before any subsequent updates to the same `recordId`.
 - A `RecordsDelete` ****MUST**** be applied after the initial write of the record it targets.
 - A permission grant ****MUST**** be applied before any message that references it via `permissionGrantId`.
+- A squash `RecordsWrite` (with `squash: true`) triggers the deletion of all older sibling records at the same protocol path and parent context. When applying a squash during sync, the receiving node ****MUST**** process the squash write using the standard [Squash Writes](#squash-writes) processing rules, which will delete any pre-squash records that already exist on the receiving node. Records that predate the squash and have not yet been synced ****SHOULD NOT**** be fetched — implementations ****MAY**** skip fetching records whose `messageTimestamp` is older than a known squash at the same protocol path and parent context.
 
 ::: note
 Implementations can satisfy these ordering requirements through topological sorting, multiple passes with retry, or any other strategy. Some messages may fail on first attempt due to missing dependencies and succeed on retry after dependencies have been applied.
