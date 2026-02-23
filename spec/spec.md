@@ -1315,15 +1315,16 @@ Squash writes are the `RecordsWrite` analog of `prune` on `RecordsDelete` — a 
 
 When a `RecordsWrite` with `squash: true` is successfully stored, the implementation ****MUST**** perform the following additional steps:
 
-1. **Identify squash targets**: Query all records at the same `protocolPath` with the same `parentId` (same parent context) whose `messageTimestamp` is strictly less than the squash record's `messageTimestamp`.
-2. **Delete squash targets**: Delete all matching records and their associated data. Each deleted record's [[ref:Initial Write]] is also removed (unlike normal `RecordsDelete` tombstones, squash targets are fully purged — there is no need to retain initial writes for records that have been superseded by a snapshot). This operation is crash-safe — it uses a resumable task system (`ResumableTaskManager`) to ensure completion even if the process is interrupted.
-3. **Emit delete events**: For each deleted record, emit a delete event to the [[ref:EventLog]] (if configured) so that subscribers are notified of the removals.
+1. **Identify squash targets**: Query all records at the same `protocolPath` within the same parent context whose `messageTimestamp` is strictly less than the squash record's `messageTimestamp`.
+2. **Delete squash targets**: Delete all matching records and their associated data. Each deleted record's [[ref:Initial Write]] is also removed (unlike normal `RecordsDelete` tombstones, squash targets are fully purged — there is no need to retain initial writes for records that have been superseded by a snapshot). This operation is crash-safe — it ****SHOULD**** use a resumable task system to ensure completion even if the process is interrupted.
+
+Subscribers are notified of the squash via the `RecordsWrite` event for the squash record itself. No individual delete events are emitted for purged records — this matches the `prune` precedent, where the `RecordsDelete` message with `prune: true` serves as the deletion signal for all descendants. Receiving nodes re-execute the squash processing locally (see [Sync](#sync)).
 
 ##### Squash Backstop — Rejecting Stale Writes
 
 When processing any `RecordsWrite` (squash or non-squash) at a protocol path with `$squash: true`, the implementation ****MUST**** enforce the squash backstop:
 
-1. Find the most recent squash record (a record with `squash: true`) at the same `protocolPath` with the same `parentId`.
+1. Find the most recent squash record (a record with `squash: true`) at the same `protocolPath` within the same parent context.
 2. If one exists and the inbound message's `messageTimestamp` is less than or equal to the squash record's `messageTimestamp`, reject the inbound message with status `409` (conflict) and cease processing.
 
 This prevents late-arriving records that predate a squash from being accepted. The squash record acts as a temporal floor — no record older than the most recent squash can exist at that path and context.
@@ -1897,7 +1898,8 @@ The following JSON Schemas define the DWN Protocol Language. These schemas are t
       }
     },
     "$squash": {
-      "type": "boolean"
+      "type": "boolean",
+      "enum": [true]
     },
     "$tags": {
       "type": "object",
