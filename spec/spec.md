@@ -467,7 +467,7 @@ The following DID Document Service Endpoint entry ****MUST**** be present in the
     "type": "DecentralizedWebNode",
     "serviceEndpoint": [
       "https://dwn.example.com",
-      "https://dwn-backup.example.com"
+      { "url": "https://relay.example.com", "dataRetention": "cache" }
     ]
   }]
 }
@@ -477,8 +477,26 @@ The following DID Document Service Endpoint entry ****MUST**** be present in the
 - The service entry ****MUST**** have a `type` property set to `DecentralizedWebNode`.
 - The service entry ****MUST**** have a `serviceEndpoint` property set to one of the following:
   - A `string` value — either a URL for the DWN, or a DID URI that resolves to a DID Document containing its own DWN service entry (see [DID-as-Service-Endpoint](#did-as-service-endpoint)).
-  - An array of `string` values, each being a URL or DID URI as described above. Multiple endpoints indicate replicated nodes that sync to the same state.
+  - A map (JSON object) with a `url` property containing a URL, and an optional `dataRetention` property. See [Endpoint Entry Properties](#endpoint-entry-properties).
+  - An array of `string` values and/or maps as described above. Multiple endpoints indicate nodes that sync to the same state.
 - Encryption and signing keys are resolved from the DID document's verification methods, not from the service endpoint entry.
+
+
+
+#### Endpoint Entry Properties {#endpoint-entry-properties}
+
+When a `serviceEndpoint` entry is a map, the following properties are defined:
+
+| Property | Type | Required | Description |
+|----------|------|----------|-------------|
+| `url` | `string` | Yes | The network URL (or DID URI) of the DWN endpoint. |
+| `dataRetention` | `string` | No | `"cache"` when the node operates as a best-effort relay/cache. |
+
+When `dataRetention` is absent, or when the entry is a bare `string`, the endpoint is implicitly a full node — it retains all messages and their associated record data indefinitely (subject to normal protocol-level constraints such as `$recordLimit`).
+
+A `"cache"` endpoint is a best-effort relay. It ****SHOULD**** accept incoming messages, ****SHOULD**** attempt to forward them to the tenant's full endpoints, and ****MAY**** manage its record data retention at its own discretion. A `"cache"` endpoint makes no guarantee of data durability.
+
+A bare string `"https://dwn.example.com"` is equivalent to `{ "url": "https://dwn.example.com" }` — existing DID documents with string-only endpoints remain valid with unchanged semantics.
 
 ::: note
 This specification does not prescribe a transport protocol. The `serviceEndpoint` URLs identify the network location of a DWN; the transport layer (HTTP, WebSocket, or other) is defined by a separate transport specification. Production deployments ****SHOULD**** use encrypted transport (e.g., HTTPS, WSS).
@@ -499,7 +517,11 @@ DID B  →  serviceEndpoint: "https://dwn.org"  (depth 2, resolved)
 
 ### Multiple Endpoints
 
-When a DID document contains multiple [[ref:Service Endpoint]] URLs (after resolving any DID URIs), a client ****SHOULD**** treat them as equivalent replicas. The client ****MAY**** select any endpoint for a given request. Clients ****SHOULD**** implement failover by attempting alternative endpoints when a request fails.
+When a DID document contains multiple [[ref:Service Endpoint]] URLs (after resolving any DID URIs), a client ****SHOULD**** implement failover by attempting alternative endpoints when a request fails.
+
+Endpoints with no `dataRetention` property (including bare string entries) are full nodes and ****SHOULD**** be treated as equivalent replicas. The client ****MAY**** select any full endpoint for a given request.
+
+Endpoints with `"dataRetention": "cache"` are best-effort relays. A client ****MAY**** send write operations to any endpoint (including cache endpoints). For read operations, clients ****SHOULD**** prefer full endpoints when available, as cache endpoints may not retain all record data.
 
 #### Forwarding to Peer Endpoints {#forwarding-to-peer-endpoints}
 
@@ -514,6 +536,22 @@ When forwarding:
 
 ::: note
 Forwarding is a provider-level optimization. It complements but does not replace SMT-based sync — the [[ref:State Index]] reconciliation protocol remains the authoritative mechanism for achieving convergence between a tenant's DWN endpoints.
+:::
+
+#### Read Proxying {#read-proxying}
+
+A DWN that holds a message envelope but does not have the corresponding record data locally available ****MAY**** transparently proxy the read request to a peer endpoint.
+
+When a DWN receives a `RecordsRead` for a record whose message exists locally but whose data is not available:
+
+1. The node ****SHOULD**** identify at least one peer endpoint for the tenant from the DID document's `#dwn` service entry, preferring full endpoints (those without `"dataRetention": "cache"`).
+2. The node ****SHOULD**** issue a `RecordsRead` to the peer endpoint, forwarding the original authorization or using its own delegated authorization.
+3. If the peer returns the data, the node ****SHOULD**** return it to the original requester as if it were a local read.
+4. The node ****MAY**** cache the returned data locally for future requests.
+5. If no peer endpoint is reachable or no peer holds the data, the node ****SHOULD**** return an error status indicating the data is unavailable.
+
+::: note
+Read proxying is transparent to the requesting party. The requester sees a normal `RecordsRead` response regardless of whether the data was served from local storage, fetched from IPFS, or proxied from a peer DWN endpoint. The proxying behavior is an implementation detail of the responding node.
 :::
 
 ### Identities Without Service Endpoints {#identities-without-service-endpoints}
@@ -560,6 +598,10 @@ All CIDs referenced in this specification are [Version 1 CIDs](https://docs.ipfs
 
 ::: note
 Messages with data payloads **larger than 30,000 bytes** ****MUST**** provide the data via an external data stream rather than inline `encodedData`. The data CID is computed using DAG-PB (UnixFS) encoding.
+:::
+
+::: note
+Since record data is content-addressed using IPFS-compatible CIDs (DAG-PB/UnixFS), nodes ****MAY**** resolve record data from any source that can provide content matching the `dataCid`, including IPFS, BitTorrent, or other content-addressed networks. The authenticity of the data is verified by recomputing the CID from the received content and comparing it to the `dataCid` in the signed message descriptor.
 :::
 
 ### Record ID Generation {#recordid-generation}
@@ -2325,6 +2367,10 @@ Implementations can satisfy these ordering requirements through topological sort
 
 ::: note
 Sync is inherently bidirectional — each node may have messages the other lacks. Implementations typically perform both a "pull" (remote → local) and a "push" (local → remote) phase, or run the same algorithm from each node's perspective.
+:::
+
+::: note
+The SMT operates exclusively on `messageCid` sets derived from message envelopes. Record data availability does not affect the SMT root hash or the correctness of the sync protocol. A node that holds all message envelopes for a tenant will produce the same SMT root hash as any other node holding the same message set, regardless of record data retention policy. This enables storage-constrained nodes (such as cache/relay endpoints) to participate fully in sync while managing record data independently.
 :::
 
 #### Sparse Merkle Tree
