@@ -548,7 +548,7 @@ When a DWN receives a `RecordsRead` for a record whose message exists locally bu
 2. The node ****SHOULD**** issue a `RecordsRead` to the peer endpoint, forwarding the original authorization or using its own delegated authorization.
 3. If the peer returns the data, the node ****SHOULD**** return it to the original requester as if it were a local read.
 4. The node ****MAY**** cache the returned data locally for future requests.
-5. If no peer endpoint is reachable or no peer holds the data, the node ****SHOULD**** return an error status indicating the data is unavailable.
+5. If no peer endpoint is reachable or no peer holds the data, the node ****SHOULD**** return a `410` status with the `recordsWrite` message in the response entry, as defined in the `RecordsRead` response section.
 
 ::: note
 Read proxying is transparent to the requesting party. The requester sees a normal `RecordsRead` response regardless of whether the data was served from local storage, fetched from IPFS, or proxied from a peer DWN endpoint. The proxying behavior is an implementation detail of the responding node.
@@ -900,6 +900,18 @@ to a protocol.
   "status": { "code": 404, "detail": "Not Found" }
 }
 ```
+
+**Data unavailable** (status `410`):
+```json
+{
+  "status": { "code": 410, "detail": "Record data not available" },
+  "entry": {
+    "recordsWrite": { ... }
+  }
+}
+```
+
+Returned when the message envelope exists in the [[ref:Message Store]] but the associated record data is not available locally and could not be retrieved from a peer endpoint. This can occur when a storage-constrained node has evicted the record data or when read proxying to peer endpoints fails. The response includes the `recordsWrite` message so the requester knows the record exists and can attempt to retrieve the data from an alternative endpoint.
 
 ##### Authorization
 
@@ -1825,12 +1837,6 @@ A DWN server determines the set of DIDs that should receive a delivered record b
 4. **`who: "anyone"` rules**: Targets cannot be enumerated. Records at paths with only `who: "anyone"` read rules are not suitable for push-based delivery. The `subscribe` strategy is recommended for such paths.
 
 The DWN server ****SHOULD**** resolve each target DID's DWN service endpoints via DID resolution and cache the results.
-
-##### Provider-Grouped Delivery
-
-When delivering to multiple target DIDs, the DWN server ****SHOULD**** group targets by their DWN service endpoint. If multiple target DIDs share the same DWN endpoint (i.e., are hosted by the same provider), the server ****SHOULD**** send the record **once** to that endpoint along with a delivery manifest listing the target tenant DIDs. The receiving server processes the record via `processMessage` for each listed tenant.
-
-This optimization reduces cross-network messages from O(N) (one per participant) to O(P) (one per provider), where P is typically much smaller than N.
 
 ##### Direct Delivery (`$delivery: "direct"`) {#direct-delivery}
 
