@@ -581,8 +581,7 @@ All CIDs referenced in this specification are [Version 1 CIDs](https://docs.ipfs
     "messageTimestamp": "2024-01-15T10:30:00.000000Z",
     ...
   },
-  "authorization": { ... },
-  "encodedData": "base64url-encoded-string"
+  "authorization": { ... }
 }
 ```
 
@@ -594,10 +593,10 @@ All CIDs referenced in this specification are [Version 1 CIDs](https://docs.ipfs
 
 - Message objects ****MAY**** contain an `authorization` property. If present, its value ****MUST**** be an [Authorization Model](#message-authorization) object. Messages that require authorization (writes, deletes, configures, etc.) ****MUST**** include this property. Some read and query operations on published records may omit it.
 
-- Message objects ****MAY**** contain an `encodedData` property. If present, its value ****MUST**** be a `base64url` encoded string of the message's data. This property is used as a small data optimization: when the data payload is **30,000 bytes or fewer**, it ****MAY**** be included inline via `encodedData` rather than being stored separately in the data store. The `encodedData` property is a runtime optimization — it is stripped before CID computation.
+- Message objects ****MAY**** contain an `encodedData` property in **responses** (e.g., `RecordsQuery`, `RecordsSubscribe`). If present, its value ****MUST**** be a `base64url` encoded string of the record's data. This property is a read-side optimization: when the data payload is **30,000 bytes or fewer**, the server ****MAY**** include the data inline via `encodedData` in query and subscribe results rather than requiring a separate `RecordsRead`. The `encodedData` property is ****NOT**** a valid field in write requests — when writing records, data ****MUST**** always be provided via the data stream (HTTP body) regardless of size.
 
 ::: note
-Messages with data payloads **larger than 30,000 bytes** ****MUST**** provide the data via an external data stream rather than inline `encodedData`. The data CID is computed using DAG-PB (UnixFS) encoding.
+The data CID (`dataCid`) in the descriptor is computed using DAG-PB (UnixFS) encoding.
 :::
 
 ::: note
@@ -1060,8 +1059,7 @@ For records that have been updated (i.e., the returned `RecordsWrite` is not the
   },
   "authorization": { ... },
   "attestation": { ... },
-  "encryption": { ... },
-  "encodedData": "base64url-string"
+  "encryption": { ... }
 }
 ```
 
@@ -1073,7 +1071,10 @@ For records that have been updated (i.e., the returned `RecordsWrite` is not the
 - The message ****MAY**** contain an `authorization` property (see [Message Authorization](#message-authorization)).
 - The message ****MAY**** contain an `attestation` property — a General JWS for third-party attestation (see [Attestation](#attestation)).
 - The message ****MAY**** contain an `encryption` property (see [Encryption](#encryption)).
-- The message ****MAY**** contain an `encodedData` property for inline data (data payloads of 30,000 bytes or fewer).
+
+::: note
+When a `RecordsWrite` message is returned in query or subscribe results, the server ****MAY**** include an `encodedData` property containing the `base64url`-encoded record data for payloads of 30,000 bytes or fewer. This is a read-side convenience — it is not part of the write message schema.
+:::
 
 ##### Descriptor Properties
 
