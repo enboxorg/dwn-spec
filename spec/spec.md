@@ -2183,7 +2183,7 @@ The author ****MUST**** be the [[ref:Tenant]] or hold a valid [[ref:Permission G
 - `interface` — ****MUST**** be `"Messages"`.
 - `method` — ****MUST**** be `"Subscribe"`.
 - `messageTimestamp` — ****MUST**** be an [[spec:rfc3339]] timestamp.
-- `filters` — ****MUST**** be an array of `MessagesFilter` objects.
+- `filters` — ****MUST**** be an array of `MessagesFilter` objects. An empty array requests all message events and is only authorized for the [[ref:Tenant]] or an unscoped `Messages`/`Read` grant.
 - `cursor` — ****MAY**** be present. An opaque [[ref:EventLog]] cursor string obtained from a prior subscription event or EventLog interaction. When present, stored events after the cursor are replayed through the subscription, followed by an EOSE marker, then live events. When absent, only live events are delivered.
 - `permissionGrantId` — ****MAY**** be present.
 
@@ -2248,7 +2248,9 @@ If the DWN does not have an [[ref:EventLog]] configured, it ****MUST**** return 
 
 ##### Authorization
 
-The author ****MUST**** be the [[ref:Tenant]] or hold a valid [[ref:Permission Grant]] with `Messages`/`Subscribe` scope (optionally scoped to a protocol).
+The author ****MUST**** be the [[ref:Tenant]] or hold a valid [[ref:Permission Grant]] with `Messages`/`Read` scope. `Messages`/`Read` is the unified permission scope for `MessagesRead`, `MessagesSubscribe`, and `MessagesSync`.
+
+When the grant is scoped to a `protocol`, every subscription filter ****MUST**** specify that same `protocol`. A protocol-scoped grant does not authorize unfiltered all-message subscriptions or filters for any other protocol.
 
 ### Sync
 
@@ -2498,7 +2500,9 @@ The per-protocol tree includes both the `ProtocolsConfigure` message that define
 
 ##### Authorization
 
-The author ****MUST**** be the [[ref:Tenant]] or hold a valid [[ref:Permission Grant]] with `Messages`/`Sync` scope. Protocol-scoped sync grants restrict the sync to a specific protocol — the `protocol` in the grant scope ****MUST**** match the `protocol` in the `MessagesSync` descriptor.
+The author ****MUST**** be the [[ref:Tenant]] or hold a valid [[ref:Permission Grant]] with `Messages`/`Read` scope. `Messages`/`Read` is the unified permission scope for `MessagesRead`, `MessagesSubscribe`, and `MessagesSync`.
+
+When the grant is scoped to a `protocol`, the `protocol` in the grant scope ****MUST**** match the `protocol` in the `MessagesSync` descriptor. A protocol-scoped grant does not authorize full-tenant sync where the descriptor omits `protocol`.
 
 ## Permissions
 
@@ -2614,11 +2618,12 @@ Permission scopes define the bounds of what a grant authorizes. There are three 
 ```json
 {
   "interface": "Messages",
-  "method": "Read" | "Subscribe" | "Sync",
+  "method": "Read",
   "protocol": "https://example.com/protocol/..."
 }
 ```
-- `protocol` is optional — when present, restricts to messages for a specific protocol.
+- `Messages`/`Read` is the unified scope that authorizes `MessagesRead`, `MessagesSubscribe`, and `MessagesSync`.
+- `protocol` is optional - when present, restricts the grant to messages for that specific protocol. In B1, Messages scopes support only unscoped or protocol-scoped grants.
 
 **Records Scope:**
 ```json
@@ -2632,7 +2637,7 @@ Permission scopes define the bounds of what a grant authorizes. There are three 
 ```
 - `protocol` is **required** for Records scopes.
 - `contextId` and `protocolPath` are mutually exclusive — specify one or neither, not both.
-- `contextId` scopes the grant to a specific protocol context subtree.
+- `contextId` scopes the grant to a specific protocol context subtree. Permission grant matching treats a candidate context as in scope when it equals the scoped context ID or starts with the scoped context ID followed by `/`.
 - `protocolPath` scopes the grant to a specific type path within the protocol.
 
 ### Permission Conditions {#permission-conditions}
