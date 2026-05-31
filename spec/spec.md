@@ -2248,7 +2248,9 @@ If the DWN does not have an [[ref:EventLog]] configured, it ****MUST**** return 
 
 ##### Authorization
 
-The author ****MUST**** be the [[ref:Tenant]] or hold a valid [[ref:Permission Grant]] with `Messages`/`Subscribe` scope (optionally scoped to a protocol).
+The author ****MUST**** be the [[ref:Tenant]] or hold a valid [[ref:Permission Grant]] with `Messages`/`Read` scope. `Messages`/`Read` is the unified permission scope for `MessagesRead`, `MessagesSubscribe`, and `MessagesSync`.
+
+When the grant is scoped to a `protocol`, every subscription filter ****MUST**** specify that same `protocol`. A protocol-scoped grant does not authorize unfiltered all-message subscriptions or filters for any other protocol.
 
 ### Sync
 
@@ -2498,7 +2500,9 @@ The per-protocol tree includes both the `ProtocolsConfigure` message that define
 
 ##### Authorization
 
-The author ****MUST**** be the [[ref:Tenant]] or hold a valid [[ref:Permission Grant]] with `Messages`/`Sync` scope. Protocol-scoped sync grants restrict the sync to a specific protocol — the `protocol` in the grant scope ****MUST**** match the `protocol` in the `MessagesSync` descriptor.
+The author ****MUST**** be the [[ref:Tenant]] or hold a valid [[ref:Permission Grant]] with `Messages`/`Read` scope. `Messages`/`Read` is the unified permission scope for `MessagesRead`, `MessagesSubscribe`, and `MessagesSync`.
+
+When the grant is scoped to a `protocol`, the `protocol` in the grant scope ****MUST**** match the `protocol` in the `MessagesSync` descriptor. A protocol-scoped grant does not authorize full-tenant sync where the descriptor omits `protocol`.
 
 ## Permissions
 
@@ -2614,11 +2618,12 @@ Permission scopes define the bounds of what a grant authorizes. There are three 
 ```json
 {
   "interface": "Messages",
-  "method": "Read" | "Subscribe" | "Sync",
+  "method": "Read",
   "protocol": "https://example.com/protocol/..."
 }
 ```
-- `protocol` is optional — when present, restricts to messages for a specific protocol.
+- `Messages`/`Read` is the unified scope that authorizes `MessagesRead`, `MessagesSubscribe`, and `MessagesSync`.
+- `protocol` is optional - when present, restricts the grant to messages for that specific protocol. In B1, Messages scopes support only unscoped or protocol-scoped grants.
 
 **Records Scope:**
 ```json
