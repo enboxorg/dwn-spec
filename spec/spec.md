@@ -2183,7 +2183,7 @@ The author ****MUST**** be the [[ref:Tenant]] or hold a valid [[ref:Permission G
 - `interface` — ****MUST**** be `"Messages"`.
 - `method` — ****MUST**** be `"Subscribe"`.
 - `messageTimestamp` — ****MUST**** be an [[spec:rfc3339]] timestamp.
-- `filters` — ****MUST**** be an array of `MessagesFilter` objects.
+- `filters` — ****MUST**** be an array of `MessagesFilter` objects. An empty array requests all message events and is only authorized for the [[ref:Tenant]] or an unscoped `Messages`/`Read` grant.
 - `cursor` — ****MAY**** be present. An opaque [[ref:EventLog]] cursor string obtained from a prior subscription event or EventLog interaction. When present, stored events after the cursor are replayed through the subscription, followed by an EOSE marker, then live events. When absent, only live events are delivered.
 - `permissionGrantId` — ****MAY**** be present.
 
@@ -2637,7 +2637,7 @@ Permission scopes define the bounds of what a grant authorizes. There are three 
 ```
 - `protocol` is **required** for Records scopes.
 - `contextId` and `protocolPath` are mutually exclusive — specify one or neither, not both.
-- `contextId` scopes the grant to a specific protocol context subtree.
+- `contextId` scopes the grant to a specific protocol context subtree. Permission grant matching treats a candidate context as in scope when it equals the scoped context ID or starts with the scoped context ID followed by `/`.
 - `protocolPath` scopes the grant to a specific type path within the protocol.
 
 ### Permission Conditions {#permission-conditions}
