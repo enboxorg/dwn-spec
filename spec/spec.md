@@ -683,9 +683,14 @@ Each JWS (General JSON Web Signature) in the authorization model ****MUST**** co
 The signature payload is a JSON object that binds the authorization to the message descriptor and optionally references grants, delegation, and roles:
 
 - The object ****MUST**** contain a `descriptorCid` property — the stringified CID of the DAG-CBOR encoded `descriptor` object.
-- The object ****MAY**** contain a `permissionGrantId` property — the `recordId` of the [[ref:Permission Grant]] being invoked.
+- The object ****MAY**** contain a `permissionGrantId` property — the [[ref:Permission Grant]] `recordId` being invoked by a direct Records or Protocols operation.
+- The object ****MAY**** contain a `permissionGrantIds` property — a non-empty array of [[ref:Permission Grant]] `recordId` values being invoked by a Messages operation.
 - The object ****MAY**** contain a `delegatedGrantId` property — the `recordId` of the [[ref:Delegated Grant]] being used.
 - The object ****MAY**** contain a `protocolRole` property — the [[ref:Protocol Path]] of the [[ref:Role]] being invoked for protocol-based authorization.
+
+The author signature payload ****MUST NOT**** contain both `permissionGrantId` and `permissionGrantIds`. Records and Protocols operations that invoke a direct grant ****MUST**** use `permissionGrantId`. Messages operations that invoke permission grants ****MUST**** use `permissionGrantIds`, including the single-grant case. `permissionGrantIds` values ****MUST**** be unique and sorted in ascending lexicographic order.
+
+The descriptor and author signature payload grant invocation fields ****MUST**** match exactly. An owner signature on a `RecordsWrite` only proves owner retention/consent and does not repeat the author's grant invocation fields.
 
 For `RecordsWrite` messages, the signature payload ****MUST**** additionally contain:
 - A `recordId` property — the [[ref:Record ID]] of the record.
@@ -700,7 +705,7 @@ When processing a message, the implementation ****MUST**** evaluate authorizatio
 1. **Owner Signature** — If the message includes an `ownerSignature` and the signer matches the [[ref:Tenant]], the message is authorized.
 2. **Owner Delegate** — If the message includes an `ownerDelegatedGrant`, validate the delegated grant and authorize if valid.
 3. **Author is Tenant** — If the [[ref:Author]] of the message matches the [[ref:Tenant]] DID, the message is authorized.
-4. **Permission Grant** — If the message includes a `permissionGrantId`, validate the referenced [[ref:Permission Grant]] (check grantor/grantee, active date range, revocation status, scope match).
+4. **Permission Grant** — If the message invokes permission grants, validate the referenced [[ref:Permission Grant]] records (check grantor/grantee, active date range, revocation status, scope match).
 5. **Protocol Authorization** — Check the record's protocol `$actions` rules for matching `who`/`role` authorization.
 6. **Deny** — If none of the above conditions are met, the message ****MUST**** be rejected with status `401`.
 
@@ -2137,6 +2142,16 @@ The following JSON Schemas define the DWN Protocol Language. These schemas are t
 
 The Messages interface provides operations that work across all message types (not just Records). These are used for sync, cross-interface reads, and broad event subscriptions.
 
+#### Messages Permission Grants
+
+`MessagesRead`, `MessagesSubscribe`, and `MessagesSync` use `permissionGrantIds` to invoke permission grants. The field is a non-empty array. A request that uses one grant still uses an array with one item.
+
+The same `permissionGrantIds` array ****MUST**** appear in the descriptor and in the signature payload. The array ****MUST**** be sorted in ascending lexicographic order and ****MUST NOT**** contain duplicates.
+
+Grant IDs authorize a request; they do not define what data is requested. The requested data still comes from the `messageCid`, subscription `filters`, or sync `protocol` in the descriptor.
+
+When a Messages request invokes `permissionGrantIds`, every referenced grant ****MUST**** be valid for the request author and tenant. If any grant is missing, expired, revoked, addressed to a different grantee, issued by a different grantor, or scoped to a different interface or method, the request ****MUST**** be rejected. After those checks pass, the request is authorized if the union of the invoked grant scopes covers the requested message, subscription filters, or sync protocol.
+
 #### `MessagesRead`
 
 `MessagesRead` reads any message by its `messageCid`, regardless of interface. This is primarily used as part of the sync protocol to fetch missing messages.
@@ -2147,7 +2162,7 @@ The Messages interface provides operations that work across all message types (n
 - `method` — ****MUST**** be `"Read"`.
 - `messageTimestamp` — ****MUST**** be an [[spec:rfc3339]] timestamp.
 - `messageCid` — ****MUST**** be the CID of the message to read.
-- `permissionGrantId` — ****MAY**** be present.
+- `permissionGrantIds` — ****MAY**** be present. Required when permission-grant authorization is used.
 
 The message ****MUST**** contain an `authorization` property.
 
@@ -2172,7 +2187,7 @@ If the message is not found, the response ****MUST**** have status `404`.
 
 ##### Authorization
 
-The author ****MUST**** be the [[ref:Tenant]] or hold a valid [[ref:Permission Grant]] with `Messages`/`Read` scope.
+A non-tenant author using permission-grant authorization ****MUST**** include `permissionGrantIds`. The read is authorized when at least one invoked grant covers the requested message.
 
 #### `MessagesSubscribe`
 
@@ -2185,7 +2200,7 @@ The author ****MUST**** be the [[ref:Tenant]] or hold a valid [[ref:Permission G
 - `messageTimestamp` — ****MUST**** be an [[spec:rfc3339]] timestamp.
 - `filters` — ****MUST**** be an array of `MessagesFilter` objects. An empty array requests all message events and is only authorized for the [[ref:Tenant]] or an unscoped `Messages`/`Read` grant.
 - `cursor` — ****MAY**** be present. An opaque [[ref:EventLog]] cursor string obtained from a prior subscription event or EventLog interaction. When present, stored events after the cursor are replayed through the subscription, followed by an EOSE marker, then live events. When absent, only live events are delivered.
-- `permissionGrantId` — ****MAY**** be present.
+- `permissionGrantIds` — ****MAY**** be present. Required when permission-grant authorization is used.
 
 The message ****MUST**** contain an `authorization` property.
 
@@ -2248,9 +2263,9 @@ If the DWN does not have an [[ref:EventLog]] configured, it ****MUST**** return 
 
 ##### Authorization
 
-The author ****MUST**** be the [[ref:Tenant]] or hold a valid [[ref:Permission Grant]] with `Messages`/`Read` scope. `Messages`/`Read` is the unified permission scope for `MessagesRead`, `MessagesSubscribe`, and `MessagesSync`.
+A non-tenant author using permission-grant authorization ****MUST**** include `permissionGrantIds`. `Messages`/`Read` is the unified permission scope for `MessagesRead`, `MessagesSubscribe`, and `MessagesSync`.
 
-When the grant is scoped to a `protocol`, every subscription filter ****MUST**** specify that same `protocol`. A protocol-scoped grant does not authorize unfiltered all-message subscriptions or filters for any other protocol.
+Every subscription filter ****MUST**** be covered by at least one invoked grant. An empty `filters` array requests all message events and is only authorized for the [[ref:Tenant]] or at least one unscoped `Messages`/`Read` grant.
 
 ### Sync
 
@@ -2268,7 +2283,7 @@ The Sync interface enables different [[ref:Decentralized Web Nodes]] to communic
 - `action` — ****MUST**** be one of: `"root"`, `"subtree"`, or `"leaves"`.
 - `protocol` — ****MAY**** be present for per-protocol scoped sync.
 - `prefix` — Required for `subtree` and `leaves` actions. ****MUST**** be a string containing only the characters `0` and `1`, representing a bit path in the SMT. ****MUST NOT**** exceed 256 characters in length.
-- `permissionGrantId` — ****MAY**** be present.
+- `permissionGrantIds` — ****MAY**** be present. Required when permission-grant authorization is used.
 
 ##### Actions
 
@@ -2367,7 +2382,7 @@ The depth at which to stop the tree walk and switch to leaf enumeration is an im
 - A parent record ****MUST**** be applied before its children (records with `parentId` pointing to it).
 - The initial `RecordsWrite` for a record ****MUST**** be applied before any subsequent updates to the same `recordId`.
 - A `RecordsDelete` ****MUST**** be applied after the initial write of the record it targets.
-- A permission grant ****MUST**** be applied before any message that references it via `permissionGrantId`.
+- Permission grants ****MUST**** be applied before any message that references them via `permissionGrantId` or `permissionGrantIds`.
 - A squash `RecordsWrite` (with `squash: true`) triggers the deletion of all older sibling records at the same protocol path and parent context. When applying a squash during sync, the receiving node ****MUST**** process the squash write using the standard [Squash Writes](#squash-writes) processing rules, which will delete any pre-squash records that already exist on the receiving node. Records that predate the squash and have not yet been synced ****SHOULD NOT**** be fetched — implementations ****MAY**** skip fetching records whose `messageTimestamp` is older than a known squash at the same protocol path and parent context.
 
 ::: note
@@ -2500,9 +2515,9 @@ The per-protocol tree includes both the `ProtocolsConfigure` message that define
 
 ##### Authorization
 
-The author ****MUST**** be the [[ref:Tenant]] or hold a valid [[ref:Permission Grant]] with `Messages`/`Read` scope. `Messages`/`Read` is the unified permission scope for `MessagesRead`, `MessagesSubscribe`, and `MessagesSync`.
+A non-tenant author using permission-grant authorization ****MUST**** include `permissionGrantIds`. `Messages`/`Read` is the unified permission scope for `MessagesRead`, `MessagesSubscribe`, and `MessagesSync`.
 
-When the grant is scoped to a `protocol`, the `protocol` in the grant scope ****MUST**** match the `protocol` in the `MessagesSync` descriptor. A protocol-scoped grant does not authorize full-tenant sync where the descriptor omits `protocol`.
+A per-protocol `MessagesSync` request is authorized when at least one invoked grant covers the requested protocol. A full-tenant sync request, where the descriptor omits `protocol`, is only authorized for the [[ref:Tenant]] or at least one unscoped `Messages`/`Read` grant.
 
 ## Permissions
 
@@ -2576,13 +2591,15 @@ The `recipient` field of the grant record is the grantee DID.
 
 #### Grant Authorization Flow
 
-When a message includes a `permissionGrantId`, the implementation ****MUST**** validate:
+When a message invokes permission grants, the implementation ****MUST**** validate:
 
 1. **Grantor/grantee match**: The grantor of the grant ****MUST**** be the [[ref:Tenant]] (or the tenant must be acting through delegation). The grantee ****MUST**** match the message author.
 2. **Active period**: The current time ****MUST**** be between the grant's `dateCreated` (from the `RecordsWrite` message) and `dateExpires`.
 3. **Revocation check**: There ****MUST NOT**** be an active `PermissionRevocation` record nested under the grant.
 4. **Scope match**: The message's interface and method ****MUST**** match the grant's scope. For Records scopes, the protocol (and optionally `protocolPath` or `contextId`) ****MUST**** match.
 5. **Conditions check**: If the grant has conditions (e.g., `publication: "Required"`), the message ****MUST**** satisfy them.
+
+Messages `permissionGrantIds` is always an array, including the single-grant case. Grant sets are all-or-nothing: invalid, expired, revoked, unresolved, or wrong-interface grants in the set ****MUST**** fail the whole request. Direct Records and Protocols operations use the singular `permissionGrantId` field.
 
 ### PermissionRevocation
 
