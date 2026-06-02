@@ -156,15 +156,39 @@ context needed for verification.
 [[def:EventLog]]
 ~ A persistent, ordered event log that powers real-time subscriptions in a
 [[ref:Decentralized Web Node]]. When configured, it enables `RecordsSubscribe`
-and `MessagesSubscribe` operations. Events are persisted before delivery, and
-each event is assigned an opaque cursor string whose format is
-implementation-defined (e.g. numeric sequence, Redis Stream ID, NATS stream
-sequence). Consumers never construct cursors — they persist cursor values
-returned by the EventLog and pass them back to resume after disconnects.
-When a subscription includes a cursor, stored events are replayed first,
+and `MessagesSubscribe` operations. Events are persisted before delivery.
+For replay/resume, each event is assigned a [[ref:Progress Token]].
+When a subscription includes a progress token, stored events are replayed first,
 followed by an End-of-Stored-Events (EOSE) marker, then live events.
 Implementations that do not configure an EventLog return status `501` for
 subscribe requests.
+
+For scalability, implementations SHOULD persist EventLog data in durable storage
+and keep only connection-local flow-control state in process memory. Durable
+replay progress checkpoints are client/agent state, not server EventLog memory.
+
+[[def:Stream ID]]
+~ A stable identifier for the logical event stream domain used to issue
+[[ref:Progress Token]] values. A Stream ID identifies the stream continuity
+domain (for example, tenant-partition stream), is not tied to a single
+process instance, and MUST remain stable across restarts, horizontal scaling,
+and failover. It MUST NOT include process-specific identifiers. It SHOULD
+identify a stable tenant-partitioned logical stream domain.
+
+[[def:Stream Epoch]]
+~ A generation identifier for a [[ref:Stream ID]]. Epoch changes when replay
+continuity cannot be guaranteed (for example, destructive reset or non-compatible
+backend migration). Progress tokens from older epochs are invalid. Epoch values
+are compared by equality only and SHOULD be generated as UUID v4 values.
+
+[[def:Progress Token]]
+~ An opaque replay position object with the shape:
+`{ streamId, epoch, position, messageCid }`.
+`position` is monotonic within the `(streamId, epoch)` domain. Clients MUST
+persist and replay progress tokens exactly as provided, and MUST NOT synthesize
+or transform them. Position ordering comparisons MUST be numeric (BigInt-safe),
+not lexicographic. Progress tokens are source-local resume artifacts and MUST
+NOT be reused across different remote providers or different logical streams.
 
 ## Topology
 
@@ -705,7 +729,7 @@ When processing a message, the implementation ****MUST**** evaluate authorizatio
 1. **Owner Signature** — If the message includes an `ownerSignature` and the signer matches the [[ref:Tenant]], the message is authorized.
 2. **Owner Delegate** — If the message includes an `ownerDelegatedGrant`, validate the delegated grant and authorize if valid.
 3. **Author is Tenant** — If the [[ref:Author]] of the message matches the [[ref:Tenant]] DID, the message is authorized.
-4. **Permission Grant** — If the message invokes permission grants, validate the referenced [[ref:Permission Grant]] records (check grantor/grantee, active date range, revocation status, scope match).
+4. **Permission Grant** — If the message invokes one or more permission grants, validate the referenced [[ref:Permission Grant]] records (check grantor/grantee, active date range, revocation status, scope match). A plural grant invocation is all-or-nothing: every referenced grant must be valid.
 5. **Protocol Authorization** — Check the record's protocol `$actions` rules for matching `who`/`role` authorization.
 6. **Deny** — If none of the above conditions are met, the message ****MUST**** be rejected with status `401`.
 
@@ -800,7 +824,7 @@ For a deleted record:
   }
 }
 ```
-For `RecordsSubscribe` in snapshot mode (no cursor), the reply also includes `entries` and an optional pagination `cursor`. Events delivered through the subscription callback use a discriminated union format with `type` (`"event"` or `"eose"`) — see the individual interface sections for details.
+For `RecordsSubscribe` in snapshot mode (no cursor), the reply also includes `entries` and an optional pagination `cursor`. Events delivered through the subscription callback use a discriminated union format with `type` (`"event"`, `"eose"`, or a terminal `"error"` where specified) — see the individual interface sections for details.
 
 **Count Reply** — Used for `RecordsCount`:
 ```json
@@ -832,6 +856,7 @@ For `RecordsSubscribe` in snapshot mode (no cursor), the reply also includes `en
 | **401** | Unauthorized — failed authorization | All |
 | **404** | Not Found — record or message not found | Read, Delete |
 | **409** | Conflict — incoming message is not the newest | Write, Delete |
+| **410** | Gone — provided progress token is no longer replayable (e.g., retention gap, stream epoch mismatch) | Subscribe |
 | **501** | Not Implemented — interface method or required feature (e.g., EventLog) not available | Subscribe |
 
 ## Interfaces
@@ -1131,7 +1156,7 @@ The following properties are **mutable** — they may change on subsequent write
 `RecordsSubscribe` creates a real-time subscription to record events (writes and deletes) matching specified filters. It supports two modes:
 
 - **Snapshot mode** (default, no cursor): Atomically returns the current matching records as an initial snapshot alongside the subscription. This eliminates the race condition that would exist if clients had to query and subscribe separately — no events are missed between establishing the subscription and receiving the current state.
-- **Cursor mode** (with cursor): Replays missed events from the [[ref:EventLog]] starting after a previously persisted cursor, sends an EOSE (End-of-Stored-Events) marker, then continues with live events. This enables clients to reconnect after a disconnect without missing or re-fetching data.
+- **Cursor mode** (with cursor): Replays missed events from the [[ref:EventLog]] starting after a previously persisted [[ref:Progress Token]], sends an EOSE (End-of-Stored-Events) marker, then continues with live events. This enables clients to reconnect after a disconnect without missing or re-fetching data.
 
 This requires an [[ref:EventLog]] to be configured on the DWN.
 
@@ -1144,7 +1169,7 @@ This requires an [[ref:EventLog]] to be configured on the DWN.
   - `filter` — ****MUST**** be present. Uses the same filter format as [RecordsQuery](#recordsquery).
   - `dateSort` — ****MAY**** be present. Controls ordering of the initial `entries`. Same values as [RecordsQuery Date Sort](#date-sort).
   - `pagination` — ****MAY**** be present. Controls pagination of the initial `entries`. Same format as [RecordsQuery Pagination](#pagination). Only applicable in no-cursor mode.
-  - `cursor` — ****MAY**** be present. An opaque [[ref:EventLog]] cursor string obtained from a prior subscription event or EventLog interaction. When present, the subscription operates in **cursor mode** (see [Processing](#processing)). When absent, the subscription operates in **snapshot mode**.
+  - `cursor` — ****MAY**** be present. A [[ref:Progress Token]] obtained from a prior subscription event or EventLog interaction. When present, the subscription operates in **cursor mode** (see [Processing](#processing)). When absent, the subscription operates in **snapshot mode**.
   - `permissionGrantId` — ****MAY**** be present.
 - The message ****MAY**** contain an `authorization` property. Anonymous subscriptions for published records are permitted.
 
@@ -1162,8 +1187,10 @@ This ordering ensures that any write occurring between steps 1 and 2 is delivere
 
 **Cursor mode** (with `cursor`): For clients reconnecting after a disconnect. The DWN ****MUST**** delegate to the [[ref:EventLog]]:
 
-1. **Subscribe to the EventLog** with the provided cursor and filters. The EventLog replays stored events after the cursor position, delivers an EOSE (End-of-Stored-Events) marker, then continues with live events.
+1. **Subscribe to the EventLog** with the provided cursor token and filters. The EventLog replays stored events after that position, delivers an EOSE (End-of-Stored-Events) marker, then continues with live events.
 2. **Return** the subscription. No `entries` array is included in the response — all events (catch-up and live) are delivered through the subscription callback.
+
+If the provided cursor token is no longer replayable (for example, retention truncation or stream epoch mismatch), the DWN MUST return status `410` with error code `ProgressGap` and include `requested`, `oldestAvailable`, and `latestAvailable` progress tokens.
 
 The catch-up → live transition (including buffering and deduplication of events that arrive during replay) is owned by the [[ref:EventLog]] implementation. The `dateSort` and `pagination` descriptor fields are ignored in cursor mode.
 
@@ -1213,7 +1240,12 @@ The subscription delivers messages as a discriminated union. Each message has a 
 ```json
 {
   "type": "event",
-  "cursor": "<opaque-eventlog-cursor>",
+  "cursor": {
+    "streamId": "<stream-id>",
+    "epoch": "<stream-epoch>",
+    "position": "<monotonic-position>",
+    "messageCid": "<message-cid>"
+  },
   "event": {
     "message": { ... },
     "initialWrite": { ... }
@@ -1221,7 +1253,7 @@ The subscription delivers messages as a discriminated union. Each message has a 
 }
 ```
 
-- `cursor` — an opaque [[ref:EventLog]] cursor string. Clients ****SHOULD**** persist this value so they can resume the subscription from this point after a disconnect by passing it as the `cursor` descriptor field in a new `RecordsSubscribe`.
+- `cursor` — a [[ref:Progress Token]]. Clients ****SHOULD**** persist this value so they can resume the subscription from this point after a disconnect by passing it as the `cursor` descriptor field in a new `RecordsSubscribe`.
 - `event.message` — the `RecordsWrite` or `RecordsDelete` message that triggered the event.
 - `event.initialWrite` — the [[ref:Initial Write]] of the record (present for updates and deletes to provide the record's immutable properties).
 
@@ -1230,11 +1262,16 @@ The subscription delivers messages as a discriminated union. Each message has a 
 ```json
 {
   "type": "eose",
-  "cursor": "<opaque-eventlog-cursor>"
+  "cursor": {
+    "streamId": "<stream-id>",
+    "epoch": "<stream-epoch>",
+    "position": "<monotonic-position>",
+    "messageCid": "<message-cid>"
+  }
 }
 ```
 
-- `cursor` — the cursor of the last replayed stored event. If no stored events matched, this echoes the input cursor (meaning the client was already caught up).
+- `cursor` — the progress token of the last replayed stored event. If no stored events matched, this echoes the input cursor token (meaning the client was already caught up).
 
 ::: note
 Unlike `RecordsQuery` which returns only `RecordsWrite` messages, the subscription event stream delivers both `RecordsWrite` and `RecordsDelete` events. This enables subscribers to maintain an accurate local view of the record state — including detecting when records are deleted.
@@ -2191,7 +2228,7 @@ A non-tenant author using permission-grant authorization ****MUST**** include `p
 
 #### `MessagesSubscribe`
 
-`MessagesSubscribe` creates a real-time subscription to **all** message events matching specified filters. Unlike `RecordsSubscribe` which only covers Records events, `MessagesSubscribe` covers all interfaces (Records, Protocols, Messages). When a `cursor` is provided, the [[ref:EventLog]] replays missed events before transitioning to live delivery (see [RecordsSubscribe](#recordssubscribe) for the full cursor/EOSE semantics).
+`MessagesSubscribe` creates a real-time subscription to **all** message events matching specified filters. Unlike `RecordsSubscribe` which only covers Records events, `MessagesSubscribe` covers all interfaces (Records, Protocols, Messages). When a `cursor` token is provided, the [[ref:EventLog]] replays missed events before transitioning to live delivery (see [RecordsSubscribe](#recordssubscribe) for the full cursor/EOSE semantics).
 
 ##### Descriptor
 
@@ -2199,7 +2236,7 @@ A non-tenant author using permission-grant authorization ****MUST**** include `p
 - `method` — ****MUST**** be `"Subscribe"`.
 - `messageTimestamp` — ****MUST**** be an [[spec:rfc3339]] timestamp.
 - `filters` — ****MUST**** be an array of `MessagesFilter` objects. An empty array requests all message events and is only authorized for the [[ref:Tenant]] or an unscoped `Messages`/`Read` grant.
-- `cursor` — ****MAY**** be present. An opaque [[ref:EventLog]] cursor string obtained from a prior subscription event or EventLog interaction. When present, stored events after the cursor are replayed through the subscription, followed by an EOSE marker, then live events. When absent, only live events are delivered.
+- `cursor` — ****MAY**** be present. A [[ref:Progress Token]] obtained from a prior subscription event or EventLog interaction. When present, stored events after the cursor are replayed through the subscription, followed by an EOSE marker, then live events. When absent, only live events are delivered.
 - `permissionGrantIds` — ****MAY**** be present. Required when permission-grant authorization is used.
 
 The message ****MUST**** contain an `authorization` property.
@@ -2233,12 +2270,17 @@ Only state-mutating operations emit events to the [[ref:EventLog]]: `RecordsWrit
 
 The subscription delivers messages as a discriminated union with the same structure as [RecordsSubscribe Subscription Events](#subscription-events):
 
-**Event** (`type: "event"`): Carries the event payload and an opaque cursor.
+**Event** (`type: "event"`): Carries the event payload and a progress token.
 
 ```json
 {
   "type": "event",
-  "cursor": "<opaque-eventlog-cursor>",
+  "cursor": {
+    "streamId": "<stream-id>",
+    "epoch": "<stream-epoch>",
+    "position": "<monotonic-position>",
+    "messageCid": "<message-cid>"
+  },
   "event": {
     "message": { ... },
     "initialWrite": { ... }
@@ -2246,7 +2288,7 @@ The subscription delivers messages as a discriminated union with the same struct
 }
 ```
 
-- `cursor` — an opaque [[ref:EventLog]] cursor string. Clients ****SHOULD**** persist this value to resume from this point on reconnection.
+- `cursor` — a [[ref:Progress Token]]. Clients ****SHOULD**** persist this value to resume from this point on reconnection.
 - `event.message` — the message that triggered the event (any state-mutating message type).
 - `event.initialWrite` — the [[ref:Initial Write]], present when the event is a `RecordsWrite` update or `RecordsDelete`.
 
@@ -2255,9 +2297,34 @@ The subscription delivers messages as a discriminated union with the same struct
 ```json
 {
   "type": "eose",
-  "cursor": "<opaque-eventlog-cursor>"
+  "cursor": {
+    "streamId": "<stream-id>",
+    "epoch": "<stream-epoch>",
+    "position": "<monotonic-position>",
+    "messageCid": "<message-cid>"
+  }
 }
 ```
+
+**Error** (`type: "error"`): Terminal subscription error. The `cursor` identifies the event that caused delivery to stop, but clients ****MUST NOT**** treat that cursor as an applied-event checkpoint.
+
+```json
+{
+  "type": "error",
+  "cursor": {
+    "streamId": "<stream-id>",
+    "epoch": "<stream-epoch>",
+    "position": "<monotonic-position>",
+    "messageCid": "<message-cid>"
+  },
+  "error": {
+    "code": "MessagesSubscribeDeliveryAuthorizationFailed",
+    "detail": "subscription authorization failed during delivery"
+  }
+}
+```
+
+If the provided cursor token is no longer replayable (for example, retention truncation or stream epoch mismatch), the DWN MUST return status `410` with error code `ProgressGap` and include `requested`, `oldestAvailable`, and `latestAvailable` progress tokens.
 
 If the DWN does not have an [[ref:EventLog]] configured, it ****MUST**** return status `501`.
 
@@ -2266,6 +2333,8 @@ If the DWN does not have an [[ref:EventLog]] configured, it ****MUST**** return 
 A non-tenant author using permission-grant authorization ****MUST**** include `permissionGrantIds`. `Messages`/`Read` is the unified permission scope for `MessagesRead`, `MessagesSubscribe`, and `MessagesSync`.
 
 Every subscription filter ****MUST**** be covered by at least one invoked grant. An empty `filters` array requests all message events and is only authorized for the [[ref:Tenant]] or at least one unscoped `Messages`/`Read` grant.
+
+For delegated subscriptions, the DWN ****MUST**** validate every invoked grant when the subscription is opened. Before delivering each event, the DWN ****MUST**** revalidate the invoked grant set against the delivery time. If any invoked grant is expired, revoked, unresolved, or otherwise invalid at delivery time, the DWN ****MUST NOT**** deliver the event. Instead, it ****MUST**** send a terminal subscription error and close the subscription.
 
 ### Sync
 
@@ -2591,7 +2660,7 @@ The `recipient` field of the grant record is the grantee DID.
 
 #### Grant Authorization Flow
 
-When a message invokes permission grants, the implementation ****MUST**** validate:
+When a message invokes one or more permission grants, the implementation ****MUST**** validate each invoked grant:
 
 1. **Grantor/grantee match**: The grantor of the grant ****MUST**** be the [[ref:Tenant]] (or the tenant must be acting through delegation). The grantee ****MUST**** match the message author.
 2. **Active period**: The current time ****MUST**** be between the grant's `dateCreated` (from the `RecordsWrite` message) and `dateExpires`.
