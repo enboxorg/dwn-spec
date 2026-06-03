@@ -2338,7 +2338,7 @@ For delegated subscriptions, the DWN ****MUST**** validate every invoked grant w
 
 ### Sync
 
-The Sync interface enables different [[ref:Decentralized Web Nodes]] to communicate and synchronize their data state using SMT-based (Sparse Merkle Tree) set reconciliation. This approach provides efficient O(log n) detection of divergent data between nodes, and O(1) verification that nodes are in sync.
+The Sync interface enables different [[ref:Decentralized Web Nodes]] to communicate and synchronize their data state using SMT-based (Sparse Merkle Tree) set reconciliation. This approach provides efficient O(log n) detection of divergent message sets between nodes.
 
 #### `MessagesSync`
 
@@ -2356,7 +2356,7 @@ The Sync interface enables different [[ref:Decentralized Web Nodes]] to communic
 
 ##### Actions
 
-**`root`** — Returns the root hash of the tenant's Sparse Merkle Tree. If a `protocol` is specified, returns the protocol-specific root hash. If two nodes have the same root hash, they are fully in sync.
+**`root`** — Returns the root hash of the tenant's Sparse Merkle Tree. If a `protocol` is specified, returns the protocol-specific root hash. If two nodes have the same root hash, they have the same message CID set for that tree.
 
 ```json
 {
@@ -2429,7 +2429,7 @@ If the `prefix` field contains characters other than `0`/`1`, or exceeds 256 cha
 
 Synchronization between two DWN nodes proceeds in phases:
 
-**Phase 1 — Root comparison**: Query both nodes with `action: "root"` (optionally scoped to a `protocol`). If the root hashes are identical, the nodes are in sync — done.
+**Phase 1 — Root comparison**: Query both nodes with `action: "root"` (optionally scoped to a `protocol`). If the root hashes are identical, the compared message CID sets are equal. Root equality is message-set convergence; it does not by itself prove that every message is applied, decryptable, or usable by the receiving node.
 
 **Phase 2 — Tree walk**: If roots differ, use `action: "subtree"` to identify divergent regions. Starting from the root prefix `""`, compare subtree hashes at progressively longer prefixes:
 
@@ -2453,6 +2453,19 @@ The depth at which to stop the tree walk and switch to leaf enumeration is an im
 - A `RecordsDelete` ****MUST**** be applied after the initial write of the record it targets.
 - Permission grants ****MUST**** be applied before any message that references them via `permissionGrantId` or `permissionGrantIds`.
 - A squash `RecordsWrite` (with `squash: true`) triggers the deletion of all older sibling records at the same protocol path and parent context. When applying a squash during sync, the receiving node ****MUST**** process the squash write using the standard [Squash Writes](#squash-writes) processing rules, which will delete any pre-squash records that already exist on the receiving node. Records that predate the squash and have not yet been synced ****SHOULD NOT**** be fetched — implementations ****MAY**** skip fetching records whose `messageTimestamp` is older than a known squash at the same protocol path and parent context.
+
+**Phase 5 — Verify closure**: After applying accepted messages, the receiving node ****MUST**** verify that each accepted message is closure-complete for the active sync scope before advancing a durable checkpoint or reporting the sync process as healthy. A message is closure-complete when every message needed to validate, authorize, order, interpret, and decrypt it is locally available and allowed for the active scope.
+
+A sync process is sync-healthy only when the compared roots are converged, all accepted messages are closure-complete, and there are no terminal dependency failures for the active sync scope.
+
+For protocol-scoped sync, dependencies already present in the local DWN ****MUST NOT**** satisfy closure merely because they exist locally. They ****MUST**** either be inside the active protocol scope, independently authorized by the active grant set, or accepted by a dependency policy that is re-derived from an accepted primary message.
+
+Dependency failures are either transient or terminal:
+
+- **Transient** — the dependency is missing but may be fetched or applied later, such as a missing protocol definition, initial write, parent record, active permission grant, or key-delivery record that is allowed for the active scope. Implementations ****MAY**** retry transient failures through sync repair.
+- **Terminal** — the dependency is forbidden by the active grant or protocol scope, addressed to a different recipient, temporally invalid for the message, or otherwise not exposable under the active dependency policy. Implementations ****MUST**** fail closed for terminal failures, ****MUST NOT**** widen the active scope to satisfy them, and ****MUST NOT**** loop repair indefinitely for the same terminal primary.
+
+With the B1 protocol-root sync model, terminal primaries remain part of the compared State Index root because the root is defined over the protocol message CID set, not a deliverable subset. A node that encounters a terminal dependency failure in B1 ****MUST**** track the sync scope as terminal-incomplete or equivalent local state and ****MUST NOT**** report it as sync-healthy from root convergence alone.
 
 ::: note
 Implementations can satisfy these ordering requirements through topological sorting, multiple passes with retry, or any other strategy. Some messages may fail on first attempt due to missing dependencies and succeed on retry after dependencies have been applied.
