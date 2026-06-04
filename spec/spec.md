@@ -2595,6 +2595,29 @@ When a `protocol` is specified in the `MessagesSync` descriptor, the sync operat
 
 The per-protocol tree includes both the `ProtocolsConfigure` message that defines the protocol and all records written under that protocol. This ensures that syncing a protocol also delivers its definition to the receiving node.
 
+##### Scoped Records Projection Roots
+
+Implementations ****MAY**** compute on-demand projection roots for scoped Records subsets. The initial projection-root algorithm is `records-primary-scope-root-v1`.
+
+A Records projection scope is a non-empty union of entries. Each entry ****MUST**** specify `protocol` and ****MAY**** specify either `protocolPath` or `contextId`, but not both:
+
+- `protocolPath` is an exact protocol-path match.
+- `contextId` is a boundary-aware context subtree match. A candidate context is in scope when it equals the scoped context ID or starts with the scoped context ID followed by `/`.
+- An entry with only `protocol` covers all Records primary messages under that protocol and subsumes narrower entries for the same protocol.
+
+Before computing the root, the scope union ****MUST**** be normalized by sorting entries, removing duplicates, and removing narrower entries that are covered by a protocol-wide entry.
+
+The candidate primary CID set for `records-primary-scope-root-v1` contains the message CIDs of latest Records primary messages whose indexed immutable projection metadata matches the normalized scope union:
+
+- `RecordsWrite` messages match by their own `protocol`, optional exact `protocolPath`, and optional context subtree.
+- `RecordsDelete` tombstones match by the deleted record's immutable projection metadata from the record's initial `RecordsWrite`.
+
+Protocol configuration messages, permission records, key-delivery records, dependency records, and record data payload bytes are not part of this Records primary projection root. They can still be required dependencies for applying or using the projected records, but they do not change the root unless they are independently primary messages for another projection.
+
+The projection root is the Sparse Merkle Tree root over the candidate primary CID set using the same hash, leaf, internal-node, default-hash, insertion-order independence, and delete-consistency rules defined for the State Index.
+
+This section defines the scoped Records projection-root algorithm. It does not by itself define additional `MessagesSync` descriptor fields or require a DWN to serve these roots over the `MessagesSync` wire interface.
+
 ##### Authorization
 
 A non-tenant author using permission-grant authorization ****MUST**** include `permissionGrantIds`. `Messages`/`Read` is the unified permission scope for `MessagesRead`, `MessagesSubscribe`, and `MessagesSync`.
