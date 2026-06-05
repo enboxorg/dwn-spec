@@ -840,7 +840,9 @@ For `RecordsSubscribe` in snapshot mode (no cursor), the reply also includes `en
   "status": { "code": 200, "detail": "OK" },
   "root": "<hex-hash>",
   "hash": "<hex-hash>",
-  "entries": ["bafy...", "bafy..."]
+  "entries": ["bafy...", "bafy..."],
+  "onlyRemote": [{ "messageCid": "bafy...", "message": { ... } }],
+  "onlyLocal": ["0101"]
 }
 ```
 - Which fields are present depends on the sync `action` (see [MessagesSync](#messagessync)).
@@ -2360,17 +2362,23 @@ The Sync interface enables different [[ref:Decentralized Web Nodes]] to communic
 
 #### `MessagesSync`
 
-`MessagesSync` messages perform set reconciliation between two DWN nodes. The protocol uses three actions to progressively narrow down differences.
+`MessagesSync` messages perform set reconciliation between two DWN nodes. The protocol uses root, subtree, leaves, and optional diff actions to progressively narrow down differences.
 
 ##### Descriptor
 
 - `interface` — ****MUST**** be `"Messages"`.
 - `method` — ****MUST**** be `"Sync"`.
 - `messageTimestamp` — ****MUST**** be an [[spec:rfc3339]] timestamp.
-- `action` — ****MUST**** be one of: `"root"`, `"subtree"`, or `"leaves"`.
+- `action` — ****MUST**** be one of: `"root"`, `"subtree"`, `"leaves"`, or `"diff"`.
 - `protocol` — ****MAY**** be present for per-protocol scoped sync.
+- `projectionRootVersion` — ****MAY**** be present for a scoped Records projection root. When present in this version of the spec it ****MUST**** be `"records-primary-scope-root-v1"`.
+- `projectionScopes` — ****MUST**** be present when `projectionRootVersion` is present, and ****MUST NOT**** be present otherwise. It is a non-empty array of Records projection scope entries. Each entry ****MUST**** specify `protocol` and ****MAY**** specify either `protocolPath` or `contextId`, but not both. `protocolPath` is an exact match. `contextId` is a boundary-aware subtree match.
 - `prefix` — Required for `subtree` and `leaves` actions. ****MUST**** be a string containing only the characters `0` and `1`, representing a bit path in the SMT. ****MUST NOT**** exceed 256 characters in length.
+- `hashes` — Required for `diff` actions. It is a map from bit-prefix strings to lowercase hex subtree hashes supplied by the requester.
+- `depth` — Required for `diff` actions. It is the bit depth represented by the `hashes` map.
 - `permissionGrantIds` — ****MAY**** be present. Required when permission-grant authorization is used.
+
+A descriptor ****MUST NOT**** contain both `protocol` and `projectionRootVersion` or both `protocol` and `projectionScopes`. Legacy full/per-protocol sync and projected Records sync compare different tree definitions.
 
 ##### Actions
 
@@ -2424,6 +2432,35 @@ Response: `{ "status": { "code": 200 }, "hash": "<hex-hash>" }`
 
 Response: `{ "status": { "code": 200 }, "entries": ["bafy...", "bafy..."] }`
 
+**`diff`** — Compares client-provided subtree hashes at a fixed depth with the server tree and returns entries that exist only on the server plus prefixes where the client may have entries the server lacks.
+
+```json
+{
+  "descriptor": {
+    "interface": "Messages",
+    "method": "Sync",
+    "messageTimestamp": "2024-01-15T10:30:00.000000Z",
+    "action": "diff",
+    "hashes": {
+      "00": "<hex-hash>",
+      "01": "<hex-hash>"
+    },
+    "depth": 2
+  },
+  "authorization": { ... }
+}
+```
+
+Response: `{ "status": { "code": 200 }, "onlyRemote": [{ "messageCid": "bafy...", "message": { ... } }], "onlyLocal": ["00"] }`
+
+##### Projected Records Sync
+
+When `projectionRootVersion` is `"records-primary-scope-root-v1"`, the `root`, `subtree`, `leaves`, and `diff` actions operate over the [Scoped Records Projection Roots](#scoped-records-projection-roots) tree instead of the global or per-protocol State Index tree.
+
+Projected sync responses ****MUST**** contain only primary `Records` message CIDs selected by the requested `projectionScopes`. `ProtocolsConfigure` messages, permission records, key-delivery records, dependency records, and record data payload bytes are not part of the projected root unless another projection independently defines them as primary messages.
+
+For a single projected `MessagesSync` request, the DWN ****MUST**** compute all subtree hashes and leaf enumerations from one stable projection view. An implementation may satisfy this by using a store snapshot/high-watermark or by building an in-memory projection tree from one candidate CID enumeration for the request.
+
 ##### Wire Format
 
 Hashes in `MessagesSync` responses ****MUST**** be encoded as lowercase hexadecimal strings, zero-padded to exactly 64 characters (representing 32 bytes). For example: `"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"`.
@@ -2437,8 +2474,8 @@ The `entries` array in `leaves` responses contains `messageCid` strings in no gu
 | Status Code | Condition |
 |---|---|
 | `200` | Success |
-| `400` | Invalid message structure, unknown `action` value, or schema validation failure |
-| `401` | Authentication failure or authorization denied |
+| `400` | Invalid message structure, unknown `action` value, unsupported `projectionRootVersion`, incompatible `protocol`/projection fields, or schema validation failure |
+| `401` | Authentication failure or authorization denied, including a delegated projected sync scope not covered by the invoked grants |
 | `500` | Internal error (e.g., invalid prefix reaching the handler, state index failure) |
 
 If the `prefix` field contains characters other than `0`/`1`, or exceeds 256 characters, the DWN ****MUST**** reject the request.
@@ -2634,7 +2671,7 @@ Protocol configuration messages, permission records, key-delivery records, depen
 
 The projection root is the Sparse Merkle Tree root over the candidate primary CID set using the same hash, leaf, internal-node, default-hash, insertion-order independence, and delete-consistency rules defined for the State Index.
 
-This section defines the scoped Records projection-root algorithm. It does not by itself define additional `MessagesSync` descriptor fields or require a DWN to serve these roots over the `MessagesSync` wire interface.
+When served through `MessagesSync` with `projectionRootVersion: "records-primary-scope-root-v1"`, root, subtree, leaves, and diff responses ****MUST**** be computed over this projected tree. Legacy full/per-protocol `MessagesSync` roots remain the State Index roots described above.
 
 ##### Authorization
 
@@ -2642,7 +2679,14 @@ A non-tenant author using permission-grant authorization ****MUST**** include `p
 
 A per-protocol `MessagesSync` request is authorized when at least one invoked grant covers the requested protocol at protocol granularity. A full-tenant sync request, where the descriptor omits `protocol`, is only authorized for the [[ref:Tenant]] or at least one unscoped `Messages`/`Read` grant.
 
-A `protocolPath`-scoped or `contextId`-scoped `Messages`/`Read` grant does not authorize the per-protocol `MessagesSync` root, subtree, leaves, or diff actions defined here because those actions compare the whole per-protocol tree. Serving subtree sync requires explicit projection-root request and response semantics.
+A projected `MessagesSync` request with `projectionRootVersion` is authorized for the [[ref:Tenant]]. For a non-tenant author, every requested `projectionScopes` entry ****MUST**** be covered by at least one invoked active `Messages`/`Read` grant:
+
+- an unscoped `Messages`/`Read` grant covers every projection scope;
+- a protocol-scoped grant covers the same protocol and any narrower `protocolPath` or `contextId` projection scope under that protocol;
+- a `protocolPath`-scoped grant covers only the exact same `protocolPath` under the same protocol;
+- a `contextId`-scoped grant covers the same context or a child context under the same protocol using the boundary-aware context rule.
+
+A `protocolPath`-scoped or `contextId`-scoped `Messages`/`Read` grant does not authorize legacy per-protocol `MessagesSync` root, subtree, leaves, or diff actions because those actions compare the whole per-protocol tree. Such grants authorize `MessagesSync` only through the explicit projection-root fields described above.
 
 ## Permissions
 
