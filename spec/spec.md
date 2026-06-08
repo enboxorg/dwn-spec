@@ -2386,7 +2386,7 @@ The Sync interface enables different [[ref:Decentralized Web Nodes]] to communic
 - `depth` — Required for `diff` actions. It is the bit depth represented by the `hashes` map.
 - `permissionGrantIds` — ****MAY**** be present. Required when permission-grant authorization is used.
 
-A descriptor ****MUST NOT**** contain both `protocol` and `projectionRootVersion` or both `protocol` and `projectionScopes`. StateIndex full/per-protocol sync and projected Records sync compare different tree definitions.
+A descriptor ****MUST NOT**** contain both `protocol` and `projectionRootVersion` or both `protocol` and `projectionScopes`. State Index full/per-protocol sync and projected Records sync compare different tree definitions.
 
 ##### Actions
 
@@ -2467,20 +2467,32 @@ When `projectionRootVersion` is `"records-primary-scope-root-v1"`, the `root`, `
 
 Projected sync responses ****MUST**** contain only primary `Records` message CIDs selected by the requested `projectionScopes`. `ProtocolsConfigure` messages, permission records, key-delivery records, dependency records, and record data payload bytes are not part of the projected root unless another projection independently defines them as primary messages.
 
-For projected `diff` responses, the DWN ****MAY**** include a separate `dependencies` array. These entries are advisory hints, not members of the projected root and not an authorization shortcut. A dependency entry has:
+For a single projected `MessagesSync` request, the DWN ****MUST**** compute all subtree hashes and leaf enumerations from one stable projection view. An implementation may satisfy this by using a store snapshot/high-watermark or by building an in-memory projection tree from one candidate CID enumeration for the request.
 
-- `dependencyClass` — currently `"protocolsConfigure"`;
-- `messageCid` — the dependency message CID;
-- `message` — the dependency message, if returned inline;
-- `rootMessageCid` — the returned primary `onlyRemote` entry that requires the dependency.
+Projected `diff` responses ****MAY**** include a `dependencies` array. Dependency entries are advisory messages that can help the receiver apply `onlyRemote` primary entries. They are not part of the projected root and ****MUST NOT**** change `root`, `hash`, `entries`, `onlyRemote`, or `onlyLocal`.
 
-When `dependencyClass` is `"protocolsConfigure"`, the dependency ****MUST**** be a `ProtocolsConfigure` message in the referenced primary `RecordsWrite`'s temporal protocol-config closure. The closure starts with the primary record's `protocol` and expands recursively through `definition.uses` entries in already-included protocol configs whose `messageTimestamp` is less than or equal to the primary record's governing timestamp. A DWN ****SHOULD**** include the relevant `ProtocolsConfigure` history for every protocol in that closure so a receiver can evaluate temporal protocol governance using the config active at each record's creation timestamp. The client ****MUST**** verify that `rootMessageCid` references an accepted primary entry, that `messageCid` matches the dependency message CID when `message` is present, that the dependency is not newer than the primary, and that the dependency's `protocol` is in the re-derived protocol-config closure before applying it. A client ****MUST**** ignore dependency hints it cannot verify.
+Each dependency entry ****MUST**** include:
 
-Dependency hints do not prove completeness. A client can verify that a supplied config is signed and closure-related, and local `ProtocolsConfigure` processing preserves newest-wins when newer config history is already present. A client cannot prove from advisory hints alone that a remote did not withhold a newer protocol config. A future protocol version that requires Byzantine-style completeness for projected dependencies needs an independent config-history proof, current-config root, or equivalent integrity mechanism.
+- `messageCid` — the CID of the dependency message;
+- `message` — the dependency message;
+- `rootMessageCid` — the CID of the `onlyRemote` primary entry that requires the dependency;
+- `dependencyClass` — one of `"protocolsConfigure"` or `"recordsInitialWrite"`.
+
+For a `RecordsWrite` primary entry, the DWN ****MAY**** return `"protocolsConfigure"` dependencies for the governing protocol configuration closure of the primary record. The closure begins at the primary record's `protocol` and follows `definition.uses` recursively. For each protocol in the closure, the dependency is the newest `ProtocolsConfigure` message for that protocol whose `messageTimestamp` is less than or equal to the primary record's `messageTimestamp`.
+
+For a `RecordsDelete` primary entry, the DWN ****MAY**** return a `"recordsInitialWrite"` dependency containing the deleted record's initial `RecordsWrite` message. This dependency lets the receiver verify the delete's immutable protocol metadata and apply the tombstone without widening the projected root. The DWN ****MAY**** also return `"protocolsConfigure"` dependencies for the governing protocol configuration closure of that initial write, using the initial write's `messageTimestamp`.
+
+Dependency hints are untrusted. A receiver ****MUST**** verify a dependency before applying it:
+
+- The dependency's `messageCid` ****MUST**** equal the CID of `message`, and `rootMessageCid` ****MUST**** identify an `onlyRemote` primary entry in the same response.
+- A `"recordsInitialWrite"` dependency ****MUST**** be a valid, authenticated initial `RecordsWrite`; its `recordId` ****MUST**** equal the root `RecordsDelete` `recordId`; the delete classified through this initial write ****MUST**** match the requested projection scope; and the dependency entry ****MUST NOT**** carry record data payload bytes.
+- A `"protocolsConfigure"` dependency ****MUST**** be a valid, tenant-authored `ProtocolsConfigure` message; it ****MUST**** be no newer than the root `RecordsWrite`, or no newer than the verified initial write when the root is a `RecordsDelete`; and it ****MUST**** be in the governing protocol configuration closure for that root.
+
+Malformed, unauthenticated, unrelated, out-of-scope, or unknown-class dependency entries ****MUST**** be ignored or rejected before local application. Receivers ****MUST NOT**** widen the requested projection scope merely to satisfy a dependency hint.
+
+Dependency hints do not prove completeness. A client can verify that a supplied dependency is signed and closure-related, and local `ProtocolsConfigure` processing preserves newest-wins when newer config history is already present. A client cannot prove from advisory hints alone that a remote did not withhold a newer protocol config. A future protocol version that requires Byzantine-style completeness for projected dependencies needs an independent config-history proof, current-config root, or equivalent integrity mechanism.
 
 Dependency hints ****MUST NOT**** include permission records, key-delivery records, role records, out-of-scope records, or record data payload bytes unless a future dependency class explicitly defines that exposure rule.
-
-For a single projected `MessagesSync` request, the DWN ****MUST**** compute all subtree hashes and leaf enumerations from one stable projection view. An implementation may satisfy this by using a store snapshot/high-watermark or by building an in-memory projection tree from one candidate CID enumeration for the request.
 
 ##### Wire Format
 
@@ -2541,7 +2553,7 @@ Dependency failures are either transient or terminal:
 - **Transient** — the dependency is missing but may be fetched or applied later, such as a missing protocol definition, initial write, parent record, active permission grant, or key-delivery record that is allowed for the active scope. Implementations ****MAY**** retry transient failures through sync repair.
 - **Terminal** — the dependency is forbidden by the active grant or protocol scope, addressed to a different recipient, temporally invalid for the message, or otherwise not exposable under the active dependency policy. Implementations ****MUST**** fail closed for terminal failures, ****MUST NOT**** widen the active scope to satisfy them, and ****MUST NOT**** loop repair indefinitely for the same terminal primary.
 
-With the B1 protocol-root sync model, terminal primaries remain part of the compared State Index root because the root is defined over the protocol message CID set, not a deliverable subset. A node that encounters a terminal dependency failure in B1 ****MUST**** track the sync scope as terminal-incomplete or equivalent local state and ****MUST NOT**** report it as sync-healthy from root convergence alone.
+With State Index protocol-root sync, terminal primaries remain part of the compared State Index root because the root is defined over the protocol message CID set, not a deliverable subset. A node that encounters a terminal dependency failure ****MUST**** track the sync scope as terminal-incomplete or equivalent local state and ****MUST NOT**** report it as sync-healthy from root convergence alone.
 
 ::: note
 Implementations can satisfy these ordering requirements through topological sorting, multiple passes with retry, or any other strategy. Some messages may fail on first attempt due to missing dependencies and succeed on retry after dependencies have been applied.
@@ -2692,7 +2704,7 @@ Protocol configuration messages, permission records, key-delivery records, depen
 
 The projection root is the Sparse Merkle Tree root over the candidate primary CID set using the same hash, leaf, internal-node, default-hash, insertion-order independence, and delete-consistency rules defined for the State Index.
 
-When served through `MessagesSync` with `projectionRootVersion: "records-primary-scope-root-v1"`, root, subtree, leaves, and diff responses ****MUST**** be computed over this projected tree. StateIndex full/per-protocol `MessagesSync` roots use the State Index roots described above.
+When served through `MessagesSync` with `projectionRootVersion: "records-primary-scope-root-v1"`, root, subtree, leaves, and diff responses ****MUST**** be computed over this projected tree. State Index full/per-protocol `MessagesSync` roots remain the State Index roots described above.
 
 ##### Authorization
 
@@ -2707,7 +2719,7 @@ A projected `MessagesSync` request with `projectionRootVersion` is authorized fo
 - a `protocolPath`-scoped grant covers only the exact same `protocolPath` under the same protocol;
 - a `contextId`-scoped grant covers the same context or a child context under the same protocol using the boundary-aware context rule.
 
-A `protocolPath`-scoped or `contextId`-scoped `Messages`/`Read` grant does not authorize StateIndex per-protocol `MessagesSync` root, subtree, leaves, or diff actions because those actions compare the whole per-protocol tree. Such grants authorize `MessagesSync` only through the explicit projection-root fields described above.
+A `protocolPath`-scoped or `contextId`-scoped `Messages`/`Read` grant does not authorize State Index per-protocol `MessagesSync` root, subtree, leaves, or diff actions because those actions compare the whole per-protocol tree. Such grants authorize `MessagesSync` only through the explicit projection-root fields described above.
 
 ## Permissions
 
