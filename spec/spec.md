@@ -842,7 +842,13 @@ For `RecordsSubscribe` in snapshot mode (no cursor), the reply also includes `en
   "hash": "<hex-hash>",
   "entries": ["bafy...", "bafy..."],
   "onlyRemote": [{ "messageCid": "bafy...", "message": { ... } }],
-  "onlyLocal": ["0101"]
+  "onlyLocal": ["0101"],
+  "dependencies": [{
+    "dependencyClass": "protocolsConfigure",
+    "messageCid": "bafy...",
+    "message": { ... },
+    "rootMessageCid": "bafy..."
+  }]
 }
 ```
 - Which fields are present depends on the sync `action` (see [MessagesSync](#messagessync)).
@@ -2461,6 +2467,17 @@ When `projectionRootVersion` is `"records-primary-scope-root-v1"`, the `root`, `
 
 Projected sync responses ****MUST**** contain only primary `Records` message CIDs selected by the requested `projectionScopes`. `ProtocolsConfigure` messages, permission records, key-delivery records, dependency records, and record data payload bytes are not part of the projected root unless another projection independently defines them as primary messages.
 
+For projected `diff` responses, the DWN ****MAY**** include a separate `dependencies` array. These entries are advisory hints, not members of the projected root and not an authorization shortcut. A dependency entry has:
+
+- `dependencyClass` — currently `"protocolsConfigure"`;
+- `messageCid` — the dependency message CID;
+- `message` — the dependency message, if returned inline;
+- `rootMessageCid` — the returned primary `onlyRemote` entry that requires the dependency.
+
+When `dependencyClass` is `"protocolsConfigure"`, the dependency ****MUST**** be the `ProtocolsConfigure` message that governed the referenced primary `RecordsWrite`: the same `protocol`, with the greatest `messageTimestamp` less than or equal to the primary record's `messageTimestamp`. The client ****MUST**** verify that `rootMessageCid` references an accepted primary entry, that `messageCid` matches the dependency message CID when `message` is present, and that the dependency has the same `protocol` and is not newer than the primary before applying it. A client ****MUST**** ignore dependency hints it cannot verify.
+
+Dependency hints ****MUST NOT**** include permission records, key-delivery records, role records, out-of-scope records, or record data payload bytes unless a future dependency class explicitly defines that exposure rule.
+
 For a single projected `MessagesSync` request, the DWN ****MUST**** compute all subtree hashes and leaf enumerations from one stable projection view. An implementation may satisfy this by using a store snapshot/high-watermark or by building an in-memory projection tree from one candidate CID enumeration for the request.
 
 ##### Wire Format
@@ -2818,7 +2835,7 @@ Permission scopes define the bounds of what a grant authorizes. There are three 
 - `contextId` scopes the grant to a specific protocol context subtree. Permission grant matching treats a candidate context as in scope when it equals the scoped context ID or starts with the scoped context ID followed by `/`.
 - `protocolPath` scopes the grant to a specific type path within the protocol using exact equality.
 - `contextId` and `protocolPath` values ****MUST NOT**** exceed 600 characters.
-- Operation support is not identical for every scope shape. Direct `MessagesRead` supports protocol, exact `protocolPath`, and context subtree matching for Records messages, and same-protocol `ProtocolsConfigure` metadata reads for any of those scope shapes. `MessagesSync` and `MessagesSubscribe` authorization, as defined in this specification, supports unscoped and protocol-scoped grants only.
+- Operation support is not identical for every scope shape. Direct `MessagesRead` supports protocol, exact `protocolPath`, and context subtree matching for Records messages, and same-protocol `ProtocolsConfigure` metadata reads for any of those scope shapes. StateIndex `MessagesSync` roots support unscoped and protocol-scoped grants; projected `MessagesSync` roots support exact `protocolPath` and context subtree grants through `projectionRootVersion` and `projectionScopes`. `MessagesSubscribe` authorization, as defined in this specification, supports unscoped and protocol-scoped grants only.
 
 **Records Scope:**
 ```json
