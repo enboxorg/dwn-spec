@@ -2240,7 +2240,9 @@ A `Messages`/`Read` grant with `protocolPath` covers Records messages whose asso
 
 A `Messages`/`Read` grant with `contextId` covers Records messages whose associated Records metadata matches the grant protocol and whose `contextId` is in the grant context subtree. A candidate context is in scope when it equals the grant `contextId` or starts with the grant `contextId` followed by `/`.
 
-Narrow Messages grants (`protocolPath` or `contextId`) do not authorize bare `ProtocolsConfigure` messages or permission protocol records as primary `MessagesRead` targets. A `Messages`/`Read` grant scoped directly to the Permissions protocol does not grant blanket access to permission protocol records by their outer record protocol; permission protocol records are authorized through their embedded permission scope. Protocol configuration, permission records, key-delivery records, and other dependency messages require explicit dependency authorization rules when they are not independently covered as primary messages.
+Narrow Messages grants (`protocolPath` or `contextId`) also cover the `ProtocolsConfigure` message for the same `protocol`, because protocol configuration metadata is required to interpret and validate authorized records. They do not cover `ProtocolsConfigure` messages for other protocols, including protocols referenced through a composed protocol's `uses` map unless those protocols are independently authorized by another grant or operation-specific dependency rule.
+
+A `Messages`/`Read` grant scoped directly to the Permissions protocol does not grant blanket access to permission protocol records by their outer record protocol; permission protocol records are authorized through their embedded permission scope. Permission records, key-delivery records, and other dependency messages require explicit dependency authorization rules when they are not independently covered as primary messages.
 
 #### `MessagesSubscribe`
 
@@ -2378,7 +2380,7 @@ The Sync interface enables different [[ref:Decentralized Web Nodes]] to communic
 - `depth` — Required for `diff` actions. It is the bit depth represented by the `hashes` map.
 - `permissionGrantIds` — ****MAY**** be present. Required when permission-grant authorization is used.
 
-A descriptor ****MUST NOT**** contain both `protocol` and `projectionRootVersion` or both `protocol` and `projectionScopes`. Legacy full/per-protocol sync and projected Records sync compare different tree definitions.
+A descriptor ****MUST NOT**** contain both `protocol` and `projectionRootVersion` or both `protocol` and `projectionScopes`. StateIndex full/per-protocol sync and projected Records sync compare different tree definitions.
 
 ##### Actions
 
@@ -2671,7 +2673,7 @@ Protocol configuration messages, permission records, key-delivery records, depen
 
 The projection root is the Sparse Merkle Tree root over the candidate primary CID set using the same hash, leaf, internal-node, default-hash, insertion-order independence, and delete-consistency rules defined for the State Index.
 
-When served through `MessagesSync` with `projectionRootVersion: "records-primary-scope-root-v1"`, root, subtree, leaves, and diff responses ****MUST**** be computed over this projected tree. Legacy full/per-protocol `MessagesSync` roots remain the State Index roots described above.
+When served through `MessagesSync` with `projectionRootVersion: "records-primary-scope-root-v1"`, root, subtree, leaves, and diff responses ****MUST**** be computed over this projected tree. StateIndex full/per-protocol `MessagesSync` roots use the State Index roots described above.
 
 ##### Authorization
 
@@ -2686,7 +2688,7 @@ A projected `MessagesSync` request with `projectionRootVersion` is authorized fo
 - a `protocolPath`-scoped grant covers only the exact same `protocolPath` under the same protocol;
 - a `contextId`-scoped grant covers the same context or a child context under the same protocol using the boundary-aware context rule.
 
-A `protocolPath`-scoped or `contextId`-scoped `Messages`/`Read` grant does not authorize legacy per-protocol `MessagesSync` root, subtree, leaves, or diff actions because those actions compare the whole per-protocol tree. Such grants authorize `MessagesSync` only through the explicit projection-root fields described above.
+A `protocolPath`-scoped or `contextId`-scoped `Messages`/`Read` grant does not authorize StateIndex per-protocol `MessagesSync` root, subtree, leaves, or diff actions because those actions compare the whole per-protocol tree. Such grants authorize `MessagesSync` only through the explicit projection-root fields described above.
 
 ## Permissions
 
@@ -2816,7 +2818,7 @@ Permission scopes define the bounds of what a grant authorizes. There are three 
 - `contextId` scopes the grant to a specific protocol context subtree. Permission grant matching treats a candidate context as in scope when it equals the scoped context ID or starts with the scoped context ID followed by `/`.
 - `protocolPath` scopes the grant to a specific type path within the protocol using exact equality.
 - `contextId` and `protocolPath` values ****MUST NOT**** exceed 600 characters.
-- Operation support is not identical for every scope shape. Direct `MessagesRead` supports protocol, exact `protocolPath`, and context subtree matching for Records messages. `MessagesSync` and `MessagesSubscribe` authorization, as defined in this specification, supports unscoped and protocol-scoped grants only.
+- Operation support is not identical for every scope shape. Direct `MessagesRead` supports protocol, exact `protocolPath`, and context subtree matching for Records messages, and same-protocol `ProtocolsConfigure` metadata reads for any of those scope shapes. `MessagesSync` and `MessagesSubscribe` authorization, as defined in this specification, supports unscoped and protocol-scoped grants only.
 
 **Records Scope:**
 ```json
