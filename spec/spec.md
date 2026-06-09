@@ -842,7 +842,13 @@ For `RecordsSubscribe` in snapshot mode (no cursor), the reply also includes `en
   "hash": "<hex-hash>",
   "entries": ["bafy...", "bafy..."],
   "onlyRemote": [{ "messageCid": "bafy...", "message": { ... } }],
-  "onlyLocal": ["0101"]
+  "onlyLocal": ["0101"],
+  "dependencies": [{
+    "dependencyClass": "protocolsConfigure",
+    "messageCid": "bafy...",
+    "message": { ... },
+    "rootMessageCid": "bafy..."
+  }]
 }
 ```
 - Which fields are present depends on the sync `action` (see [MessagesSync](#messagessync)).
@@ -2240,7 +2246,9 @@ A `Messages`/`Read` grant with `protocolPath` covers Records messages whose asso
 
 A `Messages`/`Read` grant with `contextId` covers Records messages whose associated Records metadata matches the grant protocol and whose `contextId` is in the grant context subtree. A candidate context is in scope when it equals the grant `contextId` or starts with the grant `contextId` followed by `/`.
 
-Narrow Messages grants (`protocolPath` or `contextId`) do not authorize bare `ProtocolsConfigure` messages or permission protocol records as primary `MessagesRead` targets. A `Messages`/`Read` grant scoped directly to the Permissions protocol does not grant blanket access to permission protocol records by their outer record protocol; permission protocol records are authorized through their embedded permission scope. Protocol configuration, permission records, key-delivery records, and other dependency messages require explicit dependency authorization rules when they are not independently covered as primary messages.
+Narrow Messages grants (`protocolPath` or `contextId`) also cover the `ProtocolsConfigure` message for the same `protocol`, because protocol configuration metadata is required to interpret and validate authorized records. They do not cover `ProtocolsConfigure` messages for other protocols, including protocols referenced through a composed protocol's `uses` map unless those protocols are independently authorized by another grant or operation-specific dependency rule.
+
+A `Messages`/`Read` grant scoped directly to the Permissions protocol does not grant blanket access to permission protocol records by their outer record protocol; permission protocol records are authorized through their embedded permission scope. Permission records, key-delivery records, and other dependency messages require explicit dependency authorization rules when they are not independently covered as primary messages.
 
 #### `MessagesSubscribe`
 
@@ -2378,7 +2386,7 @@ The Sync interface enables different [[ref:Decentralized Web Nodes]] to communic
 - `depth` — Required for `diff` actions. It is the bit depth represented by the `hashes` map.
 - `permissionGrantIds` — ****MAY**** be present. Required when permission-grant authorization is used.
 
-A descriptor ****MUST NOT**** contain both `protocol` and `projectionRootVersion` or both `protocol` and `projectionScopes`. Legacy full/per-protocol sync and projected Records sync compare different tree definitions.
+A descriptor ****MUST NOT**** contain both `protocol` and `projectionRootVersion` or both `protocol` and `projectionScopes`. StateIndex full/per-protocol sync and projected Records sync compare different tree definitions.
 
 ##### Actions
 
@@ -2458,6 +2466,19 @@ Response: `{ "status": { "code": 200 }, "onlyRemote": [{ "messageCid": "bafy..."
 When `projectionRootVersion` is `"records-primary-scope-root-v1"`, the `root`, `subtree`, `leaves`, and `diff` actions operate over the [Scoped Records Projection Roots](#scoped-records-projection-roots) tree instead of the global or per-protocol State Index tree.
 
 Projected sync responses ****MUST**** contain only primary `Records` message CIDs selected by the requested `projectionScopes`. `ProtocolsConfigure` messages, permission records, key-delivery records, dependency records, and record data payload bytes are not part of the projected root unless another projection independently defines them as primary messages.
+
+For projected `diff` responses, the DWN ****MAY**** include a separate `dependencies` array. These entries are advisory hints, not members of the projected root and not an authorization shortcut. A dependency entry has:
+
+- `dependencyClass` — currently `"protocolsConfigure"`;
+- `messageCid` — the dependency message CID;
+- `message` — the dependency message, if returned inline;
+- `rootMessageCid` — the returned primary `onlyRemote` entry that requires the dependency.
+
+When `dependencyClass` is `"protocolsConfigure"`, the dependency ****MUST**** be a `ProtocolsConfigure` message in the referenced primary `RecordsWrite`'s temporal protocol-config closure. The closure starts with the primary record's `protocol` and expands recursively through `definition.uses` entries in already-included protocol configs whose `messageTimestamp` is less than or equal to the primary record's governing timestamp. A DWN ****SHOULD**** include the relevant `ProtocolsConfigure` history for every protocol in that closure so a receiver can evaluate temporal protocol governance using the config active at each record's creation timestamp. The client ****MUST**** verify that `rootMessageCid` references an accepted primary entry, that `messageCid` matches the dependency message CID when `message` is present, that the dependency is not newer than the primary, and that the dependency's `protocol` is in the re-derived protocol-config closure before applying it. A client ****MUST**** ignore dependency hints it cannot verify.
+
+Dependency hints do not prove completeness. A client can verify that a supplied config is signed and closure-related, and local `ProtocolsConfigure` processing preserves newest-wins when newer config history is already present. A client cannot prove from advisory hints alone that a remote did not withhold a newer protocol config. A future protocol version that requires Byzantine-style completeness for projected dependencies needs an independent config-history proof, current-config root, or equivalent integrity mechanism.
+
+Dependency hints ****MUST NOT**** include permission records, key-delivery records, role records, out-of-scope records, or record data payload bytes unless a future dependency class explicitly defines that exposure rule.
 
 For a single projected `MessagesSync` request, the DWN ****MUST**** compute all subtree hashes and leaf enumerations from one stable projection view. An implementation may satisfy this by using a store snapshot/high-watermark or by building an in-memory projection tree from one candidate CID enumeration for the request.
 
@@ -2671,7 +2692,7 @@ Protocol configuration messages, permission records, key-delivery records, depen
 
 The projection root is the Sparse Merkle Tree root over the candidate primary CID set using the same hash, leaf, internal-node, default-hash, insertion-order independence, and delete-consistency rules defined for the State Index.
 
-When served through `MessagesSync` with `projectionRootVersion: "records-primary-scope-root-v1"`, root, subtree, leaves, and diff responses ****MUST**** be computed over this projected tree. Legacy full/per-protocol `MessagesSync` roots remain the State Index roots described above.
+When served through `MessagesSync` with `projectionRootVersion: "records-primary-scope-root-v1"`, root, subtree, leaves, and diff responses ****MUST**** be computed over this projected tree. StateIndex full/per-protocol `MessagesSync` roots use the State Index roots described above.
 
 ##### Authorization
 
@@ -2686,7 +2707,7 @@ A projected `MessagesSync` request with `projectionRootVersion` is authorized fo
 - a `protocolPath`-scoped grant covers only the exact same `protocolPath` under the same protocol;
 - a `contextId`-scoped grant covers the same context or a child context under the same protocol using the boundary-aware context rule.
 
-A `protocolPath`-scoped or `contextId`-scoped `Messages`/`Read` grant does not authorize legacy per-protocol `MessagesSync` root, subtree, leaves, or diff actions because those actions compare the whole per-protocol tree. Such grants authorize `MessagesSync` only through the explicit projection-root fields described above.
+A `protocolPath`-scoped or `contextId`-scoped `Messages`/`Read` grant does not authorize StateIndex per-protocol `MessagesSync` root, subtree, leaves, or diff actions because those actions compare the whole per-protocol tree. Such grants authorize `MessagesSync` only through the explicit projection-root fields described above.
 
 ## Permissions
 
@@ -2816,7 +2837,7 @@ Permission scopes define the bounds of what a grant authorizes. There are three 
 - `contextId` scopes the grant to a specific protocol context subtree. Permission grant matching treats a candidate context as in scope when it equals the scoped context ID or starts with the scoped context ID followed by `/`.
 - `protocolPath` scopes the grant to a specific type path within the protocol using exact equality.
 - `contextId` and `protocolPath` values ****MUST NOT**** exceed 600 characters.
-- Operation support is not identical for every scope shape. Direct `MessagesRead` supports protocol, exact `protocolPath`, and context subtree matching for Records messages. `MessagesSync` and `MessagesSubscribe` authorization, as defined in this specification, supports unscoped and protocol-scoped grants only.
+- Operation support is not identical for every scope shape. Direct `MessagesRead` supports protocol, exact `protocolPath`, and context subtree matching for Records messages, and same-protocol `ProtocolsConfigure` metadata reads for any of those scope shapes. StateIndex `MessagesSync` roots support unscoped and protocol-scoped grants; projected `MessagesSync` roots support exact `protocolPath` and context subtree grants through `projectionRootVersion` and `projectionScopes`. `MessagesSubscribe` authorization, as defined in this specification, supports unscoped and protocol-scoped grants only.
 
 **Records Scope:**
 ```json
