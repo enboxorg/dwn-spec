@@ -722,6 +722,8 @@ For `RecordsWrite` messages, the signature payload ****MUST**** additionally con
 - An `attestationCid` property (if the message includes an attestation).
 - An `encryptionCid` property (if the message includes encryption).
 
+For encrypted `RecordsWrite` messages, the `encryptionCid` ****MUST**** be the stringified CID of the top-level `encryption` property. Each authorization signature that authenticates an accepted encrypted `RecordsWrite`, including an `ownerSignature` if present, ****MUST**** bind the final `encryption` property by carrying the matching `encryptionCid`. Implementations ****MUST**** reject an encrypted `RecordsWrite` if a required `encryptionCid` is absent or does not match the message's `encryption` property.
+
 #### Authorization Priority Cascade
 
 When processing a message, the implementation ****MUST**** evaluate authorization in the following priority order. The first matching condition grants authorization:
@@ -2748,7 +2750,9 @@ Each [[ref:Decentralized Web Node]] supports encryption at the individual messag
 1. **Content encryption**: Data is encrypted with a randomly generated Content Encryption Key (CEK) using an AEAD cipher that provides both confidentiality and integrity.
 2. **Key agreement and wrapping**: The CEK is encrypted to one or more recipients via Elliptic Curve Diffie-Hellman Ephemeral-Static (ECDH-ES) key agreement ([[spec:RFC7748]]) with AES Key Wrap ([[spec:RFC3394]]), using keys derived via HKDF ([[spec:RFC5869]]) from one of the [key derivation schemes](#key-derivation-schemes) defined below.
 
-Encrypted messages ****MUST**** include an `encryption` property on the `RecordsWrite` message. This property ****MUST**** conform to the JWE JSON Serialization defined in [[spec:RFC7516]] Section 7.2.
+Encrypted messages ****MUST**** include a top-level `encryption` property on the `RecordsWrite` message. This property ****MUST**** conform to the JWE JSON Serialization defined in [[spec:RFC7516]] Section 7.2, with the detached-ciphertext modification described below.
+
+Because `encryption` is outside the descriptor, every accepted encrypted `RecordsWrite` ****MUST**** bind the final `encryption` property through the `encryptionCid` in its authorization signature payload. Implementations ****MUST**** reject encrypted `RecordsWrite` messages that carry encryption metadata in the descriptor or that omit the required `encryptionCid` binding.
 
 To enable encryption within a protocol, developers ****MUST**** declare the `$encryption` property in the protocol's rule set (see [Protocol Definitions](#protocol-definitions)), or set `encryptionRequired: true` on a protocol type.
 
@@ -2770,7 +2774,7 @@ An implementation ****MUST**** be able to **decrypt** records encrypted with eit
 
 ### Encryption Property (JWE Structure) {#encryption-property}
 
-The `encryption` property on a `RecordsWrite` message ****MUST**** use the JWE General JSON Serialization ([[spec:RFC7516]] Section 7.2.1), with the following modification: the `ciphertext` field is ****omitted**** from the encryption property. The encrypted record data is stored in the DWN's data layer (referenced by `dataCid`) rather than inline in the JWE structure. This separation allows the DWN to store and transfer encrypted data using the same mechanisms as unencrypted data.
+The top-level `encryption` property on a `RecordsWrite` message ****MUST**** use the JWE General JSON Serialization ([[spec:RFC7516]] Section 7.2.1), with the following modification: the `ciphertext` field is ****omitted**** from the encryption property. The encrypted record data is stored in the DWN's data layer (referenced by `dataCid`) rather than inline in the JWE structure. This separation allows the DWN to store and transfer encrypted data using the same mechanisms as unencrypted data.
 
 The encryption property ****MUST**** be structured as follows:
 
@@ -2800,11 +2804,11 @@ The JWE Protected Header ****MUST**** be a base64url-encoded JSON object contain
 - `alg` — ****MUST**** be `"ECDH-ES+A256KW"`.
 - `enc` — ****MUST**** be `"A256GCM"` or `"XC20P"`.
 
-#### Top-Level Properties
+#### JWE Properties
 
 - `iv` — ****MUST**** be a `base64url` encoded string of the initialization vector for content encryption.
 - `tag` — ****MUST**** be a `base64url` encoded string of the authentication tag produced by the AEAD cipher.
-- `recipients` — ****MUST**** be an array of recipient objects, one per recipient or derivation path.
+- `recipients` — ****MUST**** be an array of JWE recipient objects. In DWN protocol usage these entries are key-encryption entries: each entry describes how to unwrap the record's CEK using a derived key. They are not equivalent to the `RecordsWrite.descriptor.recipient` field and are not the protocol authorization set.
 
 ::: note
 The encrypted record data (ciphertext) is stored in the DWN's data layer and referenced by the `dataCid` in the `RecordsWrite` descriptor, not in the `encryption` property. This differs from standard JWE General JSON Serialization, which includes `ciphertext` as a top-level field.
