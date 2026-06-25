@@ -722,7 +722,7 @@ For `RecordsWrite` messages, the signature payload ****MUST**** additionally con
 - An `attestationCid` property (if the message includes an attestation).
 - An `encryptionCid` property (if the message includes encryption).
 
-For encrypted `RecordsWrite` messages, the `encryptionCid` ****MUST**** be the stringified CID of the top-level `encryption` property. Each authorization signature that authenticates an accepted encrypted `RecordsWrite`, including an `ownerSignature` if present, ****MUST**** bind the final `encryption` property by carrying the matching `encryptionCid`. Implementations ****MUST**** reject an encrypted `RecordsWrite` if a required `encryptionCid` is absent or does not match the message's `encryption` property.
+For encrypted `RecordsWrite` messages, the `encryptionCid` ****MUST**** be the stringified CID of the DAG-CBOR encoded top-level `encryption` property. The author signature and, if present, the `ownerSignature` ****MUST**** carry the matching `encryptionCid`. Implementations ****MUST**** reject an encrypted `RecordsWrite` if a required `encryptionCid` is absent or does not match the message's `encryption` property.
 
 #### Authorization Priority Cascade
 
