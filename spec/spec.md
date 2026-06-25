@@ -676,11 +676,7 @@ The `authorization` property, when present, ****MUST**** be an object composed a
     },
     "ownerSignature": { ... },
     "authorDelegatedGrant": { ... },
-    "ownerDelegatedGrant": { ... },
-    "authorKeyDeliveryPublicKey": {
-      "rootKeyId": "did:example:bob#enc-1",
-      "publicKeyJwk": { "kty": "OKP", "crv": "X25519", "x": "..." }
-    }
+    "ownerDelegatedGrant": { ... }
   }
 }
 ```
@@ -689,9 +685,6 @@ The `authorization` property, when present, ****MUST**** be an object composed a
 - The object ****MAY**** contain an `ownerSignature` property. If present, its value ****MUST**** be a General JWS signed by the DWN [[ref:Tenant]]. This is used when the owner co-signs a record for retention in their DWN (e.g., storing a record authored by another DID).
 - The object ****MAY**** contain an `authorDelegatedGrant` property. If present, its value ****MUST**** be a complete `RecordsWrite` message representing the [[ref:Delegated Grant]] being invoked. When present, the [[ref:Author]] is extracted from the grantor of the delegated grant, not from the direct signer.
 - The object ****MAY**** contain an `ownerDelegatedGrant` property. If present, its value ****MUST**** be a complete `RecordsWrite` message representing a delegated grant for owner-level operations.
-- The object ****MUST**** contain an `authorKeyDeliveryPublicKey` property on `RecordsWrite` messages when **both** of the following conditions are true: (a) the write is **cross-DWN** (the author is writing to a DWN they do not own), and (b) the protocol context is **multi-party** (the root protocol path's subtree contains `$role` record types or relational `$actions` rules that grant other DIDs read access). Its value ****MUST**** be an object containing:
-  - `rootKeyId` — the fully qualified verification method ID of the author's root encryption key (e.g., `did:example:bob#enc`).
-  - `publicKeyJwk` — the author's public key derived via the [Protocol Path Scheme](#protocol-path-scheme) for the key-delivery protocol's `contextKey` path. This enables the DWN owner to encrypt the context decryption key back to the author without resolving the author's DID Document or querying the author's DWN.
 
 #### JWS Signature Structure
 
@@ -1413,7 +1406,6 @@ Given a protocol with structure `thread > reply > reaction`:
 
 Context IDs serve several purposes:
 - **Protocol authorization scoping**: Permission grants can be scoped to a specific `contextId`, granting access to all records within that context subtree.
-- **Encryption key derivation**: The `protocolContext` key derivation scheme uses the root context ID to derive encryption keys.
 - **Hierarchical queries**: Records within a protocol context can be queried by their `contextId`.
 
 #### Retained Record Processing
@@ -1520,7 +1512,7 @@ When processing a `ProtocolsConfigure` message, a conforming implementation ****
 3. **Version tracking**: All `ProtocolsConfigure` messages for the same `protocol` URI ****MUST**** be stored, not just the newest. The implementation ****MUST**** track which version is the latest via an `isLatestBaseState` flag (or equivalent). This is required for **temporal protocol governance**: records created under an older protocol version continue to be governed by that version's rules. When evaluating protocol authorization, the implementation ****MUST**** use the protocol definition that was active at the time the governed record was created (`messageTimestamp` of the governing `ProtocolsConfigure` ****MUST**** be less than or equal to the `messageTimestamp` of the record being authorized).
 4. **Conflict resolution**: If a configuration already exists for the same `protocol` URI with the same `messageTimestamp`, the message with the lexicographically greater CID wins.
 5. Perform any indexing, setup, or optimization processes required to enforce the protocol rules.
-6. If the protocol definition contains `$encryption` directives, derive and inject the encryption keys at install time.
+6. Validate encryption configuration: each path whose type has `encryptionRequired: true` ****MUST**** have a `$encryption` directive.
 7. Store the configuration.
 8. **Config-validity reconciliation**: After storing a `ProtocolsConfigure`, the implementation ****MUST**** re-evaluate stored initial `RecordsWrite` messages for that protocol against the governing protocol definition now known for each record's initial `messageTimestamp`. A record whose initial write remains valid under an older governing protocol definition ****MUST NOT**** be removed merely because a later protocol definition is stricter. A record whose now-known governing definition clearly does not permit its initial write ****MUST**** be removed from the local active record set. This reconciliation is limited to config-owned checks such as type/schema/dataFormat/encryption, size, tags, squash eligibility, role-recipient shape, and static create-action allowance. It ****MUST NOT**** re-run live grant, role, delegate, parent, or record-limit authorization; if validity depends on a missing dependency record, the stored record ****MUST**** be preserved. Descendant records ****MUST**** be evaluated independently rather than cascade-purged. The implementation ****MUST NOT**** synthesize a `RecordsDelete` tombstone unless it can produce a valid authorization for that delete; local purge/repair is acceptable. Stateful admission constraints such as `$recordLimit` are enforced when processing inbound `RecordsWrite` messages and need not be replayed during config-validity reconciliation.
 
@@ -1607,6 +1599,7 @@ Protocol Definition objects are declarative rule sets that specify the types, hi
 - `uses` — ****MAY**** be present. An object mapping alias strings to protocol URIs for [cross-protocol composition](#cross-protocol-composition). If present, it ****MUST**** have at least one entry. Alias keys ****MUST**** match the pattern `^[a-zA-Z][a-zA-Z0-9_-]*$`. Values ****MUST**** be valid, normalized protocol URIs. A protocol ****MUST NOT**** reference itself via `uses`.
 - `types` — ****MUST**** be an object defining the record types in the protocol. Each key is a type name, and each value is a [Protocol Type](#protocol-types) object.
 - `structure` — ****MUST**** be an object defining the hierarchical structure and rules. Each key ****MUST**** match a type name from `types` (unless it has a `$ref` directive — see [Cross-Protocol Composition](#cross-protocol-composition)), and each value is a [Protocol Rule Set](#protocol-rule-sets).
+- `$encryption` — ****MAY**** be present. Protocol-scoped encryption configuration for the derivation path `["protocolPath", "<protocol-uri>"]`. This enables protocol-scoped key delivery. The configuring DID derives and retains the corresponding private key locally.
 
 ##### Protocol Types
 
@@ -1666,6 +1659,7 @@ Each rule set object in the `structure` ****MAY**** contain the following direct
 - `$encryption` — Encryption configuration for the [Protocol Path derivation scheme](#protocol-path-scheme):
   - `rootKeyId` — The fully qualified key ID of the root X25519 encryption key.
   - `publicKeyJwk` — The derived X25519 public key as per [[spec:RFC7517]]. ****MUST**** have `crv` set to `X25519`.
+  - The configuring DID derives and retains the corresponding private key locally.
 - `$immutable` — When `true`, records at this protocol path cannot be updated after the [[ref:Initial Write]]. A `RecordsWrite` that is an update (Entry ID ≠ Record ID) to a record at an `$immutable` path ****MUST**** be rejected with status `400`. Deletion is still permitted (records can be tombstoned via `RecordsDelete`). This directive is useful for append-only log patterns where each record is a distinct, unmodifiable contribution.
 - `$recordLimit` — Constrains the number of records that may exist at this protocol path within a given parent context. The value ****MUST**** be an object with the following properties:
   - `max` — ****MUST**** be a positive integer. The maximum number of live (non-deleted) records permitted at this path within the same parent context.
@@ -1899,7 +1893,7 @@ Before a participant's DWN can accept delivered records for a protocol context, 
 
 1. The **root record** of the protocol context (the record whose `contextId` equals its `recordId`).
 2. The participant's **role record** (a record at a `$role: true` path with the participant as `recipient`).
-3. Any **context encryption keys** required for decryption (see [Key Delivery Protocol](#key-delivery-protocol)).
+3. Any delivered protocol or path keys required for decryption (see [Key Delivery Protocol](#key-delivery-protocol)).
 
 When a new role record is written (a participant is added to a context), the DWN server ****SHOULD**** deliver the context establishment records to the new participant's DWN endpoints, regardless of the `$delivery` strategy declared on other paths. This bootstraps the context so that subsequent record delivery can be authorized by the receiving DWN.
 
@@ -2047,6 +2041,17 @@ The following JSON Schemas define the DWN Protocol Language. These schemas are t
         "^[a-zA-Z][a-zA-Z0-9_-]*$": { "type": "string" }
       },
       "additionalProperties": false
+    },
+    "$encryption": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["rootKeyId", "publicKeyJwk"],
+      "properties": {
+        "rootKeyId": { "type": "string" },
+        "publicKeyJwk": {
+          "$ref": "https://enbox.org/dwn/json-schemas/public-jwk.json"
+        }
+      }
     },
     "types": {
       "type": "object",
@@ -2779,7 +2784,7 @@ Encrypted messages ****MUST**** include a top-level `encryption` property on the
 
 Because `encryption` is outside the descriptor, every accepted encrypted `RecordsWrite` ****MUST**** bind the final `encryption` property through the `encryptionCid` in its authorization signature payload. Implementations ****MUST**** reject encrypted `RecordsWrite` messages that carry encryption metadata in the descriptor or that omit the required `encryptionCid` binding.
 
-To enable encryption within a protocol, developers ****MUST**** declare the `$encryption` property in the protocol's rule set (see [Protocol Definitions](#protocol-definitions)), or set `encryptionRequired: true` on a protocol type.
+An encrypted application protocol path is declared by setting `encryptionRequired: true` on the type and `$encryption` on the corresponding rule set.
 
 ### Required v1 Algorithms
 
@@ -2818,37 +2823,38 @@ The encryption property ****MUST**** be structured as follows:
 
 - `algorithm` — ****MUST**** be `"A256CTR"`.
 - `initializationVector` — ****MUST**** be a `base64url` encoded 16-byte value used as the AES-CTR initial counter block.
-- `keyEncryption` — ****MUST**** be a non-empty array of key-encryption entries. Each entry describes how to unwrap the record's CEK using a derived key. These entries are not equivalent to the `RecordsWrite.descriptor.recipient` field and are not the protocol authorization set.
+- `keyEncryption` — ****MUST**** be a non-empty array of key-encryption entries. Each entry describes how to unwrap the record's CEK using a derived key.
 
 #### Key Encryption Entries
 
 Each entry in the `keyEncryption` array has the following properties:
 
 - `algorithm` — ****MUST**** be `"X25519-HKDF-SHA256+A256KW"`.
-- `rootKeyId` — The fully qualified key ID of the root X25519 key used in key derivation (e.g., `did:example:alice#key-1`).
-- `derivationScheme` — ****MUST**** be one of the [key derivation schemes](#key-derivation-schemes): `"protocolPath"` or `"protocolContext"`.
+- `rootKeyId` — The fully qualified key ID of the root X25519 key used in key derivation (e.g., `did:example:alice#key-1`). This value ****MUST**** match the `rootKeyId` in the selected `$encryption` declaration.
+- `derivationScheme` — ****MUST**** be `"protocolPath"`.
 - `ephemeralPublicKey` — The ephemeral public key in JWK format ([[spec:RFC7517]]) used for X25519 key agreement. ****MUST**** use curve `X25519`.
-- `derivedPublicKey` — The derived public key in JWK format. This property ****MUST**** be present when `derivationScheme` is `"protocolContext"` and ****SHOULD NOT**** be present when `derivationScheme` is `"protocolPath"`.
 - `encryptedKey` — ****MUST**** be a `base64url` encoded string of the wrapped CEK.
 
 ### Encryption Process
 
-To encrypt a record, an implementation ****MUST**** proceed as follows:
+To encrypt an application protocol record, an implementation ****MUST**** proceed as follows. Key-delivery records use the target-key selection rules in [Key Distribution](#key-distribution).
 
 1. Generate a random 256-bit CEK.
 2. Generate a random 16-byte `initializationVector`.
 3. Encrypt the record data with AES-256-CTR using the CEK, the `initializationVector` as the initial counter block, and a 128-bit counter field. The resulting ciphertext is the record data stored in the DWN data layer. The `descriptor.dataCid` and `descriptor.dataSize` are computed over the ciphertext.
-4. For each `keyEncryption` entry:
-   a. Derive the target X25519 public key from its root key using the appropriate [key derivation scheme](#key-derivation-schemes) and HKDF ([[spec:RFC5869]]).
-   b. Generate an ephemeral X25519 key pair.
-   c. Compute the shared secret: `Z = X25519(ephemeral_private, target_public)`.
-   d. Derive a Key Encryption Key (KEK) from `Z` using HKDF-SHA-256 with `salt` set to the empty byte string, `info` set to the UTF-8 bytes of `DWN-X25519-HKDF-SHA256+A256KW`, and `L = 32`.
-   e. Wrap the CEK with the KEK using AES-256 Key Wrap ([[spec:RFC3394]]).
-   f. Store the ephemeral public key and wrapped CEK in the key-encryption entry.
+4. Select the `$encryption` declaration for the record's exact `descriptor.protocolPath` from the `ProtocolsConfigure` message governing the record.
+5. Use the selected `$encryption.publicKeyJwk` as the target X25519 public key and set the key-encryption entry's `rootKeyId` to the selected `$encryption.rootKeyId`.
+6. Generate an ephemeral X25519 key pair.
+7. Compute the shared secret: `Z = X25519(ephemeral_private, target_public)`.
+8. Derive a Key Encryption Key (KEK) from `Z` using HKDF-SHA-256 with `salt` set to the empty byte string, `info` set to the UTF-8 bytes of `DWN-X25519-HKDF-SHA256+A256KW`, and `L = 32`.
+9. Wrap the CEK with the KEK using AES-256 Key Wrap ([[spec:RFC3394]]).
+10. Store the ephemeral public key and wrapped CEK in the key-encryption entry.
 
 ### Key Derivation Schemes {#key-derivation-schemes}
 
-All key derivation uses HKDF ([[spec:RFC5869]]) with SHA-256 on X25519 keys. The root key ****MUST**** be an X25519 key identified in the DID document. There are two derivation schemes, each optimized for a different usage pattern.
+Key derivation is performed by the holder of the relevant private key. Writers ****MUST**** use public keys declared in `ProtocolsConfigure` messages.
+
+All private key derivation uses HKDF ([[spec:RFC5869]]) with SHA-256 on X25519 keys. The root key ****MUST**** be an X25519 key identified in the DID document. The v1 derivation scheme is `protocolPath`.
 
 HKDF is applied iteratively for each segment in the derivation path:
 
@@ -2863,13 +2869,13 @@ for each segment in derivation_path:
     )
 ```
 
-The resulting 32-byte value is the derived private key. The corresponding public key is computed as `X25519_public(derived_private_key)`.
+The resulting 32-byte value is the derived private key. The corresponding public key is computed as `X25519_public(derived_private_key)` and is the value published in `$encryption.publicKeyJwk`.
 
 #### Protocol Path Scheme (`protocolPath`)
 
-Derives keys based on the protocol URI and type hierarchy path. Enables the DWN owner to specify public keys at each level of the protocol path hierarchy.
+Derives keys based on the protocol URI and type hierarchy path. During protocol configuration, the configuring DID privately derives the key for each encrypted protocol path and injects the corresponding public key into that path's `$encryption` directive.
 
-Due to the hierarchical nature of the keys, a private key at a given protocol path level can decrypt all records at descending levels.
+A protocol-scoped private key can derive every encrypted path key in that protocol. A path-scoped private key can derive descendant path keys. A writer encrypting to a protocol path uses the public key declared for that exact path.
 
 Derivation path:
 ```json
@@ -2878,28 +2884,10 @@ Derivation path:
 
 Example: `["protocolPath", "https://example.com/protocol/social", "thread", "reply"]`
 
-#### Protocol Context Scheme (`protocolContext`)
-
-Derives a key per protocol context (conversation/thread). The DWN owner derives the context key, and participants receive it via the [Key Delivery Protocol](#key-delivery-protocol).
-
-Derivation path:
-```json
-["protocolContext", "<root-context-id>"]
-```
-
-Example: `["protocolContext", "bafy...abc123"]`
-
-### DerivedPrivateJwk
-
-The `DerivedPrivateJwk` structure tracks the key derivation chain, enabling clients to derive the correct private key for decryption:
+The protocol-scoped derivation path omits type hierarchy segments:
 
 ```json
-{
-  "rootKeyId": "did:example:alice#key-1",
-  "derivationScheme": "protocolPath",
-  "derivationPath": ["protocolPath", "https://...", "thread", "reply"],
-  "derivedPrivateKey": { "kty": "OKP", "crv": "X25519", "x": "<base64url>", "d": "<base64url>" }
-}
+["protocolPath", "<protocol-uri>"]
 ```
 
 ### Decryption Process
@@ -2908,15 +2896,23 @@ To decrypt a record, an implementation ****MUST****:
 
 1. Verify that `encryption.algorithm` is `"A256CTR"`.
 2. Find a `keyEncryption` entry whose `rootKeyId` and `derivationScheme` match a key available to the decryptor.
-3. Derive the matching private key using the selected [key derivation scheme](#key-derivation-schemes) and HKDF.
+3. Select or derive the matching protocol-path private key for the record's `descriptor.protocol` and `descriptor.protocolPath` from available protocol-scoped or path-scoped private key material.
 4. Compute the X25519 shared secret using the derived private key and the `ephemeralPublicKey` from the key-encryption entry.
 5. Derive the KEK with the same HKDF-SHA-256 parameters used during encryption and unwrap the CEK from `encryptedKey` using AES-256 Key Unwrap.
 6. Retrieve the ciphertext from the DWN data layer and verify it against `descriptor.dataCid` and `descriptor.dataSize`.
 7. Decrypt the ciphertext using AES-256-CTR with the unwrapped CEK and `initializationVector`.
 
+### Multi-Party Path Encryption
+
+A multi-party encrypted record is encrypted to the protocol/path key selected for that record's scope. Participants receive the corresponding private key material through the [Key Delivery Protocol](#key-delivery-protocol).
+
+Protocol authorization is evaluated through the record's protocol rules and any invoked permission grants. The `keyEncryption` array identifies CEK unwrap options for the selected scope key.
+
+Permission grants and delivered key material are separate. A grant authorizes operations; delivered key material enables decryption for the granted protocol or path scope.
+
 ### Key Delivery Protocol {#key-delivery-protocol}
 
-In multi-party protocol contexts (e.g., group conversations), records are encrypted using the [Protocol Context Scheme](#protocol-context-scheme). Since only the DWN owner can derive the context private key from their root key, other participants need a mechanism to receive it. The **key delivery protocol** provides this mechanism.
+The key delivery protocol distributes protocol-scoped or path-scoped private key material to participants.
 
 #### Protocol Definition
 
@@ -2927,58 +2923,39 @@ The key delivery protocol is a private DWN protocol with the following definitio
   "protocol": "https://enbox.org/protocols/key-delivery",
   "published": false,
   "types": {
-    "contextKey": {
+    "pathKey": {
       "dataFormats": ["application/json"]
     }
   },
   "structure": {
-    "contextKey": {
+    "pathKey": {
       "$actions": [
-        { "who": "recipient", "of": "contextKey", "can": ["read"] }
+        { "who": "recipient", "of": "pathKey", "can": ["read"] }
       ],
       "$tags": {
-        "$requiredTags": ["protocol", "contextId"],
+        "$requiredTags": ["protocol"],
         "$allowUndefinedTags": false,
         "protocol": { "type": "string" },
-        "contextId": { "type": "string" }
+        "protocolPath": { "type": "string" }
       }
     }
   }
 }
 ```
 
-The protocol defines a single record type (`contextKey`) whose data is a JSON-serialized `DerivedPrivateJwk`. Only the `recipient` of a `contextKey` record can read it.
+A `pathKey` record's data ****MUST**** be encrypted private key material for the source protocol identified by its tags. `tags.protocolPath` identifies a path-scoped key. Omit `tags.protocolPath` for protocol-scoped key delivery.
 
-#### Context Key Distribution
+#### Key Distribution
 
-When the DWN owner detects a new participant in a multi-party context (e.g., a new role assignment or a record from an external author), the implementation ****MUST****:
+When a participant needs access to encrypted records for a protocol or path scope, the implementation ****MUST****:
 
-1. Derive the context private key from the owner's root X25519 key using the [Protocol Context Scheme](#protocol-context-scheme).
-2. Serialize the derived key as a `DerivedPrivateJwk` JSON payload.
-3. Write a `contextKey` record to the owner's DWN with:
-   - `recipient` set to the participant's DID.
-   - `tags.protocol` set to the source protocol URI.
-   - `tags.contextId` set to the root context ID.
-   - The record data encrypted using the [Protocol Path Scheme](#protocol-path-scheme) for the key-delivery protocol (****NOT**** the Protocol Context Scheme, which would create a circular dependency).
-4. The record ****SHOULD**** be eagerly sent to the owner's remote DWN for immediate availability.
+1. Select the protocol-scoped or path-scoped private key material to deliver.
+2. Resolve the recipient's installed `ProtocolsConfigure` for `tags.protocol`.
+3. Select the recipient's top-level protocol `$encryption.publicKeyJwk` when delivering protocol-scoped key material, or the recipient's path `$encryption.publicKeyJwk` when delivering path-scoped key material.
+4. Write a `pathKey` record with `recipient` set to the participant DID and tags identifying the source protocol and optional protocol path.
+5. Encrypt the `pathKey` record data to the recipient's selected application-protocol public key.
 
-#### `authorKeyDeliveryPublicKey`
-
-When an external author writes an encrypted record to another DID's DWN in a multi-party context, the author ****SHOULD**** include an `authorKeyDeliveryPublicKey` in the `RecordsWrite` authorization. This allows the DWN owner to encrypt the context key back to the author without querying the author's DWN.
-
-The `authorKeyDeliveryPublicKey` ****MUST**** be an object containing:
-
-- `rootKeyId` — The fully qualified key ID of the author's root X25519 encryption key.
-- `publicKeyJwk` — The author's X25519 public key derived via the Protocol Path Scheme for the key-delivery protocol's `contextKey` path: `["protocolPath", "https://enbox.org/protocols/key-delivery", "contextKey"]`.
-
-#### Participant Decryption Flow
-
-When a participant needs to decrypt a record encrypted with the Protocol Context Scheme:
-
-1. Query the context owner's DWN for `contextKey` records matching the source protocol and context ID.
-2. Decrypt the `contextKey` record using the participant's own Protocol Path key for the key-delivery protocol.
-3. Parse the `DerivedPrivateJwk` payload to obtain the context private key.
-4. Use the context private key to derive the leaf key and decrypt the application record's DWN encryption envelope.
+Delegate access to delivered key material is provisioned separately from the permission grant.
 
 ## Normative References
 

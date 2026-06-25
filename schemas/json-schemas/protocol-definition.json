@@ -11,6 +11,22 @@
     "protocol": {
       "type": "string"
     },
+    "$encryption": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "rootKeyId",
+        "publicKeyJwk"
+      ],
+      "properties": {
+        "rootKeyId": {
+          "type": "string"
+        },
+        "publicKeyJwk": {
+          "$ref": "https://identity.foundation/dwn/json-schemas/public-jwk.json"
+        }
+      }
+    },
     "types": {
       "type": "object",
       "patternProperties": {

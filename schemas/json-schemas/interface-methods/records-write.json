@@ -52,14 +52,10 @@
               "derivationScheme": {
                 "type": "string",
                 "enum": [
-                  "protocolPath",
-                  "protocolContext"
+                  "protocolPath"
                 ]
               },
               "ephemeralPublicKey": {
-                "$ref": "https://identity.foundation/dwn/json-schemas/public-jwk.json"
-              },
-              "derivedPublicKey": {
                 "$ref": "https://identity.foundation/dwn/json-schemas/public-jwk.json"
               },
               "encryptedKey": {
@@ -73,22 +69,6 @@
               "derivationScheme",
               "ephemeralPublicKey",
               "encryptedKey"
-            ],
-            "allOf": [
-              {
-                "if": {
-                  "properties": {
-                    "derivationScheme": {
-                      "const": "protocolContext"
-                    }
-                  }
-                },
-                "then": {
-                  "required": [
-                    "derivedPublicKey"
-                  ]
-                }
-              }
             ]
           }
         }
