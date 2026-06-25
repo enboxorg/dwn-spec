@@ -2750,7 +2750,7 @@ Each [[ref:Decentralized Web Node]] supports encryption at the individual `Recor
 1. **Content encryption**: Record data is encrypted with a randomly generated Content Encryption Key (CEK) using AES-256 in Counter mode (`A256CTR`) ([[spec:NIST-SP-800-38A]]).
 2. **Key encryption**: The CEK is encrypted to one or more derived encryption keys using X25519 key agreement ([[spec:RFC7748]]), HKDF-SHA-256 ([[spec:RFC5869]]), and AES-256 Key Wrap ([[spec:RFC3394]]).
 
-Encrypted messages ****MUST**** include a top-level `encryption` property on the `RecordsWrite` message. This property is a DWN encryption envelope whose ciphertext is detached: encrypted record data is stored in the DWN data layer and referenced by `descriptor.dataCid`.
+Encrypted messages ****MUST**** include a top-level `encryption` property on the `RecordsWrite` message. The envelope does not contain record ciphertext; encrypted record data is stored in the DWN data layer and referenced by `descriptor.dataCid`.
 
 Because `encryption` is outside the descriptor, every accepted encrypted `RecordsWrite` ****MUST**** bind the final `encryption` property through the `encryptionCid` in its authorization signature payload. Implementations ****MUST**** reject encrypted `RecordsWrite` messages that carry encryption metadata in the descriptor or that omit the required `encryptionCid` binding.
 
@@ -2770,8 +2770,6 @@ A conforming implementation ****MUST**** support the following v1 algorithms:
 Before exposing decrypted plaintext from an encrypted record, implementations ****MUST**** verify that the ciphertext bytes match the signed `dataCid` and `dataSize`.
 
 ### Encryption Property {#encryption-property}
-
-The top-level `encryption` property on a `RecordsWrite` message ****MUST**** use the DWN encryption envelope. The envelope does not contain record ciphertext. The encrypted record data is stored in the DWN data layer and referenced by `descriptor.dataCid`.
 
 The encryption property ****MUST**** be structured as follows:
 
@@ -2797,13 +2795,9 @@ The encryption property ****MUST**** be structured as follows:
 - `initializationVector` — ****MUST**** be a `base64url` encoded 16-byte value used as the AES-CTR initial counter block.
 - `keyEncryption` — ****MUST**** be a non-empty array of key-encryption entries. Each entry describes how to unwrap the record's CEK using a derived key. These entries are not equivalent to the `RecordsWrite.descriptor.recipient` field and are not the protocol authorization set.
 
-::: note
-The encrypted record data is stored in the DWN data layer and referenced by the `dataCid` in the `RecordsWrite` descriptor, not in the `encryption` property.
-:::
-
 #### Key Encryption Entries
 
-Each entry in the `keyEncryption` array ****MUST**** contain:
+Each entry in the `keyEncryption` array has the following properties:
 
 - `algorithm` — ****MUST**** be `"X25519-HKDF-SHA256+A256KW"`.
 - `rootKeyId` — The fully qualified key ID of the root X25519 key used in key derivation (e.g., `did:example:alice#key-1`).
@@ -2960,12 +2954,6 @@ When a participant needs to decrypt a record encrypted with the Protocol Context
 2. Decrypt the `contextKey` record using the participant's own Protocol Path key for the key-delivery protocol.
 3. Parse the `DerivedPrivateJwk` payload to obtain the context private key.
 4. Use the context private key to derive the leaf key and decrypt the application record's DWN encryption envelope.
-
-### Future Work: Algorithm Negotiation
-
-::: note
-This version of the specification defines one mandatory content encryption algorithm (`A256CTR`) and one mandatory key-encryption algorithm (`X25519-HKDF-SHA256+A256KW`). Future versions may introduce additional `keyEncryption[].algorithm` values and protocol-level algorithm policy. Those algorithms are outside the scope of this version.
-:::
 
 ## Normative References
 
