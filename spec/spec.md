@@ -203,7 +203,7 @@ Decentralized Web Nodes are comprised of the following architectural layers:
 | **Transport** | HTTP and WebSocket endpoints for message delivery |
 | **Identity** | DID resolution (`did:dht`, `did:jwk`, `did:key`, `did:web`) |
 | **Signing** | JOSE (JWS with Ed25519, secp256k1, secp256r1) |
-| **Encryption** | JWE (ECDH-ES+A256KW with X25519, AES-256-GCM / XChaCha20-Poly1305), HKDF key derivation (4 schemes) |
+| **Encryption** | DWN encryption envelope (`A256CTR`, `X25519-HKDF-SHA256+A256KW`), HKDF key derivation |
 | **Interfaces** | Records (Write/Read/Query/Subscribe/Delete/Count), Protocols (Configure/Query), Messages (Read/Subscribe/Sync) |
 | **Authorization** | Owner, delegate, permission grant, protocol rules (priority cascade) |
 | **Message Processing** | JSON Schema validation, parse, authenticate, authorize, handle |
@@ -2745,98 +2745,87 @@ Permission records scoped to a protocol include a `tags.protocol` property on th
 
 ## Encryption
 
-Each [[ref:Decentralized Web Node]] supports encryption at the individual message level using JSON Web Encryption ([[spec:RFC7516]]). Encryption uses a two-layer approach:
+Each [[ref:Decentralized Web Node]] supports encryption at the individual `RecordsWrite` level using a DWN-native encryption envelope. Encryption uses a two-layer approach:
 
-1. **Content encryption**: Data is encrypted with a randomly generated Content Encryption Key (CEK) using an AEAD cipher that provides both confidentiality and integrity.
-2. **Key agreement and wrapping**: The CEK is encrypted to one or more recipients via Elliptic Curve Diffie-Hellman Ephemeral-Static (ECDH-ES) key agreement ([[spec:RFC7748]]) with AES Key Wrap ([[spec:RFC3394]]), using keys derived via HKDF ([[spec:RFC5869]]) from one of the [key derivation schemes](#key-derivation-schemes) defined below.
+1. **Content encryption**: Record data is encrypted with a randomly generated Content Encryption Key (CEK) using AES-256 in Counter mode (`A256CTR`) ([[spec:NIST-SP-800-38A]]).
+2. **Key encryption**: The CEK is encrypted to one or more derived encryption keys using X25519 key agreement ([[spec:RFC7748]]), HKDF-SHA-256 ([[spec:RFC5869]]), and AES-256 Key Wrap ([[spec:RFC3394]]).
 
-Encrypted messages ****MUST**** include a top-level `encryption` property on the `RecordsWrite` message. This property ****MUST**** conform to the JWE JSON Serialization defined in [[spec:RFC7516]] Section 7.2, with the detached-ciphertext modification described below.
+Encrypted messages ****MUST**** include a top-level `encryption` property on the `RecordsWrite` message. This property is a DWN encryption envelope whose ciphertext is detached: encrypted record data is stored in the DWN data layer and referenced by `descriptor.dataCid`.
 
 Because `encryption` is outside the descriptor, every accepted encrypted `RecordsWrite` ****MUST**** bind the final `encryption` property through the `encryptionCid` in its authorization signature payload. Implementations ****MUST**** reject encrypted `RecordsWrite` messages that carry encryption metadata in the descriptor or that omit the required `encryptionCid` binding.
 
 To enable encryption within a protocol, developers ****MUST**** declare the `$encryption` property in the protocol's rule set (see [Protocol Definitions](#protocol-definitions)), or set `encryptionRequired: true` on a protocol type.
 
-### Cipher Suites
+### Required v1 Algorithms
 
-A conforming implementation ****MUST**** support both of the following cipher suites:
+A conforming implementation ****MUST**** support the following v1 algorithms:
 
-| Suite | Key Agreement (`alg`) | Content Encryption (`enc`) | Key Curve | Nonce |
-|-------|----------------------|----------------------------|-----------|-------|
-| **NIST** | `ECDH-ES+A256KW` | `A256GCM` | X25519 | 96-bit |
-| **Modern** | `ECDH-ES+A256KW` | `XC20P` | X25519 | 192-bit |
+| Purpose | Identifier | Requirements |
+|---------|------------|--------------|
+| Content encryption | `A256CTR` | AES-256-CTR with a 256-bit CEK, a 128-bit initialization vector used as the initial counter block, and a 128-bit counter field |
+| Key encryption | `X25519-HKDF-SHA256+A256KW` | X25519 shared secret, HKDF-SHA-256 KEK derivation, and AES-256 Key Wrap for the CEK |
 
-Both suites use the same key agreement mechanism (ECDH-ES with X25519 and AES-256 Key Wrap). They differ only in the content encryption algorithm:
+`A256CTR` is selected for DWN record data because encrypted bytes can be streamed, stored, synced, and content-addressed using the same data layer as unencrypted records. Implementations ****MUST**** generate a fresh random CEK for each encrypted record. The `initializationVector` ****MUST**** be 16 bytes and ****MUST**** be unique for the same CEK; because the CEK is random per record, implementations ****SHOULD**** generate the `initializationVector` randomly.
 
-- **`A256GCM`** (AES-256-GCM): NIST-approved AEAD cipher ([[spec:RFC7518]] Section 5.3). Hardware-accelerated on most platforms via Web Crypto API. 96-bit nonces ****MUST**** be randomly generated per message.
-- **`XC20P`** (XChaCha20-Poly1305): AEAD cipher with 192-bit nonces, making random nonce collisions negligible. Constant-time by design (no timing side channels). Widely deployed in Signal, WireGuard, and libsodium.
+Before exposing decrypted plaintext from an encrypted record, implementations ****MUST**** verify that the ciphertext bytes match the signed `dataCid` and `dataSize`.
 
-An implementation ****MUST**** be able to **decrypt** records encrypted with either suite. When **encrypting**, an implementation ****MAY**** use either suite. If no preference is specified, `A256GCM` ****SHOULD**** be the default.
+### Encryption Property {#encryption-property}
 
-### Encryption Property (JWE Structure) {#encryption-property}
-
-The top-level `encryption` property on a `RecordsWrite` message ****MUST**** use the JWE General JSON Serialization ([[spec:RFC7516]] Section 7.2.1), with the following modification: the `ciphertext` field is ****omitted**** from the encryption property. The encrypted record data is stored in the DWN's data layer (referenced by `dataCid`) rather than inline in the JWE structure. This separation allows the DWN to store and transfer encrypted data using the same mechanisms as unencrypted data.
+The top-level `encryption` property on a `RecordsWrite` message ****MUST**** use the DWN encryption envelope. The envelope does not contain record ciphertext. The encrypted record data is stored in the DWN data layer and referenced by `descriptor.dataCid`.
 
 The encryption property ****MUST**** be structured as follows:
 
 ```json
 {
-  "protected": "<base64url-encoded JWE Protected Header>",
-  "iv": "<base64url>",
-  "tag": "<base64url>",
-  "recipients": [
+  "algorithm": "A256CTR",
+  "initializationVector": "<base64url>",
+  "keyEncryption": [
     {
-      "header": {
-        "kid": "did:example:alice#key-1",
-        "epk": { "kty": "OKP", "crv": "X25519", "x": "<base64url>" },
-        "derivationScheme": "protocolPath",
-        "derivedPublicKey": { "kty": "OKP", "crv": "X25519", "x": "<base64url>" }
-      },
-      "encrypted_key": "<base64url>"
+      "algorithm": "X25519-HKDF-SHA256+A256KW",
+      "rootKeyId": "did:example:alice#key-1",
+      "derivationScheme": "protocolPath",
+      "ephemeralPublicKey": { "kty": "OKP", "crv": "X25519", "x": "<base64url>" },
+      "encryptedKey": "<base64url>"
     }
   ]
 }
 ```
 
-#### Protected Header
+#### Encryption Properties
 
-The JWE Protected Header ****MUST**** be a base64url-encoded JSON object containing:
-
-- `alg` — ****MUST**** be `"ECDH-ES+A256KW"`.
-- `enc` — ****MUST**** be `"A256GCM"` or `"XC20P"`.
-
-#### JWE Properties
-
-- `iv` — ****MUST**** be a `base64url` encoded string of the initialization vector for content encryption.
-- `tag` — ****MUST**** be a `base64url` encoded string of the authentication tag produced by the AEAD cipher.
-- `recipients` — ****MUST**** be an array of JWE recipient objects. In DWN protocol usage these entries are key-encryption entries: each entry describes how to unwrap the record's CEK using a derived key. They are not equivalent to the `RecordsWrite.descriptor.recipient` field and are not the protocol authorization set.
+- `algorithm` — ****MUST**** be `"A256CTR"`.
+- `initializationVector` — ****MUST**** be a `base64url` encoded 16-byte value used as the AES-CTR initial counter block.
+- `keyEncryption` — ****MUST**** be a non-empty array of key-encryption entries. Each entry describes how to unwrap the record's CEK using a derived key. These entries are not equivalent to the `RecordsWrite.descriptor.recipient` field and are not the protocol authorization set.
 
 ::: note
-The encrypted record data (ciphertext) is stored in the DWN's data layer and referenced by the `dataCid` in the `RecordsWrite` descriptor, not in the `encryption` property. This differs from standard JWE General JSON Serialization, which includes `ciphertext` as a top-level field.
+The encrypted record data is stored in the DWN data layer and referenced by the `dataCid` in the `RecordsWrite` descriptor, not in the `encryption` property.
 :::
 
-#### Recipient Object
+#### Key Encryption Entries
 
-Each entry in the `recipients` array ****MUST**** contain:
+Each entry in the `keyEncryption` array ****MUST**** contain:
 
-- `header` — A JWE Per-Recipient Unprotected Header containing:
-  - `kid` — The fully qualified key ID of the root key used in key derivation (e.g., `did:example:alice#key-1`).
-  - `epk` — The ephemeral public key in JWK format ([[spec:RFC7517]]) used for ECDH key agreement. ****MUST**** use curve `X25519`.
-  - `derivationScheme` — ****MUST**** be one of the [key derivation schemes](#key-derivation-schemes): `"protocolPath"` or `"protocolContext"`.
-  - `derivedPublicKey` — ****MAY**** be present. The derived public key in JWK format. Used with the `protocolContext` scheme to enable multi-party decryption.
-- `encrypted_key` — ****MUST**** be a `base64url` encoded string of the wrapped CEK (Content Encryption Key).
+- `algorithm` — ****MUST**** be `"X25519-HKDF-SHA256+A256KW"`.
+- `rootKeyId` — The fully qualified key ID of the root X25519 key used in key derivation (e.g., `did:example:alice#key-1`).
+- `derivationScheme` — ****MUST**** be one of the [key derivation schemes](#key-derivation-schemes): `"protocolPath"` or `"protocolContext"`.
+- `ephemeralPublicKey` — The ephemeral public key in JWK format ([[spec:RFC7517]]) used for X25519 key agreement. ****MUST**** use curve `X25519`.
+- `derivedPublicKey` — The derived public key in JWK format. This property ****MUST**** be present when `derivationScheme` is `"protocolContext"` and ****SHOULD NOT**** be present when `derivationScheme` is `"protocolPath"`.
+- `encryptedKey` — ****MUST**** be a `base64url` encoded string of the wrapped CEK.
 
-### Key Agreement Process
+### Encryption Process
 
-For each recipient, the key agreement and wrapping process ****MUST**** proceed as follows:
+To encrypt a record, an implementation ****MUST**** proceed as follows:
 
-1. Generate a random CEK (256-bit) and a random nonce (96-bit for `A256GCM`, 192-bit for `XC20P`).
-2. For each recipient:
-   a. Derive the recipient's X25519 public key from their root key using the appropriate [key derivation scheme](#key-derivation-schemes) and HKDF ([[spec:RFC5869]]).
+1. Generate a random 256-bit CEK.
+2. Generate a random 16-byte `initializationVector`.
+3. Encrypt the record data with AES-256-CTR using the CEK, the `initializationVector` as the initial counter block, and a 128-bit counter field. The resulting ciphertext is the record data stored in the DWN data layer. The `descriptor.dataCid` and `descriptor.dataSize` are computed over the ciphertext.
+4. For each `keyEncryption` entry:
+   a. Derive the target X25519 public key from its root key using the appropriate [key derivation scheme](#key-derivation-schemes) and HKDF ([[spec:RFC5869]]).
    b. Generate an ephemeral X25519 key pair.
-   c. Compute the shared secret via ECDH-ES: `Z = X25519(ephemeral_private, recipient_public)`.
-   d. Derive a Key Encryption Key (KEK) from `Z` using Concat KDF ([[spec:RFC7518]] Section 4.6.2) with the algorithm ID set to `A256KW`.
+   c. Compute the shared secret: `Z = X25519(ephemeral_private, target_public)`.
+   d. Derive a Key Encryption Key (KEK) from `Z` using HKDF-SHA-256 with `salt` set to the empty byte string, `info` set to the UTF-8 bytes of `DWN-X25519-HKDF-SHA256+A256KW`, and `L = 32`.
    e. Wrap the CEK with the KEK using AES-256 Key Wrap ([[spec:RFC3394]]).
-3. Encrypt the record data with the CEK using the selected AEAD cipher (`A256GCM` or `XC20P`), producing the ciphertext and authentication tag. The ciphertext is stored in the DWN's data layer (not in the `encryption` property); the `iv` and `tag` are stored in the `encryption` property.
+   f. Store the ephemeral public key and wrapped CEK in the key-encryption entry.
 
 ### Key Derivation Schemes {#key-derivation-schemes}
 
@@ -2898,12 +2887,13 @@ The `DerivedPrivateJwk` structure tracks the key derivation chain, enabling clie
 
 To decrypt a record, an implementation ****MUST****:
 
-1. Parse the JWE `protected` header to determine the `alg` and `enc` values.
-2. Find a `recipients` entry whose `header.kid` and `header.derivationScheme` match a key available to the decryptor.
-3. Derive the recipient's private key using the matching [key derivation scheme](#key-derivation-schemes) and HKDF.
-4. Perform ECDH-ES key agreement using the derived private key and the `epk` (ephemeral public key) from the recipient header.
-5. Derive the KEK via Concat KDF and unwrap the CEK from `encrypted_key` using AES-256 Key Unwrap.
-6. Decrypt the encrypted record data (retrieved from the DWN's data layer) using the CEK with the algorithm specified by `enc`, the `iv`, and the authentication `tag`.
+1. Verify that `encryption.algorithm` is `"A256CTR"`.
+2. Find a `keyEncryption` entry whose `rootKeyId` and `derivationScheme` match a key available to the decryptor.
+3. Derive the matching private key using the selected [key derivation scheme](#key-derivation-schemes) and HKDF.
+4. Compute the X25519 shared secret using the derived private key and the `ephemeralPublicKey` from the key-encryption entry.
+5. Derive the KEK with the same HKDF-SHA-256 parameters used during encryption and unwrap the CEK from `encryptedKey` using AES-256 Key Unwrap.
+6. Retrieve the ciphertext from the DWN data layer and verify it against `descriptor.dataCid` and `descriptor.dataSize`.
+7. Decrypt the ciphertext using AES-256-CTR with the unwrapped CEK and `initializationVector`.
 
 ### Key Delivery Protocol {#key-delivery-protocol}
 
@@ -2969,40 +2959,36 @@ When a participant needs to decrypt a record encrypted with the Protocol Context
 1. Query the context owner's DWN for `contextKey` records matching the source protocol and context ID.
 2. Decrypt the `contextKey` record using the participant's own Protocol Path key for the key-delivery protocol.
 3. Parse the `DerivedPrivateJwk` payload to obtain the context private key.
-4. Use the context private key to derive the leaf key and decrypt the application record's JWE.
+4. Use the context private key to derive the leaf key and decrypt the application record's DWN encryption envelope.
 
 ### Future Work: Algorithm Negotiation
 
 ::: note
-This version of the specification defines a fixed key agreement algorithm (`ECDH-ES+A256KW` with X25519) and two content encryption algorithms. Future versions may introduce algorithm negotiation, allowing DWN owners to advertise supported cipher suites in their DID document or protocol definitions. Potential additions include:
-
-- **P-256 / secp256r1**: ECDH key agreement on the NIST P-256 curve for environments that require FIPS compliance.
-- **secp256k1**: ECDH key agreement on secp256k1 for compatibility with Bitcoin/Ethereum ecosystems.
-- **HPKE (RFC 9180)**: Hybrid Public Key Encryption as a modern replacement for ECDH-ES + Key Wrap.
+This version of the specification defines one mandatory content encryption algorithm (`A256CTR`) and one mandatory key-encryption algorithm (`X25519-HKDF-SHA256+A256KW`). Future versions may introduce additional `keyEncryption[].algorithm` values and protocol-level algorithm policy. Those algorithms are outside the scope of this version.
 :::
 
 ## Normative References
 
 [[spec:RFC3394]]
-~ [Advanced Encryption Standard (AES) Key Wrap Algorithm](https://www.rfc-editor.org/rfc/rfc3394) — Used for wrapping the Content Encryption Key (CEK) in the ECDH-ES+A256KW key agreement scheme.
+~ [Advanced Encryption Standard (AES) Key Wrap Algorithm](https://www.rfc-editor.org/rfc/rfc3394) — Used for wrapping the Content Encryption Key (CEK) in the `X25519-HKDF-SHA256+A256KW` key-encryption algorithm.
 
 [[spec:RFC5869]]
-~ [HMAC-based Extract-and-Expand Key Derivation Function (HKDF)](https://www.rfc-editor.org/rfc/rfc5869) — Used for hierarchical key derivation in all four encryption key derivation schemes.
+~ [HMAC-based Extract-and-Expand Key Derivation Function (HKDF)](https://www.rfc-editor.org/rfc/rfc5869) — Used for hierarchical encryption key derivation and KEK derivation.
 
 [[spec:RFC7515]]
 ~ [JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515) — Used for message authorization and attestation signatures.
-
-[[spec:RFC7516]]
-~ [JSON Web Encryption (JWE)](https://www.rfc-editor.org/rfc/rfc7516) — Defines the encryption property format for encrypted records. DWN uses the JWE General JSON Serialization.
 
 [[spec:RFC7517]]
 ~ [JSON Web Key (JWK)](https://www.rfc-editor.org/rfc/rfc7517) — Used for representing cryptographic keys in encryption and signing.
 
 [[spec:RFC7518]]
-~ [JSON Web Algorithms (JWA)](https://www.rfc-editor.org/rfc/rfc7518) — Defines algorithms used for signing (EdDSA, ES256K, ES256), key agreement (ECDH-ES), key wrapping (A256KW), and content encryption (A256GCM).
+~ [JSON Web Algorithms (JWA)](https://www.rfc-editor.org/rfc/rfc7518) — Defines algorithm identifiers used for signing (EdDSA, ES256K, ES256) and AES Key Wrap.
 
 [[spec:RFC7748]]
 ~ [Elliptic Curves for Security](https://www.rfc-editor.org/rfc/rfc7748) — Defines the X25519 Diffie-Hellman function used for key agreement in DWN encryption.
+
+[[spec:NIST-SP-800-38A]]
+~ [Recommendation for Block Cipher Modes of Operation](https://csrc.nist.gov/pubs/sp/800/38/a/final) — Defines Counter mode used by `A256CTR`.
 
 [[spec:RFC3339]]
 ~ [Date and Time on the Internet: Timestamps](https://www.rfc-editor.org/rfc/rfc3339) — All timestamps in DWN messages use this format.
