@@ -40,6 +40,12 @@
           "items": {
             "type": "object",
             "properties": {
+              "algorithm": {
+                "type": "string",
+                "enum": [
+                  "X25519-HKDF-SHA256+A256KW"
+                ]
+              },
               "rootKeyId": {
                 "type": "string"
               },
@@ -50,34 +56,39 @@
                   "protocolContext"
                 ]
               },
-              "algorithm": {
-                "type": "string",
-                "enum": [
-                  "ECIES-ES256K"
-                ]
-              },
-              "encryptedKey": {
-                "$ref": "https://identity.foundation/dwn/json-schemas/defs.json#/definitions/base64url"
-              },
-              "initializationVector": {
-                "$ref": "https://identity.foundation/dwn/json-schemas/defs.json#/definitions/base64url"
-              },
               "ephemeralPublicKey": {
                 "$ref": "https://identity.foundation/dwn/json-schemas/public-jwk.json"
               },
-              "messageAuthenticationCode": {
+              "derivedPublicKey": {
+                "$ref": "https://identity.foundation/dwn/json-schemas/public-jwk.json"
+              },
+              "encryptedKey": {
                 "$ref": "https://identity.foundation/dwn/json-schemas/defs.json#/definitions/base64url"
               }
             },
             "additionalProperties": false,
             "required": [
+              "algorithm",
               "rootKeyId",
               "derivationScheme",
-              "algorithm",
-              "encryptedKey",
-              "initializationVector",
               "ephemeralPublicKey",
-              "messageAuthenticationCode"
+              "encryptedKey"
+            ],
+            "allOf": [
+              {
+                "if": {
+                  "properties": {
+                    "derivationScheme": {
+                      "const": "protocolContext"
+                    }
+                  }
+                },
+                "then": {
+                  "required": [
+                    "derivedPublicKey"
+                  ]
+                }
+              }
             ]
           }
         }
