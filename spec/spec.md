@@ -1599,7 +1599,7 @@ Protocol Definition objects are declarative rule sets that specify the types, hi
 - `uses` — ****MAY**** be present. An object mapping alias strings to protocol URIs for [cross-protocol composition](#cross-protocol-composition). If present, it ****MUST**** have at least one entry. Alias keys ****MUST**** match the pattern `^[a-zA-Z][a-zA-Z0-9_-]*$`. Values ****MUST**** be valid, normalized protocol URIs. A protocol ****MUST NOT**** reference itself via `uses`.
 - `types` — ****MUST**** be an object defining the record types in the protocol. Each key is a type name, and each value is a [Protocol Type](#protocol-types) object.
 - `structure` — ****MUST**** be an object defining the hierarchical structure and rules. Each key ****MUST**** match a type name from `types` (unless it has a `$ref` directive — see [Cross-Protocol Composition](#cross-protocol-composition)), and each value is a [Protocol Rule Set](#protocol-rule-sets).
-- `$encryption` — ****MAY**** be present. Protocol-scoped encryption configuration for the derivation path `["protocolPath", "<protocol-uri>"]`. This enables protocol-scoped key delivery. The configuring DID derives and retains the corresponding private key locally.
+- `$encryption` — ****MAY**** be present. Protocol-scoped encryption configuration for the derivation path `["protocolPath", "<protocol-uri>"]`. The configuring DID derives and retains the corresponding private key locally.
 
 ##### Protocol Types
 
@@ -1893,7 +1893,7 @@ Before a participant's DWN can accept delivered records for a protocol context, 
 
 1. The **root record** of the protocol context (the record whose `contextId` equals its `recordId`).
 2. The participant's **role record** (a record at a `$role: true` path with the participant as `recipient`).
-3. Any delivered protocol or path keys required for decryption (see [Key Delivery Protocol](#key-delivery-protocol)).
+3. Any delivered content keys required for encrypted records (see [Key Delivery Protocol](#key-delivery-protocol)).
 
 When a new role record is written (a participant is added to a context), the DWN server ****SHOULD**** deliver the context establishment records to the new participant's DWN endpoints, regardless of the `$delivery` strategy declared on other paths. This bootstraps the context so that subsequent record delivery can be authorized by the receiving DWN.
 
@@ -2892,11 +2892,11 @@ The protocol-scoped derivation path omits type hierarchy segments:
 
 ### Decryption Process
 
-To decrypt a record, an implementation ****MUST****:
+To decrypt a record using a `keyEncryption` entry, an implementation ****MUST****:
 
 1. Verify that `encryption.algorithm` is `"A256CTR"`.
 2. Find a `keyEncryption` entry whose `rootKeyId` and `derivationScheme` match a key available to the decryptor.
-3. Select or derive the matching protocol-path private key for the record's `descriptor.protocol` and `descriptor.protocolPath` from available protocol-scoped or path-scoped private key material.
+3. Select or derive the matching protocol-path private key for the record's `descriptor.protocol` and `descriptor.protocolPath` from available protocol-scoped or path-scoped private keys.
 4. Compute the X25519 shared secret using the derived private key and the `ephemeralPublicKey` from the key-encryption entry.
 5. Derive the KEK with the same HKDF-SHA-256 parameters used during encryption and unwrap the CEK from `encryptedKey` using AES-256 Key Unwrap.
 6. Retrieve the ciphertext from the DWN data layer and verify it against `descriptor.dataCid` and `descriptor.dataSize`.
@@ -2904,15 +2904,13 @@ To decrypt a record, an implementation ****MUST****:
 
 ### Multi-Party Path Encryption
 
-A multi-party encrypted record is encrypted to the protocol/path key selected for that record's scope. Participants receive the corresponding private key material through the [Key Delivery Protocol](#key-delivery-protocol).
+A multi-party encrypted record is encrypted once with a record CEK. The record's `keyEncryption` entries unwrap that CEK for the protocol/path key selected for the source record. Other participants receive encrypted CEK deliveries through the [Key Delivery Protocol](#key-delivery-protocol).
 
-Protocol authorization is evaluated through the record's protocol rules and any invoked permission grants. The `keyEncryption` array identifies CEK unwrap options for the selected scope key.
-
-Permission grants and delivered key material are separate. A grant authorizes operations; delivered key material enables decryption for the granted protocol or path scope.
+Protocol authorization is evaluated through the record's protocol rules and any invoked permission grants. Permission grants and delivered content keys are separate: a grant authorizes operations, and a delivered content key enables decryption of the exact encrypted write it identifies.
 
 ### Key Delivery Protocol {#key-delivery-protocol}
 
-The key delivery protocol distributes protocol-scoped or path-scoped private key material to participants.
+The key delivery protocol distributes CEK access for encrypted records to participants.
 
 #### Protocol Definition
 
@@ -2923,39 +2921,62 @@ The key delivery protocol is a private DWN protocol with the following definitio
   "protocol": "https://enbox.org/protocols/key-delivery",
   "published": false,
   "types": {
-    "pathKey": {
+    "recordKey": {
       "dataFormats": ["application/json"]
     }
   },
   "structure": {
-    "pathKey": {
+    "recordKey": {
       "$actions": [
-        { "who": "recipient", "of": "pathKey", "can": ["read"] }
+        { "who": "recipient", "of": "recordKey", "can": ["read"] }
       ],
       "$tags": {
-        "$requiredTags": ["protocol"],
+        "$requiredTags": ["protocol", "protocolPath", "recordId", "dataCid", "encryptionCid"],
         "$allowUndefinedTags": false,
         "protocol": { "type": "string" },
-        "protocolPath": { "type": "string" }
+        "protocolPath": { "type": "string" },
+        "recordId": { "type": "string" },
+        "dataCid": { "type": "string" },
+        "encryptionCid": { "type": "string" }
       }
     }
   }
 }
 ```
 
-A `pathKey` record's data ****MUST**** be encrypted private key material for the source protocol identified by its tags. `tags.protocolPath` identifies a path-scoped key. Omit `tags.protocolPath` for protocol-scoped key delivery.
+A `recordKey` record's data ****MUST**** be encrypted JSON with the following properties:
+
+```json
+{
+  "recordId": "bafy...",
+  "dataCid": "bafy...",
+  "encryptionCid": "bafy...",
+  "contentEncryptionKey": "<base64url>"
+}
+```
+
+- `recordId` — ****MUST**** match the source encrypted `RecordsWrite.recordId`.
+- `dataCid` — ****MUST**** match the source encrypted `RecordsWrite.descriptor.dataCid`.
+- `encryptionCid` — ****MUST**** match the source encrypted `RecordsWrite` authorization payload's `encryptionCid`.
+- `contentEncryptionKey` — ****MUST**** be the `base64url` encoded 32-byte CEK for the source encrypted write.
+
+The `recordKey` record's tags ****MUST**** match the corresponding payload fields. `tags.protocol` and `tags.protocolPath` identify the source record's protocol path.
 
 #### Key Distribution
 
-When a participant needs access to encrypted records for a protocol or path scope, the implementation ****MUST****:
+When a participant needs access to an encrypted record, the implementation ****MUST****:
 
-1. Select the protocol-scoped or path-scoped private key material to deliver.
-2. Resolve the recipient's installed `ProtocolsConfigure` for `tags.protocol`.
-3. Select the recipient's top-level protocol `$encryption.publicKeyJwk` when delivering protocol-scoped key material, or the recipient's path `$encryption.publicKeyJwk` when delivering path-scoped key material.
-4. Write a `pathKey` record with `recipient` set to the participant DID and tags identifying the source protocol and optional protocol path.
-5. Encrypt the `pathKey` record data to the recipient's selected application-protocol public key.
+1. Select the CEK for the source encrypted write.
+2. Resolve the recipient's installed `ProtocolsConfigure` for the source record's `protocol`.
+3. Select the recipient's `$encryption.publicKeyJwk` for the source record's exact `protocolPath`; if that path has no `$encryption` declaration, select the recipient's top-level protocol `$encryption.publicKeyJwk`. The selected declaration ****MUST**** exist.
+4. Write a `recordKey` record with `recipient` set to the participant DID and tags identifying the source encrypted write.
+5. Encrypt the `recordKey` record data to the recipient's selected application-protocol public key.
 
-Delegate access to delivered key material is provisioned separately from the permission grant.
+Although a `recordKey` belongs to the key delivery protocol, its encryption target is the recipient's selected source-protocol `$encryption` declaration. The `recordKey` encryption entry's `rootKeyId` ****MUST**** match the selected declaration. Recipients decrypt `recordKey` records using `tags.protocol` and `tags.protocolPath` as the derivation scope.
+
+When decrypting a source record through a `recordKey`, the recipient ****MUST**** first decrypt the `recordKey` record, verify the payload binding fields against the source encrypted write, verify the source ciphertext against `dataCid` and `dataSize`, and then decrypt the source ciphertext with `contentEncryptionKey` and the source record's `initializationVector`.
+
+Delegate access to recipient protocol/path private keys is provisioned separately from permission grants.
 
 ## Normative References
 
