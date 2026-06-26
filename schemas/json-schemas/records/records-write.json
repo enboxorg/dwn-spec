@@ -52,8 +52,12 @@
               "derivationScheme": {
                 "type": "string",
                 "enum": [
-                  "protocolPath"
+                  "protocolPath",
+                  "roleAudience"
                 ]
+              },
+              "role": {
+                "type": "string"
               },
               "ephemeralPublicKey": {
                 "$ref": "https://identity.foundation/dwn/json-schemas/public-jwk.json"
@@ -69,6 +73,22 @@
               "derivationScheme",
               "ephemeralPublicKey",
               "encryptedKey"
+            ],
+            "allOf": [
+              {
+                "if": {
+                  "properties": {
+                    "derivationScheme": {
+                      "const": "roleAudience"
+                    }
+                  }
+                },
+                "then": {
+                  "required": [
+                    "role"
+                  ]
+                }
+              }
             ]
           }
         }
