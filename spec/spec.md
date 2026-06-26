@@ -125,9 +125,9 @@ Content Encryption Keys to the current audience epoch public key; role holders
 receive the corresponding private key through the encryption protocol.
 
 [[def:Grant Key]]
-~ An encrypted delivery of a protocol/path private key or role audience private
-key to the recipient of a [[ref:Permission Grant]]. A grant key enables
-decryption only; authorization comes from the referenced permission grant.
+~ An encrypted delivery of a protocol/path private key to the recipient of a
+[[ref:Permission Grant]]. A grant key enables decryption only; authorization
+comes from the referenced permission grant.
 
 [[def:Permission Grant]]
 ~ An authorization record that allows a grantee DID to perform specific
@@ -2973,7 +2973,7 @@ A protocol/path grant key is a derived private key using the `protocolPath` deri
 
 The grantor ****MUST**** deliver grant keys whose decryption scope is covered by the grantee's active read grants. A protocol-scoped grant key requires protocol-scoped read authorization. A path-scoped grant key requires read authorization for the path subtree reachable from the delivered derivation path. Write-only grants do not require grant keys.
 
-A role-audience grant key is the private key for one audience epoch. It is scoped by `(protocol, contextId, role, epoch, keyId)` and is usable only for `roleAudience` key-encryption entries matching that tuple.
+Role audience private keys are delivered only through `audienceKey` records to active role holders.
 
 Projected sync returns authorized `grantKey`, `audienceEpoch`, and `audienceKey` records as `encryptionRecord` dependencies when they are needed to decrypt returned encrypted records.
 
@@ -2983,7 +2983,7 @@ The encryption protocol publishes role audience public keys and distributes encr
 
 - `audienceEpoch` publishes the public key for one role audience epoch.
 - `audienceKey` delivers the matching private key for one role audience epoch to one active role holder.
-- `grantKey` delivers a protocol/path private key or role audience private key to one permission grantee DID.
+- `grantKey` delivers a protocol/path private key to one permission grantee DID.
 
 A role audience is identified by `(protocol, contextId, role)`. An audience epoch is identified by `(protocol, contextId, role, epoch, keyId)`.
 
@@ -3047,15 +3047,11 @@ The encryption protocol is a standard DWN protocol with the following definition
         { "who": "recipient", "of": "grantKey", "can": ["read"] }
       ],
       "$tags": {
-        "$requiredTags": ["grantId", "protocol", "scope", "keyId"],
-        "$allowUndefinedTags": true,
+        "$requiredTags": ["grantId", "protocol", "keyId"],
+        "$allowUndefinedTags": false,
         "grantId": { "type": "string" },
         "protocol": { "type": "string" },
-        "scope": { "type": "string", "enum": ["protocolPath", "roleAudience"] },
         "protocolPath": { "type": "string" },
-        "contextId": { "type": "string" },
-        "role": { "type": "string" },
-        "epoch": { "type": "integer", "minimum": 1 },
         "keyId": { "type": "string" }
       }
     }
@@ -3121,7 +3117,7 @@ The `audienceKey` record's tags ****MUST**** match the corresponding payload fie
 
 #### Grant Key
 
-A `grantKey` record's data ****MUST**** be encrypted JSON. For a protocol/path grant key, the payload has the following properties:
+A `grantKey` record's data ****MUST**** be encrypted JSON with the following properties:
 
 ```json
 {
@@ -3141,17 +3137,15 @@ A `grantKey` record's data ****MUST**** be encrypted JSON. For a protocol/path g
 
 For a protocol-scoped key, `scope.protocolPath` is absent and `derivationPath` is `["protocolPath", "<protocol-uri>"]`.
 
-For a role-audience grant key, the payload has `scope.scheme: "roleAudience"` and includes `protocol`, `contextId`, `role`, `epoch`, `keyId`, `publicKeyJwk`, and `privateKeyJwk` for the delivered audience epoch.
-
 - `grantId` — ****MUST**** identify the permission grant whose recipient is the grantee DID.
-- `scope` — ****MUST**** identify the decryption scope of the delivered key.
-- `rootKeyId` — ****MUST**** be present for `protocolPath` keys and identify the root key used for the derived key.
-- `derivationPath` — ****MUST**** be present for `protocolPath` keys and identify the derived private key path.
-- `keyId` — ****MUST**** be the JWK Thumbprint of `publicKeyJwk`. For `roleAudience` keys, it ****MUST**** match the delivered audience epoch.
+- `scope` — ****MUST**** identify the decryption scope of the delivered key. `scope.scheme` ****MUST**** be `"protocolPath"`.
+- `rootKeyId` — ****MUST**** identify the root key used for the derived key.
+- `derivationPath` — ****MUST**** identify the derived private key path.
+- `keyId` — ****MUST**** be the JWK Thumbprint of `publicKeyJwk`.
 - `publicKeyJwk` — ****MUST**** correspond to `privateKeyJwk`.
 - `privateKeyJwk` — ****MUST**** be the delivered X25519 private key.
 
-The `grantKey` record's `recipient` is the permission grantee DID. The `grantKey` record's tags ****MUST**** match the payload scope. Before using a `grantKey`, the grantee ****MUST**** verify that the referenced permission grant is active, names the grantee as recipient, and covers the delivered key scope.
+The `grantKey` record's `recipient` is the permission grantee DID. The `grantKey` record's tags ****MUST**** match the payload's `grantId`, `scope.protocol`, optional `scope.protocolPath`, and `keyId`. Before using a `grantKey`, the grantee ****MUST**** verify that the referenced permission grant is active, names the grantee as recipient, and covers the delivered key scope.
 
 #### Audience Key Distribution
 
@@ -3189,7 +3183,7 @@ Adding a role holder to the current epoch gives that holder access to records en
 
 Removing a role holder requires a later audience epoch to exclude that holder from future encrypted records. Records encrypted to older epochs remain decryptable by holders of the older audience private keys.
 
-When a role holder has active read grants for the role audience, each new audience epoch key is made available to the grant recipients. A grantee obtains the epoch key by decrypting the role holder's `audienceKey` with a granted protocol/path key or by receiving a role-audience `grantKey` for that epoch.
+Permission grantees decrypt records through protocol/path `grantKey` records. Role audience private keys remain tied to role membership and are delivered through `audienceKey` records.
 
 Operationally, implementations that support multiple authorized DIDs for a role audience should keep those DIDs provisioned with the private keys needed to repair missing `audienceKey` deliveries for active role holders.
 
