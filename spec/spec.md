@@ -2302,7 +2302,7 @@ A protocol-scoped `Messages`/`Read` grant covers:
 - The `ProtocolsConfigure` message for the grant protocol.
 - Permission protocol records whose embedded permission scope is for the grant protocol.
 
-A `Messages`/`Read` grant with `protocolPath` covers Records messages whose associated Records metadata matches the grant protocol and whose `protocolPath` exactly equals the grant `protocolPath`.
+A `Messages`/`Read` grant with `protocolPath` covers Records messages whose associated Records metadata matches the grant protocol and whose `protocolPath` is in the grant path subtree. A candidate protocol path is in scope when it equals the grant `protocolPath` or starts with the grant `protocolPath` followed by `/`.
 
 A `Messages`/`Read` grant with `contextId` covers Records messages whose associated Records metadata matches the grant protocol and whose `contextId` is in the grant context subtree. A candidate context is in scope when it equals the grant `contextId` or starts with the grant `contextId` followed by `/`.
 
@@ -2769,9 +2769,9 @@ Permission scopes define the bounds of what a grant authorizes. There are three 
 - `contextId` and `protocolPath` are mutually exclusive — specify one or neither, not both.
 - `contextId` and `protocolPath` require `protocol`.
 - `contextId` scopes the grant to a specific protocol context subtree. Permission grant matching treats a candidate context as in scope when it equals the scoped context ID or starts with the scoped context ID followed by `/`.
-- `protocolPath` scopes the grant to a specific type path within the protocol using exact equality.
+- `protocolPath` scopes the grant to a protocol path subtree. Permission grant matching treats a candidate protocol path as in scope when it equals the scoped protocol path or starts with the scoped protocol path followed by `/`.
 - `contextId` and `protocolPath` values ****MUST NOT**** exceed 600 characters.
-- Operation support is not identical for every scope shape. Direct `MessagesRead` supports protocol, exact `protocolPath`, and context subtree matching for Records messages, and same-protocol `ProtocolsConfigure` metadata reads for any of those scope shapes. `MessagesQuery` and `MessagesSubscribe` feed filters are authorized at unscoped or protocol-root granularity in this implementation; protocol-root grants can authorize filters that further narrow by `protocolPathPrefix` or `contextIdPrefix`, but grants scoped directly to `protocolPath` or `contextId` do not authorize durable feed sync.
+- Operation support is not identical for every scope shape. Direct `MessagesRead` supports protocol, protocol path subtree, and context subtree matching for Records messages, and same-protocol `ProtocolsConfigure` metadata reads for any of those scope shapes. `MessagesQuery` and `MessagesSubscribe` feed filters are authorized at unscoped or protocol-root granularity in this implementation; protocol-root grants can authorize filters that further narrow by `protocolPathPrefix` or `contextIdPrefix`, but grants scoped directly to `protocolPath` or `contextId` do not authorize durable feed sync.
 
 **Records Scope:**
 ```json
@@ -2786,7 +2786,7 @@ Permission scopes define the bounds of what a grant authorizes. There are three 
 - `protocol` is **required** for Records scopes.
 - `contextId` and `protocolPath` are mutually exclusive — specify one or neither, not both.
 - `contextId` scopes the grant to a specific protocol context subtree. Permission grant matching treats a candidate context as in scope when it equals the scoped context ID or starts with the scoped context ID followed by `/`.
-- `protocolPath` scopes the grant to a specific type path within the protocol using exact equality.
+- `protocolPath` scopes the grant to a protocol path subtree. Permission grant matching treats a candidate protocol path as in scope when it equals the scoped protocol path or starts with the scoped protocol path followed by `/`.
 - `contextId` and `protocolPath` values ****MUST NOT**** exceed 600 characters.
 
 ### Permission Conditions {#permission-conditions}
