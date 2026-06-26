@@ -124,10 +124,10 @@ actions (read, create, update, delete, etc.) within the protocol context.
 Content Encryption Keys to the current audience epoch public key; role holders
 receive the corresponding private key through the encryption protocol.
 
-[[def:Delegate Key]]
+[[def:Grant Key]]
 ~ An encrypted delivery of a protocol/path private key or role audience private
-key to a delegate DID. A delegate key enables decryption only; authorization
-comes from the delegate's permission grant.
+key to the recipient of a [[ref:Permission Grant]]. A grant key enables
+decryption only; authorization comes from the referenced permission grant.
 
 [[def:Permission Grant]]
 ~ An authorization record that allows a grantee DID to perform specific
@@ -2739,7 +2739,7 @@ Grants with `delegated: true` allow the grantee to act on behalf of the grantor:
 - The [[ref:Author]] is extracted from the **grantor** of the delegated grant, not from the direct signer.
 - This enables scenarios like an app acting on behalf of a user.
 
-A delegated grant authorizes operations only. When the authorized records are encrypted, the delegate receives any required [[ref:Delegate Key]] material separately.
+A delegated grant authorizes operations only. When the authorized records are encrypted, the grantee receives any required [[ref:Grant Key]] material separately.
 
 ### Permission Scopes {#permission-scopes}
 
@@ -2951,7 +2951,7 @@ To decrypt a record using a `keyEncryption` entry, an implementation ****MUST***
 3. Select the matching private key:
    - For `protocolPath` on an application protocol record, derive or select candidate private keys for the record protocol path and choose the key whose public key thumbprint matches `keyId`.
    - For `protocolPath` on an `audienceKey` record, derive or select candidate private keys for the protocol and role path identified by the record tags, including the top-level protocol key fallback, and choose the key whose public key thumbprint matches `keyId`.
-   - For `protocolPath` on a `delegateKey` record, derive or select the delegate key-agreement private key for the encryption protocol's `delegateKey` path and choose the key whose public key thumbprint matches `keyId`.
+   - For `protocolPath` on a `grantKey` record, derive or select the grantee key-agreement private key for the encryption protocol's `grantKey` path and choose the key whose public key thumbprint matches `keyId`.
    - For `roleAudience`, select the delivered audience private key whose public key thumbprint matches `keyId` and whose delivered role and epoch match `role` and `epoch`.
 4. Compute the X25519 shared secret using the selected private key and the `ephemeralPublicKey` from the key-encryption entry.
 5. Derive the KEK with the same HKDF-SHA-256 parameters used during encryption and unwrap the CEK from `encryptedKey` using AES-256 Key Unwrap.
@@ -2969,17 +2969,17 @@ If an encrypted record's read rules include both actor-chain and role-audience a
 
 Protocol authorization is evaluated through the record's protocol rules and any invoked permission grants. Permission grants and delivered keys are separate: a grant authorizes operations, and delivered keys enable decryption.
 
-### Delegate Decryption Keys {#delegate-decryption-keys}
+### Grant Decryption Keys {#grant-decryption-keys}
 
-A delegate decrypts encrypted records using key material delivered by the grantor. Delivery can occur in the connection response that creates the delegate, or through a `delegateKey` record in the encryption protocol.
+A permission grantee decrypts encrypted records using key material delivered by the grantor. Delivery can occur in the encrypted connection response that creates a delegated grant, or through a `grantKey` record in the encryption protocol.
 
-A protocol/path delegate key is a derived private key using the `protocolPath` derivation scheme. A protocol-scoped key uses the path `["protocolPath", "<protocol-uri>"]` and can derive encrypted path keys for the protocol. A path-scoped key uses the path `["protocolPath", "<protocol-uri>", "<root-type>", ...]` and can derive encrypted descendant path keys.
+A protocol/path grant key is a derived private key using the `protocolPath` derivation scheme. A protocol-scoped key uses the path `["protocolPath", "<protocol-uri>"]` and can derive encrypted path keys for the protocol. A path-scoped key uses the path `["protocolPath", "<protocol-uri>", "<root-type>", ...]` and can derive encrypted descendant path keys.
 
-The grantor ****MUST**** deliver delegate keys whose decryption scope is covered by the delegate's active read grants. A protocol-scoped delegate key requires protocol-scoped read authorization. A path-scoped delegate key requires read authorization for the path and any encrypted descendants reachable from the delivered derivation path. Write-only grants do not require delegate keys.
+The grantor ****MUST**** deliver grant keys whose decryption scope is covered by the grantee's active read grants. A protocol-scoped grant key requires protocol-scoped read authorization. A path-scoped grant key requires read authorization for the path subtree reachable from the delivered derivation path. Write-only grants do not require grant keys.
 
-A role-audience delegate key is the private key for one audience epoch. It is scoped by `(protocol, contextId, role, epoch, keyId)` and is usable only for `roleAudience` key-encryption entries matching that tuple.
+A role-audience grant key is the private key for one audience epoch. It is scoped by `(protocol, contextId, role, epoch, keyId)` and is usable only for `roleAudience` key-encryption entries matching that tuple.
 
-Delegated sync for encrypted records includes the `delegateKey`, `audienceEpoch`, and `audienceKey` records needed to decrypt records covered by the invoked grants.
+Sync for encrypted records under permission-grant authorization includes the `grantKey`, `audienceEpoch`, and `audienceKey` records needed to decrypt records covered by the invoked grants.
 
 ### Encryption Protocol {#encryption-protocol}
 
@@ -2987,11 +2987,11 @@ The encryption protocol publishes role audience public keys and distributes encr
 
 - `audienceEpoch` publishes the public key for one role audience epoch.
 - `audienceKey` delivers the matching private key for one role audience epoch to one active role holder.
-- `delegateKey` delivers a protocol/path private key or role audience private key to one delegate DID.
+- `grantKey` delivers a protocol/path private key or role audience private key to one permission grantee DID.
 
 A role audience is identified by `(protocol, contextId, role)`. An audience epoch is identified by `(protocol, contextId, role, epoch, keyId)`.
 
-Encryption protocol records for a role audience are stored on the DWN that stores the corresponding application role records. `delegateKey` records are stored on the grantor's DWN.
+Encryption protocol records for a role audience are stored on the DWN that stores the corresponding application role records. `grantKey` records are stored on the grantor's DWN.
 
 #### Protocol Definition
 
@@ -3008,7 +3008,7 @@ The encryption protocol is a standard DWN protocol with the following definition
     "audienceKey": {
       "dataFormats": ["application/json"]
     },
-    "delegateKey": {
+    "grantKey": {
       "dataFormats": ["application/json"]
     }
   },
@@ -3044,11 +3044,11 @@ The encryption protocol is a standard DWN protocol with the following definition
         "keyId": { "type": "string" }
       }
     },
-    "delegateKey": {
+    "grantKey": {
       "$immutable": true,
       "$actions": [
         { "who": "anyone", "can": ["create"] },
-        { "who": "recipient", "of": "delegateKey", "can": ["read"] }
+        { "who": "recipient", "of": "grantKey", "can": ["read"] }
       ],
       "$tags": {
         "$requiredTags": ["grantId", "protocol", "scope", "keyId"],
@@ -3123,13 +3123,13 @@ An `audienceKey` record's data ****MUST**** be encrypted JSON with the following
 
 The `audienceKey` record's tags ****MUST**** match the corresponding payload fields.
 
-#### Delegate Key
+#### Grant Key
 
-A `delegateKey` record's data ****MUST**** be encrypted JSON. For a protocol/path delegate key, the payload has the following properties:
+A `grantKey` record's data ****MUST**** be encrypted JSON. For a protocol/path grant key, the payload has the following properties:
 
 ```json
 {
-  "grantId": "<delegated-grant-record-id>",
+  "grantId": "<permission-grant-record-id>",
   "scope": {
     "scheme": "protocolPath",
     "protocol": "https://example.com/protocol/chat",
@@ -3145,9 +3145,9 @@ A `delegateKey` record's data ****MUST**** be encrypted JSON. For a protocol/pat
 
 For a protocol-scoped key, `scope.protocolPath` is absent and `derivationPath` is `["protocolPath", "<protocol-uri>"]`.
 
-For a role-audience delegate key, the payload has `scope.scheme: "roleAudience"` and includes `protocol`, `contextId`, `role`, `epoch`, `keyId`, `publicKeyJwk`, and `privateKeyJwk` for the delivered audience epoch.
+For a role-audience grant key, the payload has `scope.scheme: "roleAudience"` and includes `protocol`, `contextId`, `role`, `epoch`, `keyId`, `publicKeyJwk`, and `privateKeyJwk` for the delivered audience epoch.
 
-- `grantId` — ****MUST**** identify the delegated grant whose recipient is the delegate DID.
+- `grantId` — ****MUST**** identify the permission grant whose recipient is the grantee DID.
 - `scope` — ****MUST**** identify the decryption scope of the delivered key.
 - `rootKeyId` — ****MUST**** be present for `protocolPath` keys and identify the root key used for the derived key.
 - `derivationPath` — ****MUST**** be present for `protocolPath` keys and identify the derived private key path.
@@ -3155,7 +3155,7 @@ For a role-audience delegate key, the payload has `scope.scheme: "roleAudience"`
 - `publicKeyJwk` — ****MUST**** correspond to `privateKeyJwk`.
 - `privateKeyJwk` — ****MUST**** be the delivered X25519 private key.
 
-The `delegateKey` record's `recipient` is the delegate DID. The `delegateKey` record's tags ****MUST**** match the payload scope. Before using a `delegateKey`, the delegate ****MUST**** verify that the referenced delegated grant is active, names the delegate as recipient, and covers the delivered key scope.
+The `grantKey` record's `recipient` is the permission grantee DID. The `grantKey` record's tags ****MUST**** match the payload scope. Before using a `grantKey`, the grantee ****MUST**** verify that the referenced permission grant is active, names the grantee as recipient, and covers the delivered key scope.
 
 #### Audience Key Distribution
 
@@ -3171,11 +3171,13 @@ Before using an `audienceKey`, the recipient ****MUST**** verify that the payloa
 
 A DWN accepting an `audienceKey` write ****MUST**** verify that it stores the matching `audienceEpoch` record and an active role record whose protocol, context, role path, and recipient match the `audienceKey` record's tags and `recipient`. If either record is missing, the DWN ****MUST**** reject the write.
 
-#### Delegate Key Distribution
+#### Grant Key Distribution
 
-When a grantor creates a delegated read grant for encrypted records, the grantor delivers the required delegate keys to the delegate. The initial delivery can be included in the encrypted connection response. Later deliveries are written as `delegateKey` records to the grantor's DWN, with `recipient` set to the delegate DID.
+When a grantor creates a read grant for encrypted records, the grantor delivers the required grant keys to the grantee. Initial delivery for connection-based grants can be included in the encrypted connection response. Persisted deliveries are written as `grantKey` records to the grantor's DWN, with `recipient` set to the grantee DID.
 
-The `delegateKey` data ****MUST**** be encrypted using a `protocolPath` key-encryption entry for the encryption protocol's `delegateKey` path, to a delegate key-agreement public key established during delegation. A DWN accepting a `delegateKey` write ****MUST**** verify that it stores the referenced active delegated grant, that the `delegateKey` recipient is the grant recipient, that the `delegateKey` tags identify a scope covered by the grant, and that the record author is the grantor or is acting on behalf of the grantor through a delegated grant.
+A persisted `grantKey` delivery requires a grantee grant-key public key. A grantee with DWN endpoints establishes this key by installing the encryption protocol with an encryption key for the `grantKey` path. A grantee created in a connection flow establishes the key through that connection flow.
+
+The `grantKey` data ****MUST**** be encrypted using a `protocolPath` key-encryption entry for the encryption protocol's `grantKey` path, to a grantee key-agreement public key established for grant-key delivery. A DWN accepting a `grantKey` write ****MUST**** verify that it stores the referenced active permission grant, that the `grantKey` recipient is the grant recipient, that the `grantKey` tags identify a scope covered by the grant, and that the record author is the grantor or is acting on behalf of the grantor through a delegated grant.
 
 #### Role Audience Lifecycle
 
@@ -3191,7 +3193,7 @@ Adding a role holder to the current epoch gives that holder access to records en
 
 Removing a role holder requires a later audience epoch to exclude that holder from future encrypted records. Records encrypted to older epochs remain decryptable by holders of the older audience private keys.
 
-When a role holder has active read delegates for the role audience, each new audience epoch key is made available to those delegates. A delegate obtains the epoch key by decrypting the role holder's `audienceKey` with a delegated protocol/path key or by receiving a role-audience `delegateKey` for that epoch.
+When a role holder has active read grants for the role audience, each new audience epoch key is made available to the grant recipients. A grantee obtains the epoch key by decrypting the role holder's `audienceKey` with a granted protocol/path key or by receiving a role-audience `grantKey` for that epoch.
 
 Operationally, implementations that support multiple authorized DIDs for a role audience should keep those DIDs provisioned with the private keys needed to repair missing `audienceKey` deliveries for active role holders.
 
