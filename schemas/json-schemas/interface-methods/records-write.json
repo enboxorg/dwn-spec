@@ -46,7 +46,7 @@
                   "X25519-HKDF-SHA256+A256KW"
                 ]
               },
-              "rootKeyId": {
+              "keyId": {
                 "type": "string"
               },
               "derivationScheme": {
@@ -69,7 +69,7 @@
             "additionalProperties": false,
             "required": [
               "algorithm",
-              "rootKeyId",
+              "keyId",
               "derivationScheme",
               "ephemeralPublicKey",
               "encryptedKey"

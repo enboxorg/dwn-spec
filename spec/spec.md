@@ -2837,14 +2837,14 @@ The encryption property ****MUST**** be structured as follows:
   "keyEncryption": [
     {
       "algorithm": "X25519-HKDF-SHA256+A256KW",
-      "rootKeyId": "did:example:alice#key-1",
+      "keyId": "<base64url-jwk-thumbprint>",
       "derivationScheme": "protocolPath",
       "ephemeralPublicKey": { "kty": "OKP", "crv": "X25519", "x": "<base64url>" },
       "encryptedKey": "<base64url>"
     },
     {
       "algorithm": "X25519-HKDF-SHA256+A256KW",
-      "rootKeyId": "did:example:alice#friend-audience",
+      "keyId": "<base64url-jwk-thumbprint>",
       "derivationScheme": "roleAudience",
       "role": "friend",
       "ephemeralPublicKey": { "kty": "OKP", "crv": "X25519", "x": "<base64url>" },
@@ -2865,7 +2865,7 @@ The encryption property ****MUST**** be structured as follows:
 Each entry in the `keyEncryption` array has the following properties:
 
 - `algorithm` — ****MUST**** be `"X25519-HKDF-SHA256+A256KW"`.
-- `rootKeyId` — The fully qualified key ID of the selected encryption declaration.
+- `keyId` — ****MUST**** be the `base64url` encoded SHA-256 JWK Thumbprint ([[spec:RFC7638]]) of the public key used to wrap the CEK.
 - `derivationScheme` — ****MUST**** be `"protocolPath"` or `"roleAudience"`.
 - `role` — ****MUST**** be present when `derivationScheme` is `"roleAudience"`. Its value is the role path whose `$audienceEncryption` declaration was selected.
 - `ephemeralPublicKey` — The ephemeral public key in JWK format ([[spec:RFC7517]]) used for X25519 key agreement. ****MUST**** use curve `X25519`.
@@ -2876,20 +2876,20 @@ Each entry in the `keyEncryption` array has the following properties:
 Before encrypting a record, the writer determines the record's decrypt audiences from the read rules at the record's protocol path. Audience selection starts from the protocol configuration that governs the encrypted record. A role audience uses the configuration that contains the referenced role.
 
 1. **Protocol/path audience**: select the source record path's `$encryption` declaration. If the exact path has no `$encryption`, select the source protocol's top-level `$encryption`.
-2. **Actor-chain audiences**: include the source record's author and `recipient` if present. For read rules using `who: "author"` or `who: "recipient"`, use the source record when `of` is omitted; otherwise resolve the referenced record from the current record or its ancestor chain and identify that record's author or recipient.
+2. **Actor-chain audiences**: include the source record's author and `recipient` if present. For read rules using `who: "author"` or `who: "recipient"`, use the source record when `of` is omitted; otherwise resolve the referenced record from the current record or its ancestor chain and identify that record's author or recipient. For each actor DID, resolve the actor's installed `ProtocolsConfigure` for the source record's protocol, then select the actor's exact path `$encryption.publicKeyJwk`; if that path has no `$encryption` declaration, select the actor's top-level protocol `$encryption.publicKeyJwk`. The selected declaration ****MUST**** exist.
 3. **Role audiences**: for read rules using `role`, select the referenced role's `$audienceEncryption` declaration.
 
-The record envelope ****MUST**** include a `protocolPath` key-encryption entry for the selected protocol/path audience. For each selected role audience, the envelope ****MUST**** include one `roleAudience` key-encryption entry. Actor-chain audiences receive CEK access through `recordKey` delivery records.
+The record envelope ****MUST**** include one key-encryption entry for each selected target public key. Entries using protocol/path keys use `derivationScheme: "protocolPath"`. Entries using role audience keys use `derivationScheme: "roleAudience"`.
 
 ### Encryption Process
 
-To encrypt an application protocol record, an implementation ****MUST**** proceed as follows. Key-delivery records use the target-key selection rules in [Record Key Distribution](#record-key-distribution) and [Audience Key Distribution](#audience-key-distribution).
+To encrypt an application protocol record, an implementation ****MUST**** proceed as follows.
 
 1. Generate a random 256-bit CEK.
 2. Generate a random 16-byte `initializationVector`.
 3. Encrypt the record data with AES-256-CTR using the CEK, the `initializationVector` as the initial counter block, and a 128-bit counter field. The resulting ciphertext is the record data stored in the DWN data layer. The `descriptor.dataCid` and `descriptor.dataSize` are computed over the ciphertext.
 4. Determine the record's encryption audiences using [Encryption Audience Selection](#encryption-audience-selection).
-5. For each selected protocol/path or role audience declaration, use its `publicKeyJwk` as the target X25519 public key and set the key-encryption entry's `rootKeyId` to the selected declaration's `rootKeyId`.
+5. For each selected target public key, set the key-encryption entry's `keyId` to that public key's JWK Thumbprint.
 6. Generate an ephemeral X25519 key pair for each key-encryption entry.
 7. Compute the shared secret: `Z = X25519(ephemeral_private, target_public)`.
 8. Derive a Key Encryption Key (KEK) from `Z` using HKDF-SHA-256 with `salt` set to the empty byte string, `info` set to the UTF-8 bytes of `DWN-X25519-HKDF-SHA256+A256KW`, and `L = 32`.
@@ -2941,10 +2941,10 @@ The protocol-scoped derivation path omits type hierarchy segments:
 To decrypt a record using a `keyEncryption` entry, an implementation ****MUST****:
 
 1. Verify that `encryption.algorithm` is `"A256CTR"`.
-2. Find a `keyEncryption` entry whose `rootKeyId` and `derivationScheme` match a key available to the decryptor.
+2. Find a `keyEncryption` entry whose `keyId` matches the JWK Thumbprint of a public key corresponding to a private key available to the decryptor.
 3. Select the matching private key:
-   - For `protocolPath`, select the private key for the exact path `$encryption` declaration used by the entry. If the entry used the top-level protocol `$encryption`, select the protocol-scoped private key.
-   - For `roleAudience`, select the delivered audience private key matching the entry's `rootKeyId` and `role`.
+   - For `protocolPath`, derive or select candidate private keys for the record protocol path and choose the key whose public key thumbprint matches `keyId`.
+   - For `roleAudience`, select the delivered audience private key whose public key thumbprint matches `keyId` and whose delivered role matches `role`.
 4. Compute the X25519 shared secret using the selected private key and the `ephemeralPublicKey` from the key-encryption entry.
 5. Derive the KEK with the same HKDF-SHA-256 parameters used during encryption and unwrap the CEK from `encryptedKey` using AES-256 Key Unwrap.
 6. Retrieve the ciphertext from the DWN data layer and verify it against `descriptor.dataCid` and `descriptor.dataSize`.
@@ -2954,7 +2954,7 @@ To decrypt a record using a `keyEncryption` entry, an implementation ****MUST***
 
 A multi-party encrypted record is encrypted once with a record CEK. Access to that CEK is provided according to the read audience:
 
-1. **Actor-chain access**: the source record author, source record recipient, and readers identified by `who: "author"` or `who: "recipient"` rules receive `recordKey` deliveries for the encrypted write.
+1. **Actor-chain access**: the source record author, source record recipient, and readers identified by `who: "author"` or `who: "recipient"` rules use `protocolPath` key-encryption entries encrypted to their installed source-protocol path public keys.
 2. **Role-audience access**: readers identified by `role` rules use the role's delivered [[ref:Audience Key]]. The record envelope wraps the CEK to the role audience public key using a `roleAudience` key-encryption entry.
 
 If an encrypted record's read rules include both actor-chain and role-audience access, the record uses both mechanisms. A writer ****MUST**** be able to resolve each required role audience public key before creating an encrypted record readable by that role.
@@ -2963,16 +2963,7 @@ Protocol authorization is evaluated through the record's protocol rules and any 
 
 ### Key Delivery Protocol {#key-delivery-protocol}
 
-The key delivery protocol distributes encrypted key material needed by authorized readers:
-
-- `recordKey` delivers one encrypted record CEK to one actor-chain reader.
-- `audienceKey` delivers one role audience private key to one role holder.
-
-The source encrypted record and its key-delivery records select encryption targets from different sides of the exchange:
-
-- The source encrypted record's `protocolPath` entry uses the protocol configuration that governs the encrypted record. Its `roleAudience` entries use the configurations that contain the selected roles.
-- A `recordKey` payload is encrypted to the recipient's installed configuration for the source record's protocol and path.
-- An `audienceKey` payload is encrypted to the recipient's installed configuration for the delivered role's protocol and path.
+The key delivery protocol distributes encrypted role audience private keys to role holders. An `audienceKey` payload is encrypted to the recipient's installed configuration for the delivered role's protocol and path.
 
 #### Protocol Definition
 
@@ -2983,31 +2974,11 @@ The key delivery protocol is a private DWN protocol with the following definitio
   "protocol": "https://enbox.org/protocols/key-delivery",
   "published": false,
   "types": {
-    "recordKey": {
-      "dataFormats": ["application/json"]
-    },
     "audienceKey": {
       "dataFormats": ["application/json"]
     }
   },
   "structure": {
-    "recordKey": {
-      "$immutable": true,
-      "$actions": [
-        { "who": "anyone", "can": ["create"] },
-        { "who": "recipient", "of": "recordKey", "can": ["read"] }
-      ],
-      "$tags": {
-        "$requiredTags": ["protocol", "protocolPath", "recordId", "entryId", "dataCid", "encryptionCid"],
-        "$allowUndefinedTags": false,
-        "protocol": { "type": "string" },
-        "protocolPath": { "type": "string" },
-        "recordId": { "type": "string" },
-        "entryId": { "type": "string" },
-        "dataCid": { "type": "string" },
-        "encryptionCid": { "type": "string" }
-      }
-    },
     "audienceKey": {
       "$immutable": true,
       "$actions": [
@@ -3026,33 +2997,13 @@ The key delivery protocol is a private DWN protocol with the following definitio
 }
 ```
 
-A `recordKey` record's data ****MUST**** be encrypted JSON with the following properties:
-
-```json
-{
-  "recordId": "bafy...",
-  "entryId": "bafy...",
-  "dataCid": "bafy...",
-  "encryptionCid": "bafy...",
-  "contentEncryptionKey": "<base64url>"
-}
-```
-
-- `recordId` — ****MUST**** match the source encrypted `RecordsWrite.recordId`.
-- `entryId` — ****MUST**** match the source encrypted write's [[ref:Entry ID]].
-- `dataCid` — ****MUST**** match the source encrypted `RecordsWrite.descriptor.dataCid`.
-- `encryptionCid` — ****MUST**** match the source encrypted `RecordsWrite` authorization payload's `encryptionCid`.
-- `contentEncryptionKey` — ****MUST**** be the `base64url` encoded 32-byte CEK for the source encrypted write.
-
-The `recordKey` record's tags ****MUST**** match the corresponding payload fields. `tags.protocol` and `tags.protocolPath` identify the source record's protocol path.
-
 An `audienceKey` record's data ****MUST**** be encrypted JSON with the following properties:
 
 ```json
 {
   "protocol": "https://example.com/protocol/chat",
   "role": "friend",
-  "audienceKeyId": "did:example:alice#friend-audience",
+  "audienceKeyId": "<base64url-jwk-thumbprint>",
   "publicKeyJwk": { "kty": "OKP", "crv": "X25519", "x": "<base64url>" },
   "privateKeyJwk": { "kty": "OKP", "crv": "X25519", "x": "<base64url>", "d": "<base64url>" }
 }
@@ -3060,25 +3011,11 @@ An `audienceKey` record's data ****MUST**** be encrypted JSON with the following
 
 - `protocol` — ****MUST**** identify the protocol containing the delivered role audience key.
 - `role` — ****MUST**** identify the role path whose audience key is delivered.
-- `audienceKeyId` — ****MUST**** match the `rootKeyId` used in `roleAudience` key-encryption entries for this audience.
+- `audienceKeyId` — ****MUST**** match the `keyId` used in `roleAudience` key-encryption entries for this audience.
 - `publicKeyJwk` — ****MUST**** match the role audience public key.
 - `privateKeyJwk` — ****MUST**** be the role audience private key.
 
 The `audienceKey` record's tags ****MUST**** match the corresponding payload fields.
-
-#### Record Key Distribution
-
-When an actor-chain reader needs access to an encrypted record, an implementation with access to the source CEK ****MUST****:
-
-1. Select the CEK for the source encrypted write.
-2. Resolve, from the recipient's DWN endpoints, the recipient's installed `ProtocolsConfigure` for the source record's `protocol`.
-3. Select the recipient's `$encryption.publicKeyJwk` for the source record's exact `protocolPath`; if that path has no `$encryption` declaration, select the recipient's top-level protocol `$encryption.publicKeyJwk`. The selected declaration ****MUST**** exist.
-4. Write a `recordKey` record to the DWN that stores the source encrypted write, with `recipient` set to the reader DID and tags identifying the source encrypted write.
-5. Encrypt the `recordKey` data to the recipient's selected application-protocol public key.
-
-Although a `recordKey` belongs to the key delivery protocol, its encryption target is the recipient's selected source-protocol `$encryption` declaration. The `recordKey` encryption entry's `rootKeyId` ****MUST**** match the selected declaration. Recipients decrypt `recordKey` records by selecting their matching private key from `tags.protocol`, `tags.protocolPath`, and the entry's `rootKeyId`.
-
-When decrypting a source record through a `recordKey`, the recipient ****MUST**** first decrypt the `recordKey` record, verify the payload binding fields against the source encrypted write, verify the source ciphertext against `dataCid` and `dataSize`, and then decrypt the source ciphertext with `contentEncryptionKey` and the source record's `initializationVector`.
 
 #### Audience Key Distribution
 
@@ -3091,6 +3028,8 @@ When a role record becomes active for a role that has `$audienceEncryption`, an 
 5. Encrypt the `audienceKey` data to the recipient's selected application-protocol public key.
 
 Before using an `audienceKey`, the recipient ****MUST**** verify that the payload and tags match, that the role record assigns the role to the recipient, that `publicKeyJwk` matches the role's `$audienceEncryption`, and that `privateKeyJwk` corresponds to `publicKeyJwk`. After verification, the role holder can decrypt source records whose envelope contains a matching `roleAudience` key-encryption entry.
+
+A DWN accepting an `audienceKey` write ****MUST**** verify that it stores an active role record whose protocol, role path, and recipient match the `audienceKey` record's `tags.protocol`, `tags.role`, and `recipient`. If no matching role record exists, the DWN ****MUST**** reject the write.
 
 Delegate access to recipient protocol/path private keys and role audience keys is provisioned separately from permission grants.
 
@@ -3107,6 +3046,9 @@ Delegate access to recipient protocol/path private keys and role audience keys i
 
 [[spec:RFC7517]]
 ~ [JSON Web Key (JWK)](https://www.rfc-editor.org/rfc/rfc7517) — Used for representing cryptographic keys in encryption and signing.
+
+[[spec:RFC7638]]
+~ [JSON Web Key (JWK) Thumbprint](https://www.rfc-editor.org/rfc/rfc7638) — Used for stable key identifiers in `keyEncryption` entries.
 
 [[spec:RFC7518]]
 ~ [JSON Web Algorithms (JWA)](https://www.rfc-editor.org/rfc/rfc7518) — Defines algorithm identifiers used for signing (EdDSA, ES256K, ES256) and AES Key Wrap.
