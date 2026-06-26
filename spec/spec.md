@@ -1734,7 +1734,7 @@ A `$ref` node is subject to the following constraints:
 
 1. **Root level only**: `$ref` ****MUST**** only appear at the root level of the `structure` hierarchy (i.e., the protocol path of the `$ref` node ****MUST NOT**** contain a `/`). The referenced path itself may be multi-segment (e.g., `"threads:thread/participant"` is valid as long as the node is at root level).
 
-2. **Pure attachment point**: A `$ref` node ****MUST NOT**** have any of the following directives: `$actions`, `$role`, `$size`, `$tags`, or `$encryption`. Authorization for the referenced type is governed by its own protocol's rules. Children defined under the `$ref` node belong to the composing protocol and may have their own directives.
+2. **Pure attachment point**: A `$ref` node ****MUST NOT**** have any of the following directives: `$actions`, `$role`, `$audienceEncryption`, `$size`, `$tags`, or `$encryption`. Authorization for the referenced type is governed by its own protocol's rules. Children defined under the `$ref` node belong to the composing protocol and may have their own directives.
 
 3. **Types exemption**: A structure key with a `$ref` directive is exempt from the requirement that it appear in the local `types` map. Type definitions (schema, dataFormats, encryptionRequired) for the `$ref` position are resolved from the **referenced** protocol's `types` map.
 
@@ -2578,6 +2578,8 @@ Sync is bidirectional. A full sync run performs pull (remote to local), push (lo
 6. Advance the directional checkpoint only after all delivered entries up to that cursor have been durably applied or classified as idempotent success.
 7. When requested, query both sides' canonical-scope fingerprints. Equal fingerprints plus no active terminal failures means the link is converged for that scope.
 
+For encrypted `RecordsWrite` entries, the sync agent also fetches authorized Encryption Protocol records required for decryption closure. Encryption dependencies are `audienceEpoch`, `audienceKey`, and `grantKey` records from the [Encryption Protocol](#encryption-protocol).
+
 Pull and push maintain independent checkpoints. A progress-token gap resets or repairs only the affected direction and link. Checkpoints are source-local; a token from one provider or logical stream ****MUST NOT**** be reused against another provider or stream.
 
 #### Replicated Apply
@@ -2600,7 +2602,7 @@ Replicated apply is the DWN admission surface used by sync. It runs normal messa
 - `Parent` / `Ancestor` — missing parent-chain records;
 - `Role` — missing protocol role record;
 - `Grant` — missing invoked permission grant;
-- `KeyDelivery` — missing key-delivery record;
+- `EncryptionProtocol` — missing `audienceEpoch`, `audienceKey`, or `grantKey` record;
 - `CrossProtocolRef` — missing record referenced through protocol composition;
 - `RecordData` — missing prior record data required for update validation.
 
@@ -2973,7 +2975,7 @@ The grantor ****MUST**** deliver grant keys whose decryption scope is covered by
 
 A role-audience grant key is the private key for one audience epoch. It is scoped by `(protocol, contextId, role, epoch, keyId)` and is usable only for `roleAudience` key-encryption entries matching that tuple.
 
-Sync for encrypted records under permission-grant authorization includes the `grantKey`, `audienceEpoch`, and `audienceKey` records needed to decrypt records covered by the invoked grants.
+Projected sync returns authorized `grantKey`, `audienceEpoch`, and `audienceKey` records as `encryptionRecord` dependencies when they are needed to decrypt returned encrypted records.
 
 ### Encryption Protocol {#encryption-protocol}
 
