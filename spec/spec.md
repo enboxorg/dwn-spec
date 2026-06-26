@@ -121,8 +121,8 @@ actions (read, create, update, delete, etc.) within the protocol context.
 
 [[def:Audience Key]]
 ~ A shared encryption capability for a role audience. Writers encrypt record
-Content Encryption Keys to the audience public key; active role holders receive
-the corresponding private key through key delivery.
+Content Encryption Keys to the audience public key; role holders receive the
+corresponding private key through key delivery.
 
 [[def:Permission Grant]]
 ~ An authorization record that allows a grantee DID to perform specific
@@ -1664,7 +1664,7 @@ Each rule set object in the `structure` ****MAY**** contain the following direct
 
 - `$actions` — Access control rules (see [Protocol Actions](#protocol-actions)).
 - `$role` — When `true`, records at this path serve as [[ref:Role]] assignments. The `recipient` of the role record is the DID granted the role. Role records ****MUST**** have a `recipient`. A given DID ****MUST NOT**** be assigned the same role more than once within the same parent context (duplicate recipients are rejected). Roles are scoped to their context — a role record under `thread/participant` grants the recipient access only within that thread's context. Deleting a role record revokes the role (the `isLatestBaseState` filter ensures deleted records are invisible during role lookups).
-- `$audienceEncryption` — Encryption configuration for a [[ref:Role]] audience. This directive ****MAY**** appear only on rule sets with `$role: true`. The public key is used by writers to wrap record CEKs for records readable by that role. The corresponding private key is delivered only to active role holders.
+- `$audienceEncryption` — Encryption configuration for a [[ref:Role]] audience. This directive ****MAY**** appear only on rule sets with `$role: true`. The public key is scoped to the role's protocol path and is used by writers to wrap record CEKs for records readable by that role. The corresponding private key is delivered to role holders.
   - `rootKeyId` — The fully qualified key ID associated with the audience key.
   - `publicKeyJwk` — The role audience X25519 public key as per [[spec:RFC7517]]. ****MUST**** have `crv` set to `X25519`.
 - `$size` — Size constraints: `{ min?: number, max?: number }` in bytes.
@@ -2873,9 +2873,9 @@ Each entry in the `keyEncryption` array has the following properties:
 
 ### Encryption Audience Selection
 
-Before encrypting a record, the writer determines the record's decrypt audiences from the read rules at the record's protocol path:
+Before encrypting a record, the writer determines the record's decrypt audiences from the read rules at the record's protocol path. Audience selection uses the source protocol configuration that governs the encrypted record.
 
-1. **Protocol/path audience**: select the record path's `$encryption` declaration. If the exact path has no `$encryption`, select the top-level protocol `$encryption`.
+1. **Protocol/path audience**: select the source record path's `$encryption` declaration. If the exact path has no `$encryption`, select the source protocol's top-level `$encryption`.
 2. **Actor-chain audiences**: include the source record's author and `recipient` if present. For read rules using `who: "author"` or `who: "recipient"`, resolve the referenced record from the current record or its ancestor chain and identify that record's author or recipient.
 3. **Role audiences**: for read rules using `role`, select the referenced role's `$audienceEncryption` declaration.
 
@@ -2966,7 +2966,12 @@ Protocol authorization is evaluated through the record's protocol rules and any 
 The key delivery protocol distributes encrypted key material needed by authorized readers:
 
 - `recordKey` delivers one encrypted record CEK to one actor-chain reader.
-- `audienceKey` delivers one role audience private key to one active role holder.
+- `audienceKey` delivers one role audience private key to one role holder.
+
+The source encrypted record and its key-delivery records select encryption targets from different sides of the exchange:
+
+- The source encrypted record's `protocolPath` and `roleAudience` entries use the source protocol configuration that governs the encrypted record.
+- The `recordKey` and `audienceKey` payloads are encrypted to the recipient's installed configuration for the same application protocol and path. The key delivery protocol does not define a separate delivery public key.
 
 #### Protocol Definition
 
@@ -3062,10 +3067,10 @@ The `audienceKey` record's tags ****MUST**** match the corresponding payload fie
 
 #### Record Key Distribution
 
-When an actor-chain reader needs access to an encrypted record, the implementation ****MUST****:
+When an actor-chain reader needs access to an encrypted record, an implementation with access to the source CEK ****MUST****:
 
 1. Select the CEK for the source encrypted write.
-2. Resolve the recipient's installed `ProtocolsConfigure` for the source record's `protocol`.
+2. Resolve, from the recipient's DWN endpoints, the recipient's installed `ProtocolsConfigure` for the source record's `protocol`.
 3. Select the recipient's `$encryption.publicKeyJwk` for the source record's exact `protocolPath`; if that path has no `$encryption` declaration, select the recipient's top-level protocol `$encryption.publicKeyJwk`. The selected declaration ****MUST**** exist.
 4. Write a `recordKey` record to the DWN that stores the source encrypted write, with `recipient` set to the reader DID and tags identifying the source encrypted write.
 5. Encrypt the `recordKey` data to the recipient's selected application-protocol public key.
@@ -3076,14 +3081,15 @@ When decrypting a source record through a `recordKey`, the recipient ****MUST***
 
 #### Audience Key Distribution
 
-When a DID is assigned a role that has `$audienceEncryption`, the DID creating the role record ****MUST**** deliver the corresponding audience private key to the role holder:
+When a role record becomes active for a role that has `$audienceEncryption`, an implementation that controls the corresponding audience private key ****MUST**** deliver it to the role holder:
 
-1. Resolve the recipient's installed `ProtocolsConfigure` for the source protocol.
-2. Select the recipient's `$encryption.publicKeyJwk` for the role path; if that path has no `$encryption` declaration, select the recipient's top-level protocol `$encryption.publicKeyJwk`. The selected declaration ****MUST**** exist.
-3. Write an `audienceKey` record to the DWN that stores the role record, with `recipient` set to the role holder DID and tags identifying the source protocol, role, and audience key.
-4. Encrypt the `audienceKey` data to the recipient's selected application-protocol public key.
+1. Verify that the role record assigns the role to the target DID.
+2. Resolve, from the recipient's DWN endpoints, the recipient's installed `ProtocolsConfigure` for the source protocol.
+3. Select the recipient's `$encryption.publicKeyJwk` for the role path; if that path has no `$encryption` declaration, select the recipient's top-level protocol `$encryption.publicKeyJwk`. The selected declaration ****MUST**** exist.
+4. Write an `audienceKey` record to the DWN that stores the role record, with `recipient` set to the role holder DID and tags identifying the source protocol, role, and audience key.
+5. Encrypt the `audienceKey` data to the recipient's selected application-protocol public key.
 
-After decrypting an `audienceKey`, a role holder can decrypt any source record whose envelope contains a matching `roleAudience` key-encryption entry.
+Before using an `audienceKey`, the recipient ****MUST**** verify that the payload and tags match, that the role record assigns the role to the recipient, that `publicKeyJwk` matches the source role's `$audienceEncryption`, and that `privateKeyJwk` corresponds to `publicKeyJwk`. After verification, the role holder can decrypt source records whose envelope contains a matching `roleAudience` key-encryption entry.
 
 Delegate access to recipient protocol/path private keys and role audience keys is provisioned separately from permission grants.
 
