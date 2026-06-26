@@ -3031,6 +3031,10 @@ Before using an `audienceKey`, the recipient ****MUST**** verify that the payloa
 
 A DWN accepting an `audienceKey` write ****MUST**** verify that it stores an active role record whose protocol, role path, and recipient match the `audienceKey` record's `tags.protocol`, `tags.role`, and `recipient`. If no matching role record exists, the DWN ****MUST**** reject the write.
 
+Operationally, when role-audience keys are rotated, implementations that support multiple authorized managers for the audience should keep those managers provisioned with the private keys needed to repair missing `audienceKey` deliveries for active role holders.
+
+A proxy re-encryption delivery mode can be added as an extension that lets a DWN perform audience-key fan-out without learning the delivered key material; direct `audienceKey` delivery is the required mechanism in this version.
+
 Delegate access to recipient protocol/path private keys and role audience keys is provisioned separately from permission grants.
 
 ## Normative References
