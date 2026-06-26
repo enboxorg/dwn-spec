@@ -17,11 +17,11 @@
     "$audienceEncryption": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["rootKeyId", "publicKeyJwk"],
+      "required": ["scheme"],
       "properties": {
-        "rootKeyId": { "type": "string" },
-        "publicKeyJwk": {
-          "$ref": "https://enbox.org/dwn/json-schemas/public-jwk.json"
+        "scheme": {
+          "type": "string",
+          "enum": ["roleAudience"]
         }
       }
     },

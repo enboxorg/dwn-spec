@@ -24,16 +24,15 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "rootKeyId": {
-          "type": "string"
-        },
-        "publicKeyJwk": {
-          "$ref": "https://identity.foundation/dwn/json-schemas/public-jwk.json"
+        "scheme": {
+          "type": "string",
+          "enum": [
+            "roleAudience"
+          ]
         }
       },
       "required": [
-        "rootKeyId",
-        "publicKeyJwk"
+        "scheme"
       ]
     },
     "$actions": {

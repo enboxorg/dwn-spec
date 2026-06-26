@@ -59,6 +59,10 @@
               "role": {
                 "type": "string"
               },
+              "epoch": {
+                "type": "integer",
+                "minimum": 1
+              },
               "ephemeralPublicKey": {
                 "$ref": "https://identity.foundation/dwn/json-schemas/public-jwk.json"
               },
@@ -85,7 +89,8 @@
                 },
                 "then": {
                   "required": [
-                    "role"
+                    "role",
+                    "epoch"
                   ]
                 }
               }
