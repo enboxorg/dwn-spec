@@ -132,7 +132,7 @@ decryption only; authorization comes from the referenced permission grant.
 [[def:Permission Grant]]
 ~ An authorization record that allows a grantee DID to perform specific
 operations on a DWN. Grants have a scope (interface, method, and optionally
-protocol/protocolPath/contextId), an expiration date, and optional conditions.
+protocol/protocolPath), an expiration date, and optional conditions.
 Managed via the permissions protocol at `https://tbd.website/dwn/permissions`.
 
 [[def:Permission Scope]]
@@ -1417,9 +1417,7 @@ Given a protocol with structure `thread > reply > reaction`:
 
 ##### Usage
 
-Context IDs serve several purposes:
-- **Protocol authorization scoping**: Permission grants can be scoped to a specific `contextId`, granting access to all records within that context subtree.
-- **Hierarchical queries**: Records within a protocol context can be queried by their `contextId`.
+Context IDs enable hierarchical queries: records within a protocol context can be queried by their `contextId`.
 
 #### Retained Record Processing
 
@@ -2304,9 +2302,7 @@ A protocol-scoped `Messages`/`Read` grant covers:
 
 A `Messages`/`Read` grant with `protocolPath` covers Records messages whose associated Records metadata matches the grant protocol and whose `protocolPath` is in the grant path subtree. A candidate protocol path is in scope when it equals the grant `protocolPath` or starts with the grant `protocolPath` followed by `/`.
 
-A `Messages`/`Read` grant with `contextId` covers Records messages whose associated Records metadata matches the grant protocol and whose `contextId` is in the grant context subtree. A candidate context is in scope when it equals the grant `contextId` or starts with the grant `contextId` followed by `/`.
-
-Narrow Messages grants (`protocolPath` or `contextId`) also cover the `ProtocolsConfigure` message for the same `protocol`, because protocol configuration metadata is required to interpret and validate authorized records. They do not cover `ProtocolsConfigure` messages for other protocols, including protocols referenced through a composed protocol's `uses` map unless those protocols are independently authorized by another grant or operation-specific dependency rule.
+Protocol-path Messages grants also cover the `ProtocolsConfigure` message for the same `protocol`, because protocol configuration metadata is required to interpret and validate authorized records. They do not cover `ProtocolsConfigure` messages for other protocols, including protocols referenced through a composed protocol's `uses` map unless those protocols are independently authorized by another grant or operation-specific dependency rule.
 
 A `Messages`/`Read` grant scoped directly to the Permissions protocol does not grant blanket access to permission protocol records by their outer record protocol; permission protocol records are authorized through their embedded permission scope. Permission records, encryption protocol records, and other dependency messages require explicit dependency authorization rules when they are not independently covered as primary messages.
 
@@ -2499,7 +2495,7 @@ A non-tenant author using permission-grant authorization ****MUST**** include `p
 
 Every subscription filter ****MUST**** be covered by at least one invoked grant. An empty `filters` array requests all message events and is only authorized for the [[ref:Tenant]] or at least one unscoped `Messages`/`Read` grant.
 
-The `MessagesSubscribe` descriptor defined here is authorized at unscoped or protocol granularity. A protocol-scoped `Messages`/`Read` grant can authorize filters for that protocol, including filters that further narrow by `protocolPathPrefix` or `contextIdPrefix`. A `protocolPath`-scoped or `contextId`-scoped `Messages`/`Read` grant does not authorize `MessagesSubscribe` filters. Narrow live subscriptions require explicit projection semantics that are not defined by this section.
+The `MessagesSubscribe` descriptor defined here is authorized at unscoped or protocol granularity. A protocol-scoped `Messages`/`Read` grant can authorize filters that narrow within that protocol. A `protocolPath`-scoped `Messages`/`Read` grant does not authorize `MessagesSubscribe` filters. Narrow live subscriptions require explicit projection semantics that are not defined by this section.
 
 For delegated subscriptions, the DWN ****MUST**** validate every invoked grant when the subscription is opened. Before delivering each event, the DWN ****MUST**** revalidate the invoked grant set against the delivery time. If any invoked grant is expired, revoked, unresolved, or otherwise invalid at delivery time, the DWN ****MUST NOT**** deliver the event. Instead, it ****MUST**** send a terminal subscription error and close the subscription.
 
@@ -2718,7 +2714,7 @@ When a message invokes one or more permission grants, the implementation ****MUS
 1. **Grantor/grantee match**: The grantor of the grant ****MUST**** be the [[ref:Tenant]] (or the tenant must be acting through delegation). The grantee ****MUST**** match the message author.
 2. **Active period**: The current time ****MUST**** be between the grant's `dateCreated` (from the `RecordsWrite` message) and `dateExpires`.
 3. **Revocation check**: There ****MUST NOT**** be an active `PermissionRevocation` record nested under the grant.
-4. **Scope match**: The message's interface and method ****MUST**** match the grant's scope. For Records scopes, the protocol (and optionally `protocolPath` or `contextId`) ****MUST**** match. For Messages scopes, apply the operation-specific coverage rules for `MessagesRead`, `MessagesQuery`, or `MessagesSubscribe`.
+4. **Scope match**: The message's interface and method ****MUST**** match the grant's scope. For Records scopes, the protocol and optional `protocolPath` ****MUST**** match. For Messages scopes, apply the operation-specific coverage rules for `MessagesRead`, `MessagesQuery`, or `MessagesSubscribe`.
 5. **Conditions check**: If the grant has conditions (e.g., `publication: "Required"`), the message ****MUST**** satisfy them.
 
 Messages `permissionGrantIds` is always an array, including the single-grant case. Grant sets are all-or-nothing: invalid, expired, revoked, unresolved, or wrong-interface grants in the set ****MUST**** fail the whole request. Direct Records and Protocols operations use the singular `permissionGrantId` field.
@@ -2745,6 +2741,8 @@ A delegated grant authorizes operations only. When the authorized records are en
 
 Permission scopes define the bounds of what a grant authorizes. There are three variants:
 
+Context-scoped permission grants are deferred. Permission scopes do not use `contextId`; encrypted context-limited access requires a future design that avoids over-delivering protocol or path private keys.
+
 **Protocols Scope:**
 ```json
 {
@@ -2766,12 +2764,10 @@ Permission scopes define the bounds of what a grant authorizes. There are three 
 ```
 - `Messages`/`Read` is the unified scope that authorizes `MessagesRead`, `MessagesQuery`, and `MessagesSubscribe`.
 - `protocol` is optional. When present, it restricts the grant to messages for that specific protocol.
-- `contextId` and `protocolPath` are mutually exclusive — specify one or neither, not both.
-- `contextId` and `protocolPath` require `protocol`.
-- `contextId` scopes the grant to a specific protocol context subtree. Permission grant matching treats a candidate context as in scope when it equals the scoped context ID or starts with the scoped context ID followed by `/`.
+- `protocolPath` requires `protocol`.
 - `protocolPath` scopes the grant to a protocol path subtree. Permission grant matching treats a candidate protocol path as in scope when it equals the scoped protocol path or starts with the scoped protocol path followed by `/`.
-- `contextId` and `protocolPath` values ****MUST NOT**** exceed 600 characters.
-- Operation support is not identical for every scope shape. Direct `MessagesRead` supports protocol, protocol path subtree, and context subtree matching for Records messages, and same-protocol `ProtocolsConfigure` metadata reads for any of those scope shapes. `MessagesQuery` and `MessagesSubscribe` feed filters are authorized at unscoped or protocol-root granularity in this implementation; protocol-root grants can authorize filters that further narrow by `protocolPathPrefix` or `contextIdPrefix`, but grants scoped directly to `protocolPath` or `contextId` do not authorize durable feed sync.
+- `protocolPath` values ****MUST NOT**** exceed 600 characters.
+- Operation support is not identical for every scope shape. Direct `MessagesRead` supports protocol and protocol path subtree matching for Records messages, and same-protocol `ProtocolsConfigure` metadata reads for those scope shapes. `MessagesQuery` and `MessagesSubscribe` feed filters are authorized at unscoped or protocol-root granularity in this implementation; protocol-root grants can authorize filters that further narrow by `protocolPathPrefix`, but grants scoped directly to `protocolPath` do not authorize durable feed sync.
 
 **Records Scope:**
 ```json
@@ -2779,15 +2775,12 @@ Permission scopes define the bounds of what a grant authorizes. There are three 
   "interface": "Records",
   "method": "Read" | "Write" | "Query" | "Subscribe" | "Delete" | "Count",
   "protocol": "https://example.com/protocol/...",
-  "contextId": "abc123/def456",
   "protocolPath": "thread/reply"
 }
 ```
 - `protocol` is **required** for Records scopes.
-- `contextId` and `protocolPath` are mutually exclusive — specify one or neither, not both.
-- `contextId` scopes the grant to a specific protocol context subtree. Permission grant matching treats a candidate context as in scope when it equals the scoped context ID or starts with the scoped context ID followed by `/`.
 - `protocolPath` scopes the grant to a protocol path subtree. Permission grant matching treats a candidate protocol path as in scope when it equals the scoped protocol path or starts with the scoped protocol path followed by `/`.
-- `contextId` and `protocolPath` values ****MUST NOT**** exceed 600 characters.
+- `protocolPath` values ****MUST NOT**** exceed 600 characters.
 
 ### Permission Conditions {#permission-conditions}
 
