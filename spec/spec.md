@@ -2741,7 +2741,7 @@ A delegated grant authorizes operations only. When the authorized records are en
 
 Permission scopes define the bounds of what a grant authorizes. There are three variants:
 
-Context-scoped permission grants are deferred. Permission scopes do not use `contextId`; encrypted context-limited access requires a future design that avoids over-delivering protocol or path private keys.
+Context-scoped permission grants are deferred. Permission scopes do not use `contextId`; context-scoped encrypted access will be specified separately.
 
 **Protocols Scope:**
 ```json
@@ -2767,7 +2767,8 @@ Context-scoped permission grants are deferred. Permission scopes do not use `con
 - `protocolPath` requires `protocol`.
 - `protocolPath` scopes the grant to a protocol path subtree. Permission grant matching treats a candidate protocol path as in scope when it equals the scoped protocol path or starts with the scoped protocol path followed by `/`.
 - `protocolPath` values ****MUST NOT**** exceed 600 characters.
-- Operation support is not identical for every scope shape. Direct `MessagesRead` supports protocol and protocol path subtree matching for Records messages, and same-protocol `ProtocolsConfigure` metadata reads for those scope shapes. `MessagesQuery` and `MessagesSubscribe` feed filters are authorized at unscoped or protocol-root granularity in this implementation; protocol-root grants can authorize filters that further narrow by `protocolPathPrefix`, but grants scoped directly to `protocolPath` do not authorize durable feed sync.
+- `MessagesRead` supports unscoped, protocol, and `protocolPath` grants. Protocol and `protocolPath` grants also permit the same-protocol `ProtocolsConfigure` message.
+- `MessagesQuery` and `MessagesSubscribe` support unscoped and protocol grants. Protocol grants can authorize filters that further narrow by `protocolPathPrefix`; grants scoped directly to `protocolPath` do not authorize durable feed sync.
 
 **Records Scope:**
 ```json
