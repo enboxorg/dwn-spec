@@ -2980,9 +2980,11 @@ A permission grantee decrypts encrypted records using key material delivered by 
 
 A protocol/path grant key is a derived private key using the `protocolPath` derivation scheme. A protocol-scoped key uses the path `["protocolPath", "<protocol-uri>"]` and can derive encrypted path keys for the protocol. A path-scoped key uses the path `["protocolPath", "<protocol-uri>", "<root-type>", ...]` and can derive encrypted descendant path keys.
 
-The grantor ****MUST**** deliver grant keys whose decryption scope is covered by the grantee's active read grants. A protocol-scoped grant key requires protocol-scoped read authorization. A path-scoped grant key requires read authorization for the path subtree reachable from the delivered derivation path. Write-only grants do not require grant keys.
+The grantor ****MUST**** deliver grant keys whose decryption scope is covered by the grantee's active read grants. A protocol-scoped grant key requires protocol-scoped read authorization. A path-scoped grant key requires read authorization for the path subtree reachable from the delivered derivation path. For cross-protocol actor-chain audiences, grant keys use the referenced actor protocol/path key namespace. Write-only grants do not require grant keys.
 
-Role audience private keys are delivered only through `audienceKey` records to active role holders.
+Delegated grantees receive decryption material from the effective DID. Writers target the effective actor DID or role audience during encryption audience selection; they do not target delegate DIDs merely because a delegate may later read the record. A delegate decrypts using grant keys or role-audience private keys provisioned by the effective DID.
+
+Role audience private keys are issued through `audienceKey` records to active role holders. A role holder can provision its own delegates with role-audience private keys it has received.
 
 Projected sync returns authorized `grantKey`, `audienceEpoch`, and `audienceKey` records as `encryptionRecord` dependencies when they are needed to decrypt returned encrypted records.
 
