@@ -121,7 +121,7 @@ actions (read, create, update, delete, etc.) within the protocol context.
 
 [[def:Audience Key]]
 ~ A shared encryption capability for a role audience. Writers encrypt record
-Content Encryption Keys to the current audience epoch public key; role holders
+Content Encryption Keys to a selected audience epoch public key; role holders
 receive the corresponding private key through the encryption protocol.
 
 [[def:Grant Key]]
@@ -2880,7 +2880,7 @@ Before encrypting an application protocol record, the writer determines the reco
 
 1. **Protocol/path audience**: select the source record path's `$encryption` declaration. If the exact path has no `$encryption`, select the source protocol's top-level `$encryption`.
 2. **Actor-chain audiences**: include the source record's author and `recipient` if present. For read rules using `who: "author"` or `who: "recipient"`, use the source record when `of` is omitted; otherwise resolve the referenced record from the current record or its ancestor chain and identify that record's author or recipient. For each actor DID, resolve the actor's installed `ProtocolsConfigure` for the source record's protocol, then select the actor's exact path `$encryption.publicKeyJwk`; if that path has no `$encryption` declaration, select the actor's top-level protocol `$encryption.publicKeyJwk`. The selected declaration ****MUST**** exist.
-3. **Role audiences**: for read rules using `role`, resolve the current [Audience Epoch](#audience-epoch) for the `(protocol, contextId, role)` tuple of the referenced role audience.
+3. **Role audiences**: for read rules using `role`, select an accepted [Audience Epoch](#audience-epoch) for the `(protocol, contextId, role)` tuple of the referenced role audience.
 
 The record envelope ****MUST**** include one key-encryption entry for each selected target public key. Entries using protocol/path keys use `derivationScheme: "protocolPath"`. Entries using role audience keys use `derivationScheme: "roleAudience"`.
 
@@ -2960,7 +2960,7 @@ To decrypt a record using a `keyEncryption` entry, an implementation ****MUST***
 A multi-party encrypted record is encrypted once with a record CEK. Access to that CEK is provided according to the read audience:
 
 1. **Actor-chain access**: the source record author, source record recipient, and readers identified by `who: "author"` or `who: "recipient"` rules use `protocolPath` key-encryption entries encrypted to their installed source-protocol path public keys.
-2. **Role-audience access**: readers identified by `role` rules use the role's delivered [[ref:Audience Key]]. The record envelope wraps the CEK to the current role audience public key using a `roleAudience` key-encryption entry.
+2. **Role-audience access**: readers identified by `role` rules use the role's delivered [[ref:Audience Key]]. The record envelope wraps the CEK to a selected role audience epoch public key using a `roleAudience` key-encryption entry.
 
 If an encrypted record's read rules include both actor-chain and role-audience access, the record uses both mechanisms. A writer ****MUST**** be able to resolve each required role audience epoch before creating an encrypted record readable by that role.
 
@@ -3086,7 +3086,7 @@ The `audienceEpoch` record's tags ****MUST**** match the corresponding payload f
 
 A role audience key pair for a new epoch ****MUST**** be a fresh X25519 key pair.
 
-A DWN accepting an `audienceEpoch` write ****MUST**** verify that the referenced role path has `$role: true` and `$audienceEncryption`, and that the writer is authorized to create role records at the referenced role path in the referenced context. If an active epoch already exists for the same `(protocol, contextId, role)`, the new `epoch` value ****MUST**** be greater than the current epoch.
+A DWN accepting an `audienceEpoch` write ****MUST**** verify that the referenced role path has `$role: true` and `$audienceEncryption`, and that the writer is authorized to create role records at the referenced role path in the referenced context. The DWN ****MUST**** reject an `audienceEpoch` write if it stores an accepted `audienceEpoch` for the same `(protocol, contextId, role, epoch)` with a different `keyId` or `publicKeyJwk`.
 
 The current audience epoch is the accepted `audienceEpoch` record with the greatest `epoch` value for the same `(protocol, contextId, role)`.
 
@@ -3150,7 +3150,7 @@ The `grantKey` record's `recipient` is the permission grantee DID. The `grantKey
 
 #### Audience Key Distribution
 
-When a role record becomes active for a role that has `$audienceEncryption`, an implementation that controls the current audience epoch private key ****MUST**** deliver it to the role holder:
+When a role record becomes active for a role that has `$audienceEncryption`, an implementation that controls an audience epoch private key the holder is intended to use ****MUST**** deliver it to the role holder:
 
 1. Verify that the role record assigns the role to the target DID.
 2. Resolve, from the recipient's DWN endpoints, the recipient's installed `ProtocolsConfigure` for the protocol containing the role.
@@ -3174,15 +3174,15 @@ The `grantKey` data ****MUST**** be encrypted using a `protocolPath` key-encrypt
 
 For each role path with `$audienceEncryption`, a DID authorized to create role records at that path creates an initial `audienceEpoch` record for the role audience before encrypted records are written to that audience. The DID retains the epoch private key and writes an `audienceKey` record for each active role holder.
 
-When a record is readable by a role audience, the writer ****MUST**** resolve the current `audienceEpoch` for `(protocol, contextId, role)` and wrap the record CEK to that epoch's `publicKeyJwk`. A DWN accepting the encrypted write ****MUST**** verify that each `roleAudience` key-encryption entry's `role`, `epoch`, and `keyId` match the current `audienceEpoch` for that role audience.
+When a record is readable by a role audience, the writer ****MUST**** select an accepted `audienceEpoch` for `(protocol, contextId, role)` and wrap the record CEK to that epoch's `publicKeyJwk`. A DWN accepting the encrypted write ****MUST**** verify that each `roleAudience` key-encryption entry's `role`, `epoch`, and `keyId` match an accepted `audienceEpoch` for that role audience. The selected epoch is part of the encryption binding; later accepted epochs do not invalidate records encrypted to earlier epochs.
 
 To read a role-audience encrypted record, a role holder reads its `audienceKey` record, decrypts it with the role holder's application-protocol private key, verifies it against the matching `audienceEpoch`, and uses the delivered audience private key to unwrap record CEKs for that `(protocol, contextId, role, epoch, keyId)`.
 
-Adding a role holder requires an `audienceKey` delivery for the current epoch. If the recipient has not installed the application protocol or has no usable `$encryption` declaration, delivery cannot complete and can be retried after the recipient becomes addressable.
+Adding a role holder requires an `audienceKey` delivery for each epoch whose records the holder is intended to decrypt. If the recipient has not installed the application protocol or has no usable `$encryption` declaration, delivery cannot complete and can be retried after the recipient becomes addressable.
 
-Adding a role holder to the current epoch gives that holder access to records encrypted to that epoch. To admit a role holder without granting access to earlier records in the current epoch, an authorized DID creates a later audience epoch and delivers that epoch to the active role holders.
+Adding a role holder to an existing epoch gives that holder access to records encrypted to that epoch. To admit a role holder without granting access to records already encrypted to an existing epoch, an authorized DID creates a later audience epoch and delivers that epoch to the active role holders.
 
-Removing a role holder requires a later audience epoch to exclude that holder from future encrypted records. Records encrypted to older epochs remain decryptable by holders of the older audience private keys.
+Removing a role holder requires a later audience epoch to exclude that holder from records encrypted to the later epoch. Records encrypted to older epochs remain decryptable by holders of the older audience private keys.
 
 Permission grantees decrypt records through protocol/path `grantKey` records. Role audience private keys remain tied to role membership and are delivered through `audienceKey` records.
 
