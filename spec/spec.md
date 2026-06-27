@@ -2585,7 +2585,7 @@ Sync is bidirectional. A full sync run performs pull (remote to local), push (lo
 6. Advance the directional checkpoint only after all delivered entries up to that cursor have been durably applied or classified as idempotent success.
 7. When requested, query both sides' canonical-scope fingerprints. Equal fingerprints plus no active terminal failures means the link is converged for that scope.
 
-For encrypted `RecordsWrite` entries, the sync agent also fetches authorized Encryption Protocol records required for decryption closure. Encryption dependencies are `audienceEpoch`, `audienceKey`, and `grantKey` records from the [Encryption Protocol](#encryption-protocol).
+Encrypted `RecordsWrite` entries use the decryption-closure rules defined in [Grant Decryption Keys](#grant-decryption-keys) and [Encryption Protocol](#encryption-protocol). Required `audienceEpoch`, `audienceKey`, and `grantKey` records are ordinary Records messages in the Encryption Protocol; sync agents obtain them through normal feed delivery or dependency-closure repair.
 
 Pull and push maintain independent checkpoints. A progress-token gap resets or repairs only the affected direction and link. Checkpoints are source-local; a token from one provider or logical stream ****MUST NOT**** be reused against another provider or stream.
 
@@ -2989,7 +2989,7 @@ Delegated grantees receive decryption material from the effective DID. Writers t
 
 Role audience private keys are issued through `audienceKey` records to active role holders. A role holder can provision its own delegates with role-audience private keys it has received.
 
-Projected sync returns authorized `grantKey`, `audienceEpoch`, and `audienceKey` records as `encryptionRecord` dependencies when they are needed to decrypt returned encrypted records.
+A receiver has decryption closure only after it has the authorized `grantKey`, `audienceEpoch`, or `audienceKey` records required by the encrypted records it receives. Replication and sync mechanisms ****MUST**** make those Encryption Protocol records available through their normal message delivery or dependency-closure repair mechanism.
 
 ### Encryption Protocol {#encryption-protocol}
 
