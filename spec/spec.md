@@ -3160,7 +3160,7 @@ When a role record becomes active for a role that has `$audienceEncryption`, an 
 
 Before using an `audienceKey`, the recipient ****MUST**** verify that the payload and tags match, that the role record assigns the role to the recipient, that the matching `audienceEpoch` has the same `keyId` and `publicKeyJwk`, that `keyId` is the `base64url` encoded SHA-256 JWK Thumbprint ([[spec:RFC7638]]) of `publicKeyJwk`, and that `privateKeyJwk` corresponds to `publicKeyJwk`.
 
-A DWN accepting an `audienceKey` write ****MUST**** verify that it stores the matching `audienceEpoch` record, that it stores an active role record whose protocol, context, role path, and recipient match the `audienceKey` record's tags and `recipient`, and that the writer is authorized to create role records at the referenced role path in the referenced context. If any verification fails, the DWN ****MUST**** reject the write.
+A DWN accepting an `audienceKey` write ****MUST**** verify that the write is encrypted, that it stores the matching `audienceEpoch` record, that it stores an active role record whose protocol, context, role path, and recipient match the `audienceKey` record's tags and `recipient`, and that the writer is authorized to create role records at the referenced role path in the referenced context. If any verification fails, the DWN ****MUST**** reject the write.
 
 #### Grant Key Distribution
 
@@ -3168,7 +3168,7 @@ When a grantor creates a read grant for encrypted records, the grantor delivers 
 
 A persisted `grantKey` delivery requires a grantee grant-key public key. A grantee with DWN endpoints establishes this key by installing the encryption protocol with an encryption key for the `grantKey` path. A grantee created in a connection flow establishes the key through that connection flow.
 
-The `grantKey` data ****MUST**** be encrypted using a `protocolPath` key-encryption entry for the encryption protocol's `grantKey` path, to a grantee key-agreement public key established for grant-key delivery. A DWN accepting a `grantKey` write ****MUST**** verify that it stores the referenced active permission grant, that the `grantKey` recipient is the grant recipient, that the `grantKey` tags identify a scope covered by the grant, and that the record author is the grantor or is acting on behalf of the grantor through a delegated grant.
+The `grantKey` data ****MUST**** be encrypted using a `protocolPath` key-encryption entry for the encryption protocol's `grantKey` path, to a grantee key-agreement public key established for grant-key delivery. A DWN accepting a `grantKey` write ****MUST**** verify that the write is encrypted, that it stores the referenced active permission grant, that the `grantKey` recipient is the grant recipient, that the `grantKey` tags identify a scope covered by the grant, and that the record author is the grantor or is acting on behalf of the grantor through a delegated grant.
 
 #### Role Audience Lifecycle
 
