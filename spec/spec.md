@@ -1523,7 +1523,7 @@ When processing a `ProtocolsConfigure` message, a conforming implementation ****
 3. **Version tracking**: All `ProtocolsConfigure` messages for the same `protocol` URI ****MUST**** be stored, not just the newest. The implementation ****MUST**** track which version is the latest via an `isLatestBaseState` flag (or equivalent). This is required for **temporal protocol governance**: records created under an older protocol version continue to be governed by that version's rules. When evaluating protocol authorization, the implementation ****MUST**** use the protocol definition that was active at the time the governed record was created (`messageTimestamp` of the governing `ProtocolsConfigure` ****MUST**** be less than or equal to the `messageTimestamp` of the record being authorized).
 4. **Conflict resolution**: If a configuration already exists for the same `protocol` URI with the same `messageTimestamp`, the message with the lexicographically greater CID wins.
 5. Perform any indexing, setup, or optimization processes required to enforce the protocol rules.
-6. Validate encryption configuration: each path whose type has `encryptionRequired: true` ****MUST**** resolve a `$encryption` directive from the exact path or the top-level protocol definition. Each read rule on an encrypted path ****MUST**** resolve through actor-chain or role-audience selection. If that path grants encrypted read access through a `role`, the referenced role ****MUST**** have `$audienceEncryption`.
+6. Validate encryption configuration: each path whose type has `encryptionRequired: true` ****MUST**** resolve a `$encryption` directive from the protocol definition that owns the encrypted path. Each read rule on an encrypted path ****MUST**** resolve through actor-chain or role-audience selection. If that path grants encrypted read access through a `role`, the referenced role ****MUST**** have `$audienceEncryption`.
 7. Store the configuration.
 8. **Config-validity reconciliation**: After storing a `ProtocolsConfigure`, the implementation ****MUST**** re-evaluate stored initial `RecordsWrite` messages for that protocol against the governing protocol definition now known for each record's initial `messageTimestamp`. A record whose initial write remains valid under an older governing protocol definition ****MUST NOT**** be removed merely because a later protocol definition is stricter. A record whose now-known governing definition clearly does not permit its initial write ****MUST**** be removed from the local active record set. This reconciliation is limited to config-owned checks such as type/schema/dataFormat/encryption, size, tags, squash eligibility, role-recipient shape, and static create-action allowance. It ****MUST NOT**** re-run live grant, role, delegate, parent, or record-limit authorization; if validity depends on a missing dependency record, the stored record ****MUST**** be preserved. Descendant records ****MUST**** be evaluated independently rather than cascade-purged. The implementation ****MUST NOT**** synthesize a `RecordsDelete` tombstone unless it can produce a valid authorization for that delete; local purge/repair is acceptable. Stateful admission constraints such as `$recordLimit` are enforced when processing inbound `RecordsWrite` messages and need not be replayed during config-validity reconciliation.
 
@@ -1739,6 +1739,12 @@ A `$ref` node is subject to the following constraints:
 3. **Types exemption**: A structure key with a `$ref` directive is exempt from the requirement that it appear in the local `types` map. Type definitions (schema, dataFormats, encryptionRequired) for the `$ref` position are resolved from the **referenced** protocol's `types` map.
 
 4. **Alias validity**: The alias portion of the `$ref` value ****MUST**** exist as a key in the `uses` map.
+
+###### Encryption and `$ref`
+
+Composition does not merge encryption key namespaces. A record at a `$ref` position uses the referenced protocol's type definition, `encryptionRequired` value, and `$encryption` declarations. Children defined under the `$ref` node belong to the composing protocol and use the composing protocol's type definitions and `$encryption` declarations.
+
+When an encrypted record's read rule references a cross-protocol actor or role using `alias:path`, the selected encryption audience uses the referenced protocol URI and referenced protocol path. Local actor and role references use the composing protocol and local path.
 
 ###### Validation Pipeline
 
@@ -2847,6 +2853,7 @@ The encryption property ****MUST**** be structured as follows:
       "algorithm": "X25519-HKDF-SHA256+A256KW",
       "keyId": "<base64url-jwk-thumbprint>",
       "derivationScheme": "roleAudience",
+      "protocol": "https://example.com/protocol/chat",
       "role": "chat/member",
       "epoch": 7,
       "ephemeralPublicKey": { "kty": "OKP", "crv": "X25519", "x": "<base64url>" },
@@ -2869,18 +2876,19 @@ Each entry in the `keyEncryption` array has the following properties:
 - `algorithm` — ****MUST**** be `"X25519-HKDF-SHA256+A256KW"`.
 - `keyId` — ****MUST**** be the `base64url` encoded SHA-256 JWK Thumbprint ([[spec:RFC7638]]) of the public key used to wrap the CEK.
 - `derivationScheme` — ****MUST**** be `"protocolPath"` or `"roleAudience"`.
-- `role` — ****MUST**** be present for `"roleAudience"` entries and is absent for `"protocolPath"` entries. Its value is the role path whose `$audienceEncryption` declaration was selected.
+- `protocol` — ****MUST**** be present for `"roleAudience"` entries and is absent for `"protocolPath"` entries. Its value is the protocol URI containing the role path whose `$audienceEncryption` declaration was selected.
+- `role` — ****MUST**** be present for `"roleAudience"` entries and is absent for `"protocolPath"` entries. Its value is the role path within `protocol` whose `$audienceEncryption` declaration was selected.
 - `epoch` — ****MUST**** be present for `"roleAudience"` entries and is absent for `"protocolPath"` entries. Its value is the audience epoch used to select the role audience public key.
 - `ephemeralPublicKey` — The ephemeral public key in JWK format ([[spec:RFC7517]]) used for X25519 key agreement. ****MUST**** use curve `X25519`.
 - `encryptedKey` — ****MUST**** be a `base64url` encoded string of the wrapped CEK.
 
 ### Encryption Audience Selection
 
-Before encrypting an application protocol record, the writer determines the record's decrypt audiences from the read rules at the record's protocol path. Audience selection starts from the protocol configuration that governs the encrypted record. A role audience uses the configuration that contains the referenced role.
+Before encrypting an application protocol record, the writer determines the record's decrypt audiences from the read rules at the record's protocol path. Audience selection starts from the protocol configuration that governs the encrypted record. Cross-protocol references are resolved through the governing protocol's `uses` map.
 
-1. **Protocol/path audience**: select the source record path's `$encryption` declaration. If the exact path has no `$encryption`, select the source protocol's top-level `$encryption`.
-2. **Actor-chain audiences**: include the source record's author and `recipient` if present. For read rules using `who: "author"` or `who: "recipient"`, use the source record when `of` is omitted; otherwise resolve the referenced record from the current record or its ancestor chain and identify that record's author or recipient. For each actor DID, resolve the actor's installed `ProtocolsConfigure` for the source record's protocol, then select the actor's exact path `$encryption.publicKeyJwk`; if that path has no `$encryption` declaration, select the actor's top-level protocol `$encryption.publicKeyJwk`. The selected declaration ****MUST**** exist.
-3. **Role audiences**: for read rules using `role`, select an accepted [Audience Epoch](#audience-epoch) for the `(protocol, contextId, role)` tuple of the referenced role audience.
+1. **Protocol/path audience**: select the encrypted record's own protocol path `$encryption` declaration. If the exact path has no `$encryption`, select the encrypted record's protocol-level `$encryption`. For a record at a `$ref` position, the record's own protocol path is the referenced protocol path. Children under a `$ref` node use the composing protocol path.
+2. **Actor-chain audiences**: include the encrypted record's author and `recipient` if present, using the encrypted record's own protocol path. For read rules using `who: "author"` or `who: "recipient"`, use the encrypted record when `of` is omitted; otherwise resolve the referenced record from the current record or its ancestor chain and identify that record's author or recipient. For each actor DID, resolve the actor's installed `ProtocolsConfigure` for the referenced record's protocol, then select the referenced record's exact path `$encryption.publicKeyJwk`; if that path has no `$encryption` declaration, select that protocol's top-level `$encryption.publicKeyJwk`. The selected declaration ****MUST**** exist.
+3. **Role audiences**: for read rules using `role`, resolve the role's protocol URI and protocol path. For cross-protocol roles, resolve the alias through `uses`. Select an accepted [Audience Epoch](#audience-epoch) for the `(protocol, contextId, role)` tuple of the referenced role audience.
 
 The record envelope ****MUST**** include one key-encryption entry for each selected target public key. Entries using protocol/path keys use `derivationScheme: "protocolPath"`. Entries using role audience keys use `derivationScheme: "roleAudience"`.
 
@@ -2892,7 +2900,7 @@ To encrypt an application protocol record, an implementation ****MUST**** procee
 2. Generate a random 16-byte `initializationVector`.
 3. Encrypt the record data with AES-256-CTR using the CEK, the `initializationVector` as the initial counter block, and a 128-bit counter field. The resulting ciphertext is the record data stored in the DWN data layer. The `descriptor.dataCid` and `descriptor.dataSize` are computed over the ciphertext.
 4. Determine the record's encryption audiences using [Encryption Audience Selection](#encryption-audience-selection).
-5. For each selected target public key, set the key-encryption entry's `keyId` to that public key's JWK Thumbprint. For `roleAudience` entries, also set `role` and `epoch` from the selected audience epoch.
+5. For each selected target public key, set the key-encryption entry's `keyId` to that public key's JWK Thumbprint. For `roleAudience` entries, also set `protocol`, `role`, and `epoch` from the selected audience epoch.
 6. Generate an ephemeral X25519 key pair for each key-encryption entry.
 7. Compute the shared secret: `Z = X25519(ephemeral_private, target_public)`.
 8. Derive a Key Encryption Key (KEK) from `Z` using HKDF-SHA-256 with `salt` set to the empty byte string, `info` set to the UTF-8 bytes of `DWN-X25519-HKDF-SHA256+A256KW`, and `L = 32`.
@@ -2946,10 +2954,10 @@ To decrypt a record using a `keyEncryption` entry, an implementation ****MUST***
 1. Verify that `encryption.algorithm` is `"A256CTR"`.
 2. Find a `keyEncryption` entry whose `keyId` matches the JWK Thumbprint of a public key corresponding to a private key available to the decryptor.
 3. Select the matching private key:
-   - For `protocolPath` on an application protocol record, derive or select candidate private keys for the record protocol path and choose the key whose public key thumbprint matches `keyId`.
+   - For `protocolPath` on an application protocol record, derive or select candidate private keys for the protocol paths selected by actor-chain audience resolution and choose the key whose public key thumbprint matches `keyId`.
    - For `protocolPath` on an `audienceKey` record, derive or select candidate private keys for the protocol and role path identified by the record tags, including the top-level protocol key fallback, and choose the key whose public key thumbprint matches `keyId`.
    - For `protocolPath` on a `grantKey` record, derive or select the grantee key-agreement private key for the encryption protocol's `grantKey` path and choose the key whose public key thumbprint matches `keyId`.
-   - For `roleAudience`, select the delivered audience private key whose public key thumbprint matches `keyId` and whose delivered role and epoch match `role` and `epoch`.
+   - For `roleAudience`, select the delivered audience private key whose public key thumbprint matches `keyId` and whose delivered protocol, role, and epoch match `protocol`, `role`, and `epoch`.
 4. Compute the X25519 shared secret using the selected private key and the `ephemeralPublicKey` from the key-encryption entry.
 5. Derive the KEK with the same HKDF-SHA-256 parameters used during encryption and unwrap the CEK from `encryptedKey` using AES-256 Key Unwrap.
 6. Retrieve the ciphertext from the DWN data layer and verify it against `descriptor.dataCid` and `descriptor.dataSize`.
@@ -3174,7 +3182,7 @@ The `grantKey` data ****MUST**** be encrypted using a `protocolPath` key-encrypt
 
 For each role path with `$audienceEncryption`, a DID authorized to create role records at that path creates an initial `audienceEpoch` record for the role audience before encrypted records are written to that audience. The DID retains the epoch private key and writes an `audienceKey` record for each active role holder.
 
-When a record is readable by a role audience, the writer ****MUST**** select an accepted `audienceEpoch` for `(protocol, contextId, role)` and wrap the record CEK to that epoch's `publicKeyJwk`. A DWN accepting the encrypted write ****MUST**** verify that each `roleAudience` key-encryption entry's `role`, `epoch`, and `keyId` match an accepted `audienceEpoch` for that role audience. The selected epoch is part of the encryption binding; later accepted epochs do not invalidate records encrypted to earlier epochs.
+When a record is readable by a role audience, the writer ****MUST**** select an accepted `audienceEpoch` for `(protocol, contextId, role)` and wrap the record CEK to that epoch's `publicKeyJwk`. A DWN accepting the encrypted write ****MUST**** verify that each `roleAudience` key-encryption entry's `protocol`, `role`, `epoch`, and `keyId` match an accepted `audienceEpoch` for that role audience. The selected epoch is part of the encryption binding; later accepted epochs do not invalidate records encrypted to earlier epochs.
 
 To read a role-audience encrypted record, a role holder reads its `audienceKey` record, decrypts it with the role holder's application-protocol private key, verifies it against the matching `audienceEpoch`, and uses the delivered audience private key to unwrap record CEKs for that `(protocol, contextId, role, epoch, keyId)`.
 
