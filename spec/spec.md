@@ -3160,7 +3160,7 @@ When a role record becomes active for a role that has `$audienceEncryption`, an 
 
 Before using an `audienceKey`, the recipient ****MUST**** verify that the payload and tags match, that the role record assigns the role to the recipient, that the matching `audienceEpoch` exists, and that `privateKeyJwk` corresponds to `publicKeyJwk`.
 
-A DWN accepting an `audienceKey` write ****MUST**** verify that it stores the matching `audienceEpoch` record and an active role record whose protocol, context, role path, and recipient match the `audienceKey` record's tags and `recipient`. If either record is missing, the DWN ****MUST**** reject the write.
+A DWN accepting an `audienceKey` write ****MUST**** verify that it stores the matching `audienceEpoch` record, that it stores an active role record whose protocol, context, role path, and recipient match the `audienceKey` record's tags and `recipient`, and that the writer is authorized to create role records at the referenced role path in the referenced context. If any verification fails, the DWN ****MUST**** reject the write.
 
 #### Grant Key Distribution
 
