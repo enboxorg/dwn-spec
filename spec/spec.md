@@ -3079,14 +3079,14 @@ An `audienceEpoch` record's data ****MUST**** be JSON with the following propert
 - `contextId` — ****MUST**** identify the context in which the role audience is scoped.
 - `role` — ****MUST**** identify the role path for the audience.
 - `epoch` — ****MUST**** be a positive integer.
-- `keyId` — ****MUST**** be the JWK Thumbprint of `publicKeyJwk`.
+- `keyId` — ****MUST**** be the `base64url` encoded SHA-256 JWK Thumbprint ([[spec:RFC7638]]) of `publicKeyJwk`.
 - `publicKeyJwk` — ****MUST**** be the role audience X25519 public key for this epoch.
 
 The `audienceEpoch` record's tags ****MUST**** match the corresponding payload fields.
 
 A role audience key pair for a new epoch ****MUST**** be a fresh X25519 key pair.
 
-A DWN accepting an `audienceEpoch` write ****MUST**** verify that the referenced role path has `$role: true` and `$audienceEncryption`, and that the writer is authorized to create role records at the referenced role path in the referenced context. The DWN ****MUST**** reject an `audienceEpoch` write if it stores an accepted `audienceEpoch` for the same `(protocol, contextId, role, epoch)` with a different `keyId` or `publicKeyJwk`.
+A DWN accepting an `audienceEpoch` write ****MUST**** verify that the referenced role path has `$role: true` and `$audienceEncryption`, that the writer is authorized to create role records at the referenced role path in the referenced context, and that `keyId` is the `base64url` encoded SHA-256 JWK Thumbprint ([[spec:RFC7638]]) of `publicKeyJwk`. The DWN ****MUST**** reject an `audienceEpoch` write if it stores an accepted `audienceEpoch` for the same `(protocol, contextId, role, epoch)` with a different `keyId` or `publicKeyJwk`.
 
 The current audience epoch is the accepted `audienceEpoch` record with the greatest `epoch` value for the same `(protocol, contextId, role)`.
 
@@ -3142,11 +3142,11 @@ For a protocol-scoped key, `scope.protocolPath` is absent and `derivationPath` i
 - `scope` — ****MUST**** identify the decryption scope of the delivered key. `scope.scheme` ****MUST**** be `"protocolPath"`.
 - `rootKeyId` — ****MUST**** identify the root key used for the derived key.
 - `derivationPath` — ****MUST**** identify the derived private key path.
-- `keyId` — ****MUST**** be the JWK Thumbprint of `publicKeyJwk`.
+- `keyId` — ****MUST**** be the `base64url` encoded SHA-256 JWK Thumbprint ([[spec:RFC7638]]) of `publicKeyJwk`.
 - `publicKeyJwk` — ****MUST**** correspond to `privateKeyJwk`.
 - `privateKeyJwk` — ****MUST**** be the delivered X25519 private key.
 
-The `grantKey` record's `recipient` is the permission grantee DID. The `grantKey` record's tags ****MUST**** match the payload's `grantId`, `scope.protocol`, optional `scope.protocolPath`, and `keyId`. Before using a `grantKey`, the grantee ****MUST**** verify that the referenced permission grant is active, names the grantee as recipient, and covers the delivered key scope.
+The `grantKey` record's `recipient` is the permission grantee DID. The `grantKey` record's tags ****MUST**** match the payload's `grantId`, `scope.protocol`, optional `scope.protocolPath`, and `keyId`. Before using a `grantKey`, the grantee ****MUST**** verify that the tags match the decrypted payload, that `keyId` is the `base64url` encoded SHA-256 JWK Thumbprint ([[spec:RFC7638]]) of `publicKeyJwk`, that `publicKeyJwk` corresponds to `privateKeyJwk`, and that the referenced permission grant is active, names the grantee as recipient, and covers the delivered key scope.
 
 #### Audience Key Distribution
 
@@ -3158,7 +3158,7 @@ When a role record becomes active for a role that has `$audienceEncryption`, an 
 4. Write an `audienceKey` record to the DWN that stores the role record, with `recipient` set to the role holder DID and tags identifying the role audience epoch.
 5. Encrypt the `audienceKey` data to the recipient's selected application-protocol public key using a `protocolPath` key-encryption entry.
 
-Before using an `audienceKey`, the recipient ****MUST**** verify that the payload and tags match, that the role record assigns the role to the recipient, that the matching `audienceEpoch` exists, and that `privateKeyJwk` corresponds to `publicKeyJwk`.
+Before using an `audienceKey`, the recipient ****MUST**** verify that the payload and tags match, that the role record assigns the role to the recipient, that the matching `audienceEpoch` has the same `keyId` and `publicKeyJwk`, that `keyId` is the `base64url` encoded SHA-256 JWK Thumbprint ([[spec:RFC7638]]) of `publicKeyJwk`, and that `privateKeyJwk` corresponds to `publicKeyJwk`.
 
 A DWN accepting an `audienceKey` write ****MUST**** verify that it stores the matching `audienceEpoch` record, that it stores an active role record whose protocol, context, role path, and recipient match the `audienceKey` record's tags and `recipient`, and that the writer is authorized to create role records at the referenced role path in the referenced context. If any verification fails, the DWN ****MUST**** reject the write.
 
