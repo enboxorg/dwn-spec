@@ -2079,6 +2079,7 @@ The following JSON Schemas define the DWN Protocol Language. These schemas are t
             "schema": { "type": "string" },
             "dataFormats": {
               "type": "array",
+              "minItems": 1,
               "items": { "type": "string" }
             },
             "encryptionRequired": { "type": "boolean" }
@@ -2868,8 +2869,8 @@ Each entry in the `keyEncryption` array has the following properties:
 - `algorithm` — ****MUST**** be `"X25519-HKDF-SHA256+A256KW"`.
 - `keyId` — ****MUST**** be the `base64url` encoded SHA-256 JWK Thumbprint ([[spec:RFC7638]]) of the public key used to wrap the CEK.
 - `derivationScheme` — ****MUST**** be `"protocolPath"` or `"roleAudience"`.
-- `role` — ****MUST**** be present when `derivationScheme` is `"roleAudience"`. Its value is the role path whose `$audienceEncryption` declaration was selected.
-- `epoch` — ****MUST**** be present when `derivationScheme` is `"roleAudience"`. Its value is the audience epoch used to select the role audience public key.
+- `role` — ****MUST**** be present for `"roleAudience"` entries and is absent for `"protocolPath"` entries. Its value is the role path whose `$audienceEncryption` declaration was selected.
+- `epoch` — ****MUST**** be present for `"roleAudience"` entries and is absent for `"protocolPath"` entries. Its value is the audience epoch used to select the role audience public key.
 - `ephemeralPublicKey` — The ephemeral public key in JWK format ([[spec:RFC7517]]) used for X25519 key agreement. ****MUST**** use curve `X25519`.
 - `encryptedKey` — ****MUST**** be a `base64url` encoded string of the wrapped CEK.
 

@@ -93,6 +93,31 @@
                     "epoch"
                   ]
                 }
+              },
+              {
+                "if": {
+                  "properties": {
+                    "derivationScheme": {
+                      "const": "protocolPath"
+                    }
+                  }
+                },
+                "then": {
+                  "not": {
+                    "anyOf": [
+                      {
+                        "required": [
+                          "role"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "epoch"
+                        ]
+                      }
+                    ]
+                  }
+                }
               }
             ]
           }

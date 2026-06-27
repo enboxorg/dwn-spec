@@ -4,12 +4,27 @@
   "type": "object",
   "additionalProperties": false,
   "required": [
+    "protocol",
+    "published",
     "types",
     "structure"
   ],
   "properties": {
     "protocol": {
       "type": "string"
+    },
+    "published": {
+      "type": "boolean"
+    },
+    "uses": {
+      "type": "object",
+      "minProperties": 1,
+      "patternProperties": {
+        "^[a-zA-Z][a-zA-Z0-9_-]*$": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
     },
     "$encryption": {
       "type": "object",
