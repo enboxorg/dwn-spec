@@ -2884,13 +2884,15 @@ Each entry in the `keyEncryption` array has the following properties:
 
 ### Encryption Audience Selection
 
-Before encrypting an application protocol record, the writer determines the record's decrypt audiences from the read rules at the record's protocol path. Audience selection starts from the protocol configuration that governs the encrypted record. Cross-protocol references are resolved through the governing protocol's `uses` map.
+Before encrypting an application protocol record, the writer determines the record's decrypt audiences from the record's protocol path and read rules. Audience selection starts from the protocol configuration that governs the encrypted record. Cross-protocol references are resolved through the governing protocol's `uses` map.
 
-1. **Protocol/path audience**: select the encrypted record's own protocol path `$encryption` declaration. If the exact path has no `$encryption`, select the encrypted record's protocol-level `$encryption`. For a record at a `$ref` position, the record's own protocol path is the referenced protocol path. Children under a `$ref` node use the composing protocol path.
+1. **Tenant protocol/path audience**: select the `$encryption` declaration from the target tenant's governing `ProtocolsConfigure` for the encrypted record's own protocol path. If the exact path has no `$encryption`, select that protocol's top-level `$encryption`. For a record at a `$ref` position, the record's own protocol path is the referenced protocol path. Children under a `$ref` node use the composing protocol path. The selected declaration ****MUST**** exist, and this audience is required for every encrypted application record.
 2. **Actor-chain audiences**: include the encrypted record's author and `recipient` if present, using the encrypted record's own protocol path. For read rules using `who: "author"` or `who: "recipient"`, use the encrypted record when `of` is omitted; otherwise resolve the referenced record from the current record or its ancestor chain and identify that record's author or recipient. For each actor DID, resolve the actor's installed `ProtocolsConfigure` for the referenced record's protocol, then select the referenced record's exact path `$encryption.publicKeyJwk`; if that path has no `$encryption` declaration, select that protocol's top-level `$encryption.publicKeyJwk`. The selected declaration ****MUST**** exist.
 3. **Role audiences**: for read rules using `role`, resolve the role's protocol URI and protocol path. For cross-protocol roles, resolve the alias through `uses`. Select an accepted [Audience Epoch](#audience-epoch) for the `(protocol, contextId, role)` tuple of the referenced role audience.
 
 The record envelope ****MUST**** include one key-encryption entry for each selected target public key. Entries using protocol/path keys use `derivationScheme: "protocolPath"`. Entries using role audience keys use `derivationScheme: "roleAudience"`.
+
+A DWN accepting an encrypted application `RecordsWrite` ****MUST**** verify that the record envelope includes a `protocolPath` key-encryption entry whose `keyId` matches the target tenant's selected protocol/path public key.
 
 ### Encryption Process
 
@@ -2967,8 +2969,9 @@ To decrypt a record using a `keyEncryption` entry, an implementation ****MUST***
 
 A multi-party encrypted record is encrypted once with a record CEK. Access to that CEK is provided according to the read audience:
 
-1. **Actor-chain access**: the source record author, source record recipient, and readers identified by `who: "author"` or `who: "recipient"` rules use `protocolPath` key-encryption entries encrypted to their installed source-protocol path public keys.
-2. **Role-audience access**: readers identified by `role` rules use the role's delivered [[ref:Audience Key]]. The record envelope wraps the CEK to a selected role audience epoch public key using a `roleAudience` key-encryption entry.
+1. **Tenant protocol/path access**: every encrypted application record includes a `protocolPath` key-encryption entry for the target tenant's selected protocol/path key. This entry enables decryption through grant keys issued by the tenant.
+2. **Actor-chain access**: the source record author, source record recipient, and readers identified by `who: "author"` or `who: "recipient"` rules use `protocolPath` key-encryption entries encrypted to their installed source-protocol path public keys.
+3. **Role-audience access**: readers identified by `role` rules use the role's delivered [[ref:Audience Key]]. The record envelope wraps the CEK to a selected role audience epoch public key using a `roleAudience` key-encryption entry.
 
 If an encrypted record's read rules include both actor-chain and role-audience access, the record uses both mechanisms. A writer ****MUST**** be able to resolve each required role audience epoch before creating an encrypted record readable by that role.
 
