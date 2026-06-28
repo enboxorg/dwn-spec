@@ -2936,7 +2936,7 @@ To encrypt an application protocol record, an implementation ****MUST**** procee
 5. For each selected target public key, set the key-encryption entry's `keyId` to that public key's JWK Thumbprint. For `roleAudience` entries, also set `protocol`, `role`, and `epoch` from the selected audience epoch.
 6. Generate an ephemeral X25519 key pair for each key-encryption entry.
 7. Compute the shared secret: `Z = X25519(ephemeral_private, target_public)`.
-8. Derive a Key Encryption Key (KEK) from `Z` using HKDF-SHA-256 with `salt` set to the empty byte string, `info` set to the UTF-8 bytes of `DWN-X25519-HKDF-SHA256+A256KW`, and `L = 32`.
+8. If `Z` is the all-zero shared secret, fail encryption. Otherwise, derive a Key Encryption Key (KEK) from `Z` using HKDF-SHA-256 with `salt` set to the empty byte string and `L = 32`. For `protocolPath`, `info` is the UTF-8 bytes of `DWN-X25519-HKDF-SHA256+A256KW|protocolPath|<keyId>`. For `roleAudience`, `info` is the UTF-8 bytes of `DWN-X25519-HKDF-SHA256+A256KW|roleAudience|<protocol>|<role>|<epoch>|<keyId>`.
 9. Wrap the CEK with the KEK using AES-256 Key Wrap ([[spec:RFC3394]]).
 10. Store the entry's derivation scheme, ephemeral public key, and wrapped CEK in the key-encryption entry.
 
@@ -3002,7 +3002,7 @@ To decrypt a record using a `keyEncryption` entry, an implementation ****MUST***
    - For `protocolPath` on a `grantKey` record, derive or select the grantee's application protocol private key for the protocol and optional protocol path identified by the record tags, and choose the key whose public key thumbprint matches the key-encryption entry's `keyId`.
    - For `roleAudience`, select the delivered audience private key whose public key thumbprint matches the key-encryption entry's `keyId` and whose delivered protocol, role, and epoch match `protocol`, `role`, and `epoch`.
 4. Compute the X25519 shared secret using the selected private key and the `ephemeralPublicKey` from the key-encryption entry.
-5. Derive the KEK with the same HKDF-SHA-256 parameters used during encryption and unwrap the CEK from `encryptedKey` using AES-256 Key Unwrap.
+5. If the X25519 shared secret is all-zero, fail decryption. Otherwise, derive the KEK with the same HKDF-SHA-256 parameters used during encryption and unwrap the CEK from `encryptedKey` using AES-256 Key Unwrap.
 6. Retrieve the ciphertext from the DWN data layer and verify it against `descriptor.dataCid` and `descriptor.dataSize`.
 7. Decrypt the ciphertext using AES-256-CTR with the unwrapped CEK and `initializationVector`.
 
@@ -3091,7 +3091,7 @@ The encryption protocol is a standard DWN protocol with the following definition
         "contextId": { "type": "string" },
         "role": { "type": "string" },
         "epoch": { "type": "integer", "minimum": 1 },
-        "keyId": { "type": "string", "minLength": 43, "maxLength": 43 }
+        "keyId": { "type": "string", "pattern": "^[A-Za-z0-9_-]{43}$" }
       }
     },
     "audienceKey": {
@@ -3107,7 +3107,7 @@ The encryption protocol is a standard DWN protocol with the following definition
         "contextId": { "type": "string" },
         "role": { "type": "string" },
         "epoch": { "type": "integer", "minimum": 1 },
-        "keyId": { "type": "string", "minLength": 43, "maxLength": 43 }
+        "keyId": { "type": "string", "pattern": "^[A-Za-z0-9_-]{43}$" }
       }
     },
     "grantKey": {
@@ -3122,7 +3122,7 @@ The encryption protocol is a standard DWN protocol with the following definition
         "grantId": { "type": "string" },
         "protocol": { "type": "string" },
         "protocolPath": { "type": "string" },
-        "keyId": { "type": "string", "minLength": 43, "maxLength": 43 }
+        "keyId": { "type": "string", "pattern": "^[A-Za-z0-9_-]{43}$" }
       }
     }
   }

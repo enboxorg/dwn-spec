@@ -37,7 +37,15 @@
     "derivationPath": {
       "type": "array",
       "minItems": 2,
-      "items": {
+      "items": [
+        {
+          "const": "protocolPath"
+        },
+        {
+          "type": "string"
+        }
+      ],
+      "additionalItems": {
         "type": "string"
       }
     },
