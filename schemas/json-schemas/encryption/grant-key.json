@@ -6,7 +6,6 @@
   "required": [
     "grantId",
     "scope",
-    "rootKeyId",
     "derivationPath",
     "keyId",
     "publicKeyJwk",
@@ -35,9 +34,6 @@
         }
       }
     },
-    "rootKeyId": {
-      "type": "string"
-    },
     "derivationPath": {
       "type": "array",
       "minItems": 2,
@@ -46,7 +42,8 @@
       }
     },
     "keyId": {
-      "type": "string"
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{43}$"
     },
     "publicKeyJwk": {
       "allOf": [

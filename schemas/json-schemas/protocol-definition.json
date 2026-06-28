@@ -26,17 +26,13 @@
       },
       "additionalProperties": false
     },
-    "$encryption": {
+    "$keyAgreement": {
       "type": "object",
       "additionalProperties": false,
       "required": [
-        "rootKeyId",
         "publicKeyJwk"
       ],
       "properties": {
-        "rootKeyId": {
-          "type": "string"
-        },
         "publicKeyJwk": {
           "allOf": [
             {

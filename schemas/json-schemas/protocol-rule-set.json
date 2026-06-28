@@ -3,12 +3,11 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "type": "object",
   "properties": {
-    "$encryption": {
+    "$keyAgreement": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["rootKeyId", "publicKeyJwk"],
+      "required": ["publicKeyJwk"],
       "properties": {
-        "rootKeyId": { "type": "string" },
         "publicKeyJwk": {
           "allOf": [
             {
