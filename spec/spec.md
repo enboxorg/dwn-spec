@@ -2882,11 +2882,22 @@ Before encrypting an application protocol record, the writer determines the reco
 
 1. **Tenant protocol/path audience**: select the `$encryption` declaration from the target tenant's governing `ProtocolsConfigure` for the encrypted record's exact protocol path. For a record at a `$ref` position, the record's own protocol path is the referenced protocol path. Children under a `$ref` node use the composing protocol path. The exact path declaration ****MUST**** exist, and this audience is required for every encrypted application record.
 2. **Actor-chain audiences**: include the encrypted record's author and `recipient` if present, using the encrypted record's own protocol path. For read rules using `who: "author"` or `who: "recipient"`, use the encrypted record when `of` is omitted; otherwise resolve the referenced record from the current record or its ancestor chain and identify that record's author or recipient. For each actor DID, resolve the actor's installed `ProtocolsConfigure` for the referenced record's protocol, then select the referenced record's exact path `$encryption.publicKeyJwk`. The exact path declaration ****MUST**** exist.
-3. **Role audiences**: for read rules using `role`, resolve the role's protocol URI and protocol path. For cross-protocol roles, resolve the alias through `uses`. The referenced role path ****MUST**** have `$role: true` and `$encryption` in its owning protocol definition. Select an accepted [Audience Epoch](#audience-epoch) for the `(protocol, contextId, role)` tuple of the referenced role audience.
+3. **Role audiences**: for read rules using `role`, resolve the role's protocol URI, protocol path, and [role audience context](#role-audience-context). For cross-protocol roles, resolve the alias through `uses`. The referenced role path ****MUST**** have `$role: true` and `$encryption` in its owning protocol definition. Select an accepted [Audience Epoch](#audience-epoch) for the `(protocol, contextId, role)` tuple of the referenced role audience.
 
 The record envelope ****MUST**** include one key-encryption entry for each selected target public key. Entries using protocol/path keys use `derivationScheme: "protocolPath"`. Entries using role audience keys use `derivationScheme: "roleAudience"`.
 
 A DWN accepting an encrypted application `RecordsWrite` ****MUST**** verify that the record envelope includes a `protocolPath` key-encryption entry whose `keyId` matches the target tenant's exact protocol path public key.
+
+#### Role Audience Context {#role-audience-context}
+
+For role-audience encryption, `contextId` identifies the parent context that scopes records at the referenced role path. It is public audience-addressing metadata used to find `audienceEpoch` and `audienceKey` records.
+
+The role audience context is computed from the resolved role protocol and role path using the same record chain and context-prefix rules used for role authorization:
+
+- For a root-level role path, `contextId` is the empty string.
+- For a nested role path, `contextId` is the context ID of the ancestor record at the role path's parent path. If the parent context cannot be resolved, audience selection fails.
+
+Example: a record at `chat/message` with context ID `chatA/message1` that is readable by `chat/member` uses role audience context ID `chatA`. A record at `chat/channel/message` with context ID `chatA/channelB/message1` that is readable by `chat/channel/member` uses role audience context ID `chatA/channelB`.
 
 ### Encryption Process
 
@@ -2993,7 +3004,7 @@ The encryption protocol publishes role audience public keys and distributes encr
 - `audienceKey` delivers the matching private key for one role audience epoch to one active role holder.
 - `grantKey` delivers a protocol/path private key to one permission grantee DID.
 
-A role audience is identified by `(protocol, contextId, role)`. An audience epoch is identified by `(protocol, contextId, role, epoch, keyId)`.
+A role audience is identified by `(protocol, contextId, role)`, where `contextId` is the [role audience context](#role-audience-context). An audience epoch is identified by `(protocol, contextId, role, epoch, keyId)`.
 
 Encryption protocol records for a role audience are stored on the DWN that stores the corresponding application role records. `grantKey` records are stored on the grantor's DWN.
 
@@ -3086,7 +3097,7 @@ An `audienceEpoch` record's data ****MUST**** be JSON with the following propert
 ```
 
 - `protocol` — ****MUST**** identify the application protocol containing the role.
-- `contextId` — ****MUST**** identify the context in which the role audience is scoped.
+- `contextId` — ****MUST**** identify the [role audience context](#role-audience-context).
 - `role` — ****MUST**** identify the role path for the audience.
 - `epoch` — ****MUST**** be a positive integer.
 - `keyId` — ****MUST**** be the `base64url` encoded SHA-256 JWK Thumbprint ([[spec:RFC7638]]) of `publicKeyJwk`.
@@ -3096,7 +3107,7 @@ The `audienceEpoch` record's data ****MUST**** validate against `https://identit
 
 A role audience key pair for a new epoch ****MUST**** be a fresh X25519 key pair.
 
-A DWN accepting an `audienceEpoch` write ****MUST**** verify that the referenced role path has `$role: true` and `$encryption` in its owning protocol definition, that the writer is authorized to create role records at the referenced role path in the referenced context, and that `keyId` is the `base64url` encoded SHA-256 JWK Thumbprint ([[spec:RFC7638]]) of `publicKeyJwk`. The DWN ****MUST**** reject an `audienceEpoch` write if it stores an accepted `audienceEpoch` for the same `(protocol, contextId, role, epoch)` with a different `keyId` or `publicKeyJwk`.
+A DWN accepting an `audienceEpoch` write ****MUST**** verify that the referenced role path has `$role: true` and `$encryption` in its owning protocol definition, that the writer is authorized to create role records at the referenced role path under the role audience context, and that `keyId` is the `base64url` encoded SHA-256 JWK Thumbprint ([[spec:RFC7638]]) of `publicKeyJwk`. The DWN ****MUST**** reject an `audienceEpoch` write if it stores an accepted `audienceEpoch` for the same `(protocol, contextId, role, epoch)` with a different `keyId` or `publicKeyJwk`.
 
 The current audience epoch is the accepted `audienceEpoch` record with the greatest `epoch` value for the same `(protocol, contextId, role)`.
 
@@ -3117,7 +3128,7 @@ An `audienceKey` record's data ****MUST**** be encrypted JSON with the following
 ```
 
 - `protocol` — ****MUST**** identify the protocol containing the delivered role audience key.
-- `contextId` — ****MUST**** identify the role audience context.
+- `contextId` — ****MUST**** identify the [role audience context](#role-audience-context).
 - `role` — ****MUST**** identify the role path whose audience key is delivered.
 - `epoch` — ****MUST**** identify the audience epoch being delivered.
 - `keyId` — ****MUST**** match the `keyId` used in `roleAudience` key-encryption entries for this audience epoch.
@@ -3170,7 +3181,7 @@ When a role record becomes active for a role used as an encrypted read audience,
 
 Before using an `audienceKey`, the recipient ****MUST**** verify that the decrypted plaintext validates against `https://identity.foundation/dwn/json-schemas/encryption/audience-key.json`, that the payload and tags match, that the role record assigns the role to the recipient, that the matching `audienceEpoch` has the same `keyId` and `publicKeyJwk`, that `keyId` is the `base64url` encoded SHA-256 JWK Thumbprint ([[spec:RFC7638]]) of `publicKeyJwk`, and that `privateKeyJwk` corresponds to `publicKeyJwk`.
 
-A DWN accepting an `audienceKey` write ****MUST**** verify that the write is encrypted, that it stores the matching `audienceEpoch` record, that it stores an active role record whose protocol, context, role path, and recipient match the `audienceKey` record's tags and `recipient`, and that the writer is authorized to create role records at the referenced role path in the referenced context. If any verification fails, the DWN ****MUST**** reject the write.
+A DWN accepting an `audienceKey` write ****MUST**** verify that the write is encrypted, that it stores the matching `audienceEpoch` record, that it stores an active role record at the referenced protocol and role path whose parent context and recipient match the `audienceKey` record's `contextId` tag and `recipient`, and that the writer is authorized to create role records at the referenced role path under the role audience context. If any verification fails, the DWN ****MUST**** reject the write.
 
 #### Grant Key Distribution
 
@@ -3184,7 +3195,7 @@ The `grantKey` data ****MUST**** be encrypted using a `protocolPath` key-encrypt
 
 For each role path used as an encrypted read audience, a DID authorized to create role records at that path creates an initial `audienceEpoch` record for the role audience before encrypted records are written to that audience. The DID retains the epoch private key and writes an `audienceKey` record for each active role holder.
 
-When a record is readable by a role audience, the writer ****MUST**** select an accepted `audienceEpoch` for `(protocol, contextId, role)` and wrap the record CEK to that epoch's `publicKeyJwk`. A DWN accepting the encrypted write ****MUST**** verify that each `roleAudience` key-encryption entry's `protocol`, `role`, `epoch`, and `keyId` match an accepted `audienceEpoch` for that role audience. The selected epoch is part of the encryption binding; later accepted epochs do not invalidate records encrypted to earlier epochs.
+When a record is readable by a role audience, the writer ****MUST**** select an accepted `audienceEpoch` for the computed `(protocol, contextId, role)` and wrap the record CEK to that epoch's `publicKeyJwk`. A DWN accepting the encrypted write ****MUST**** verify that each `roleAudience` key-encryption entry's `protocol`, `role`, `epoch`, and `keyId` match an accepted `audienceEpoch` for the computed role audience. The selected epoch is part of the encryption binding; later accepted epochs do not invalidate records encrypted to earlier epochs.
 
 To read a role-audience encrypted record, a role holder reads its `audienceKey` record, decrypts it with the role holder's application-protocol private key, verifies it against the matching `audienceEpoch`, and uses the delivered audience private key to unwrap record CEKs for that `(protocol, contextId, role, epoch, keyId)`.
 
