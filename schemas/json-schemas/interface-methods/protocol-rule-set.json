@@ -161,6 +161,11 @@
       "$comment": "When true, enables squash writes at this protocol path — a RecordsWrite with squash: true atomically creates a snapshot and deletes all older sibling records",
       "type": "boolean"
     },
+    "$delivery": {
+      "$comment": "Delivery strategy hint for records at this protocol path. 'direct' = origin pushes to all participant DWN endpoints; 'subscribe' = participant providers subscribe to the origin DWN. Future strategies (e.g., 'relay') may be added.",
+      "type": "string",
+      "enum": ["direct", "subscribe"]
+    },
     "$tags": {
       "type": "object",
       "minProperties": 1,
@@ -191,7 +196,7 @@
                 }
               },
               "patternProperties": {
-                "^(enum|minimum|maximum|exclusiveMinimum|exclusiveMaximum|minLength|maxLength)$": {}
+                "^(enum|minimum|maximum|exclusiveMinimum|exclusiveMaximum|minLength|maxLength|pattern)$": {}
               }
             },
             "contains": {
@@ -202,12 +207,12 @@
                 }
               },
               "patternProperties": {
-                "^(enum|minimum|maximum|exclusiveMinimum|exclusiveMaximum|minLength|maxLength)$": {}
+                "^(enum|minimum|maximum|exclusiveMinimum|exclusiveMaximum|minLength|maxLength|pattern)$": {}
               }
             }
           },
           "patternProperties": {
-            "^(enum|minimum|maximum|exclusiveMinimum|exclusiveMaximum|minLength|maxLength|minItems|maxItems|uniqueItems|minContains|maxContains)$": {
+            "^(enum|minimum|maximum|exclusiveMinimum|exclusiveMaximum|minLength|maxLength|pattern|minItems|maxItems|uniqueItems|minContains|maxContains)$": {
             }
           }
         }

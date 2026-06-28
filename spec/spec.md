@@ -372,6 +372,9 @@ Demonstrates `encryptionRequired` on a protocol type to enforce record-level enc
 {
   "protocol": "https://example.com/protocol/secure-chat",
   "published": true,
+  "$keyAgreement": {
+    "publicKeyJwk": { "kty": "OKP", "crv": "X25519", "x": "<derived-protocol-public-key>" }
+  },
   "types": {
     "thread": {
       "dataFormats": ["application/json"]
@@ -1540,6 +1543,9 @@ Protocol Definition objects are declarative rule sets that specify the types, hi
   "published": true,
   "uses": {
     "identity": "https://example.com/protocol/identity"
+  },
+  "$keyAgreement": {
+    "publicKeyJwk": { "kty": "OKP", "crv": "X25519", "x": "<derived-protocol-public-key>" }
   },
   "types": {
     "thread": {
@@ -2894,6 +2900,8 @@ Each entry in the `keyEncryption` array has the following properties:
 - `ephemeralPublicKey` — The ephemeral public key in JWK format ([[spec:RFC7517]]) used for X25519 key agreement. ****MUST**** use curve `X25519`.
 - `encryptedKey` — ****MUST**** be a `base64url` encoded string of the wrapped CEK.
 
+For OKP/X25519 keys, the JWK Thumbprint input members are those defined for OKP keys by [[spec:RFC8037]].
+
 ### Encryption Audience Selection
 
 Before encrypting an application protocol record, the writer determines the record's decrypt audiences from the record's protocol path and read rules. Audience selection starts from the protocol configuration that governs the encrypted record. Cross-protocol references are resolved through the governing protocol's `uses` map.
@@ -2994,17 +3002,18 @@ Role-audience epoch rotation is separate from protocol/path key rotation and is 
 
 To decrypt a record using a `keyEncryption` entry, an implementation ****MUST****:
 
-1. Verify that `encryption.algorithm` is `"A256CTR"`.
-2. Find a `keyEncryption` entry whose `keyId` matches the JWK Thumbprint of a public key corresponding to a private key available to the decryptor.
-3. Select the matching private key:
+1. Verify the message authorization signature and the signed `encryptionCid` binding for the encryption property.
+2. Verify that `encryption.algorithm` is `"A256CTR"`.
+3. Find a `keyEncryption` entry whose `keyId` matches the JWK Thumbprint of a public key corresponding to a private key available to the decryptor.
+4. Select the matching private key:
    - For `protocolPath` on an application protocol record, derive or select candidate private keys for the target tenant's exact protocol path and any protocol paths selected by actor-chain audience resolution. If the decryptor holds a delivered protocol-scoped or ancestor path-scoped `grantKey`, continue `protocolPath` derivation from that delivered key to the record's exact protocol path before comparing thumbprints. Choose the key whose public key thumbprint matches the key-encryption entry's `keyId`.
    - For `protocolPath` on an `audienceKey` record, derive or select candidate private keys for the protocol and role path identified by the record tags, and choose the key whose public key thumbprint matches the key-encryption entry's `keyId`.
    - For `protocolPath` on a `grantKey` record, derive or select the grantee's application protocol private key for the protocol and optional protocol path identified by the record tags, and choose the key whose public key thumbprint matches the key-encryption entry's `keyId`.
    - For `roleAudience`, select the delivered audience private key whose public key thumbprint matches the key-encryption entry's `keyId` and whose delivered protocol, role, and epoch match `protocol`, `role`, and `epoch`.
-4. Compute the X25519 shared secret using the selected private key and the `ephemeralPublicKey` from the key-encryption entry.
-5. If the X25519 shared secret is all-zero, fail decryption. Otherwise, derive the KEK with the same HKDF-SHA-256 parameters used during encryption and unwrap the CEK from `encryptedKey` using AES-256 Key Unwrap.
-6. Retrieve the ciphertext from the DWN data layer and verify it against `descriptor.dataCid` and `descriptor.dataSize`.
-7. Decrypt the ciphertext using AES-256-CTR with the unwrapped CEK and `initializationVector`.
+5. Compute the X25519 shared secret using the selected private key and the `ephemeralPublicKey` from the key-encryption entry.
+6. If the X25519 shared secret is all-zero, fail decryption. Otherwise, derive the KEK with the same HKDF-SHA-256 parameters used during encryption and unwrap the CEK from `encryptedKey` using AES-256 Key Unwrap.
+7. Retrieve the ciphertext from the DWN data layer and verify it against `descriptor.dataCid` and `descriptor.dataSize`.
+8. Decrypt the ciphertext using AES-256-CTR with the unwrapped CEK and `initializationVector`.
 
 ### Multi-Party Encryption
 
@@ -3321,6 +3330,9 @@ A proxy re-encryption delivery mode can be added as an extension that lets a DWN
 
 [[spec:RFC7748]]
 ~ [Elliptic Curves for Security](https://www.rfc-editor.org/rfc/rfc7748) — Defines the X25519 Diffie-Hellman function used for key agreement in DWN encryption.
+
+[[spec:RFC8037]]
+~ [CFRG Elliptic Curve Diffie-Hellman and Signatures in JSON Object Signing and Encryption](https://www.rfc-editor.org/rfc/rfc8037) — Defines OKP JWK members used for X25519 JWK thumbprints.
 
 [[spec:NIST-SP-800-38A]]
 ~ [Recommendation for Block Cipher Modes of Operation](https://csrc.nist.gov/pubs/sp/800/38/a/final) — Defines Counter mode used by `A256CTR`.
