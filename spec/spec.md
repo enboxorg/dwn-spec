@@ -2357,7 +2357,7 @@ The `MessagesQuery` descriptor defined here is authorized at unscoped or protoco
 
 #### `MessagesSubscribe`
 
-`MessagesSubscribe` creates a real-time subscription to **all** message events matching specified filters. Unlike `RecordsSubscribe` which only covers Records events, `MessagesSubscribe` covers all interfaces (Records, Protocols, Messages). When a `cursor` token is provided, the [[ref:EventLog]] replays missed events before transitioning to live delivery (see [RecordsSubscribe](#recordssubscribe) for the full cursor/EOSE semantics).
+`MessagesSubscribe` creates a real-time subscription to message-feed events matching specified filters. Unlike `RecordsSubscribe`, which only covers Records events, `MessagesSubscribe` is backed by the same cross-interface feed used for durable sync. The current feed emits `RecordsWrite`, `RecordsDelete`, and `ProtocolsConfigure` events; no `Messages` interface method currently creates a feed event. When a `cursor` token is provided, the [[ref:EventLog]] replays missed events before transitioning to live delivery (see [RecordsSubscribe](#recordssubscribe) for the full cursor/EOSE semantics).
 
 ##### Descriptor
 
