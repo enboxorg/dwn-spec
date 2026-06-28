@@ -35,9 +35,9 @@ Decentralized Identifier (DID). DWNs provide protocol-based access control,
 granular permissions, record-level encryption, and real-time event subscriptions.
 
 An entity may operate multiple DWN instances that synchronize to the same state
-via SMT-based (Sparse Merkle Tree) set reconciliation, enabling the owning entity
-to secure, manage, and transact their data with others without reliance on
-location or provider-specific infrastructure.
+through durable message-feed replication, enabling the owning entity to secure,
+manage, and transact their data with others without reliance on location or
+provider-specific infrastructure.
 
 ## Status of This Document
 
@@ -55,7 +55,7 @@ as the means by which to communicate feedback and contributions.
 [[def:Decentralized Web Node, Decentralized Web Nodes, DWN, Node, Nodes]]
 ~ A decentralized personal and application data storage and message relay node.
 Users may have multiple Nodes that replicate their data between them via
-SMT-based set reconciliation.
+durable message-feed synchronization.
 
 [[def:Decentralized Identifiers, Decentralized Identifier, DID]]
 ~ Unique ID URI string and PKI metadata document format for describing the
@@ -204,10 +204,10 @@ Decentralized Web Nodes are comprised of the following architectural layers:
 | **Identity** | DID resolution (`did:dht`, `did:jwk`, `did:key`, `did:web`) |
 | **Signing** | JOSE (JWS with Ed25519, secp256k1, secp256r1) |
 | **Encryption** | DWN encryption envelope (`A256CTR`, `X25519-HKDF-SHA256+A256KW`), HKDF key derivation |
-| **Interfaces** | Records (Write/Read/Query/Subscribe/Delete/Count), Protocols (Configure/Query), Messages (Read/Subscribe/Sync) |
+| **Interfaces** | Records (Write/Read/Query/Subscribe/Delete/Count), Protocols (Configure/Query), Messages (Read/Query/Subscribe) |
 | **Authorization** | Owner, delegate, permission grant, protocol rules (priority cascade) |
 | **Message Processing** | JSON Schema validation, parse, authenticate, authorize, handle |
-| **Storage** | MessageStore, DataStore, StateIndex (SMT), ResumableTaskStore |
+| **Storage** | MessageStore with durable replication feed, DataStore, EventLog, ResumableTaskStore |
 
 
 ## Protocols
@@ -559,7 +559,7 @@ When forwarding:
 - Because the forwarded message is indistinguishable from a direct client submission (it carries the original author's signature with no transport-level provenance), a receiving endpoint that also supports forwarding may attempt to forward the same message back to the original sender. This is harmless — the `409` (conflict) response terminates the cycle in a single round trip. Implementations ****SHOULD**** track recently forwarded `messageCid` values (e.g., via a short-lived cache) to avoid unnecessary outbound requests, but ****MUST NOT**** rely on this as a correctness mechanism.
 
 ::: note
-Forwarding is a provider-level optimization. It complements but does not replace SMT-based sync — the [[ref:State Index]] reconciliation protocol remains the authoritative mechanism for achieving convergence between a tenant's DWN endpoints.
+Forwarding is a provider-level optimization. It complements but does not replace durable feed synchronization — `MessagesQuery`, `MessagesRead`, `MessagesSubscribe`, and replicated message application remain the authoritative mechanism for achieving convergence between a tenant's DWN endpoints.
 :::
 
 #### Read Proxying {#read-proxying}
@@ -611,7 +611,7 @@ All CIDs referenced in this specification are [Version 1 CIDs](https://docs.ipfs
 
 - Message objects ****MUST**** contain a `descriptor` property, and its value ****MUST**** be a JSON object composed as follows:
   - The object ****MUST**** contain an `interface` property, and its value ****MUST**** be one of: `Records`, `Protocols`, or `Messages`.
-  - The object ****MUST**** contain a `method` property, and its value ****MUST**** be one of: `Configure`, `Count`, `Delete`, `Query`, `Read`, `Subscribe`, `Sync`, or `Write`.
+  - The object ****MUST**** contain a `method` property, and its value ****MUST**** be one of: `Configure`, `Count`, `Delete`, `Query`, `Read`, `Subscribe`, or `Write`.
   - The object ****MUST**** contain a `messageTimestamp` property, and its value ****MUST**** be an [[spec:rfc3339]] ISO 8601 timestamp representing when the message was created.
   - Individual interface methods define additional properties in the [Interfaces](#interfaces) section.
 
@@ -653,8 +653,8 @@ The following table lists all supported interface-method combinations:
 | `Protocols` | `Configure` | Install or update a protocol definition |
 | `Protocols` | `Query`     | Query installed protocols |
 | `Messages`  | `Read`      | Read any message by its CID |
+| `Messages`  | `Query`     | Page through the durable message feed |
 | `Messages`  | `Subscribe` | Subscribe to all message events |
-| `Messages`  | `Sync`      | SMT-based set reconciliation for sync |
 
 ### Message Authorization
 
@@ -816,6 +816,31 @@ For a deleted record:
 ```
 - The `data` property is only present if the message is a `RecordsWrite`.
 
+**Messages Query Reply** — Used for `MessagesQuery`:
+```json
+{
+  "status": { "code": 200, "detail": "OK" },
+  "entries": [{
+    "seq": "42",
+    "messageCid": "bafy...",
+    "isLatestBaseState": true,
+    "protocol": "https://example.com/protocol",
+    "message": { ... },
+    "encodedData": "<base64url>"
+  }],
+  "cursor": {
+    "streamId": "<stream-id>",
+    "epoch": "<stream-epoch>",
+    "position": "42",
+    "messageCid": "bafy..."
+  },
+  "drained": true,
+  "fingerprint": "<64-char hex>"
+}
+```
+- `message` and `encodedData` are omitted when `cidsOnly` is `true`.
+- `fingerprint` is present only for canonical replication-feed scopes (the full tenant feed or a protocol-root feed).
+
 **Subscribe Reply** — Used for `RecordsSubscribe` and `MessagesSubscribe`:
 ```json
 {
@@ -836,38 +861,36 @@ For `RecordsSubscribe` in snapshot mode (no cursor), the reply also includes `en
 }
 ```
 
-**Messages Sync Reply** — Used for `MessagesSync`:
+**Replicated Apply Result** — Returned by the server-side replication apply endpoint used by sync agents:
 ```json
 {
-  "status": { "code": 200, "detail": "OK" },
-  "root": "<hex-hash>",
-  "hash": "<hex-hash>",
-  "entries": ["bafy...", "bafy..."],
-  "onlyRemote": [{ "messageCid": "bafy...", "message": { ... } }],
-  "onlyLocal": ["0101"],
-  "dependencies": [{
-    "dependencyClass": "protocolsConfigure",
-    "messageCid": "bafy...",
-    "message": { ... },
-    "rootMessageCid": "bafy..."
-  }]
+  "result": {
+    "kind": "Applied",
+    "position": {
+      "streamId": "<stream-id>",
+      "epoch": "<stream-epoch>",
+      "position": "43",
+      "messageCid": "bafy..."
+    }
+  }
 }
 ```
-- Which fields are present depends on the sync `action` (see [MessagesSync](#messagessync)).
+- `kind` is one of `Applied`, `Duplicate`, `Superseded`, `Incomplete`, `Invalid`, or `Deferred`.
+- `Incomplete` results include structured dependency references that a sync agent can fetch and retry.
 
 #### Status Codes
 
 | Code | Meaning | Used By |
 |------|---------|---------|
-| **200** | OK — successful read, query, subscribe, count, or sync | Read, Query, Subscribe, Count, Sync |
+| **200** | OK — successful read, query, subscribe, or count | Read, Query, Subscribe, Count |
 | **202** | Accepted — message stored successfully | Write, Delete, Configure |
 | **204** | No Content — initial write accepted without data stream | Write (initial write with no data) |
 | **400** | Bad Request — malformed or invalid message | All |
 | **401** | Unauthorized — failed authorization | All |
 | **404** | Not Found — record or message not found | Read, Delete |
 | **409** | Conflict — incoming message is not the newest | Write, Delete |
-| **410** | Gone — provided progress token is no longer replayable (e.g., retention gap, stream epoch mismatch) | Subscribe |
-| **501** | Not Implemented — interface method or required feature (e.g., EventLog) not available | Subscribe |
+| **410** | Gone — provided progress token is no longer replayable (e.g., retention gap, stream epoch mismatch) | MessagesQuery, Subscribe |
+| **501** | Not Implemented — interface method or required feature (e.g., replication feed or EventLog) not available | MessagesQuery, Subscribe |
 
 ## Interfaces
 
@@ -1932,11 +1955,11 @@ Record delivery and [endpoint forwarding](#forwarding-to-peer-endpoints) serve c
 
 A DWN server that supports both features ****SHOULD**** perform forwarding and delivery independently. A record delivered to a tenant ****MAY**** be forwarded to that tenant's other DWN endpoints (since it is a new record from that tenant's perspective). To avoid redundant delivery fan-out, implementations ****SHOULD**** only trigger outbound delivery for records where the `$delivery`-relevant context (the root record and role records) is hosted locally — i.e., the server is the **origin** for that protocol context. A server that merely hosts a participant's replica of the context ****SHOULD NOT**** independently initiate delivery, as the origin server is responsible for that. As with forwarding, `processMessage` idempotency (`409` responses) ensures that duplicate delivery attempts are harmless.
 
-##### SMT Reconciliation as Consistency Backstop
+##### Durable Feed Sync as Consistency Backstop
 
-Regardless of the `$delivery` strategy, the [[ref:State Index]] and `MessagesSync` protocol remain the authoritative mechanism for convergence between any two DWN instances. Delivery is an optimization for latency — it reduces the time between a record being written and other participants having access to it. The SMT-based set reconciliation protocol guarantees eventual consistency even when delivery fails, is delayed, or is not supported by a provider.
+Regardless of the `$delivery` strategy, durable feed sync remains the authoritative mechanism for convergence between any two DWN instances. Delivery is an optimization for latency — it reduces the time between a record being written and other participants having access to it. The replication feed, `MessagesQuery`, `MessagesRead`, `MessagesSubscribe`, and replicated message application provide the eventual-consistency path when delivery fails, is delayed, or is not supported by a provider.
 
-Implementations ****SHOULD**** continue to perform periodic SMT reconciliation between DWN instances that participate in shared protocol contexts, independent of whether delivery is active.
+Implementations ****SHOULD**** continue to perform periodic durable feed reconciliation between DWN instances that participate in shared protocol contexts, independent of whether delivery is active.
 
 ##### Future Work
 
@@ -2188,21 +2211,21 @@ The following JSON Schemas define the DWN Protocol Language. These schemas are t
 
 ### Messages
 
-The Messages interface provides operations that work across all message types (not just Records). These are used for sync, cross-interface reads, and broad event subscriptions.
+The Messages interface provides operations that work across all message types (not just Records). These are used for durable feed sync, cross-interface reads, and broad event subscriptions.
 
 #### Messages Permission Grants
 
-`MessagesRead`, `MessagesSubscribe`, and `MessagesSync` use `permissionGrantIds` to invoke permission grants. The field is a non-empty array. A request that uses one grant still uses an array with one item.
+`MessagesRead`, `MessagesQuery`, and `MessagesSubscribe` use `permissionGrantIds` to invoke permission grants. The field is a non-empty array. A request that uses one grant still uses an array with one item.
 
 The same `permissionGrantIds` array ****MUST**** appear in the descriptor and in the signature payload. The array ****MUST**** be sorted in ascending lexicographic order and ****MUST NOT**** contain duplicates.
 
-Grant IDs authorize a request; they do not define what data is requested. The requested data still comes from the `messageCid`, subscription `filters`, or sync `protocol` in the descriptor.
+Grant IDs authorize a request; they do not define what data is requested. The requested data still comes from the `messageCid` or message-feed `filters` in the descriptor.
 
 When a Messages request invokes `permissionGrantIds`, every referenced grant ****MUST**** be valid for the request author and tenant. If any grant is missing, expired, revoked, addressed to a different grantee, issued by a different grantor, or scoped to a different interface or method, the request ****MUST**** be rejected. After those checks pass, the request is authorized only if the union of the invoked grant scopes covers the requested operation according to that operation's authorization rules.
 
 #### `MessagesRead`
 
-`MessagesRead` reads any message by its `messageCid`, regardless of interface. This is primarily used as part of the sync protocol to fetch missing messages.
+`MessagesRead` reads any message by its `messageCid`, regardless of interface. It is used by sync agents to fetch a message and, when applicable, its record data after a durable feed comparison identifies a missing CID.
 
 ##### Descriptor
 
@@ -2253,6 +2276,85 @@ Narrow Messages grants (`protocolPath` or `contextId`) also cover the `Protocols
 
 A `Messages`/`Read` grant scoped directly to the Permissions protocol does not grant blanket access to permission protocol records by their outer record protocol; permission protocol records are authorized through their embedded permission scope. Permission records, key-delivery records, and other dependency messages require explicit dependency authorization rules when they are not independently covered as primary messages.
 
+#### `MessagesQuery`
+
+`MessagesQuery` pages through the DWN's durable message feed. Sync agents use it to enumerate messages in commit order, resume from source-local progress tokens, request CID-only inventory pages, and compare replication fingerprints for full-tenant or protocol-root scopes.
+
+##### Descriptor
+
+- `interface` — ****MUST**** be `"Messages"`.
+- `method` — ****MUST**** be `"Query"`.
+- `messageTimestamp` — ****MUST**** be an [[spec:rfc3339]] timestamp.
+- `filters` — ****MUST**** be an array of `MessagesFilter` objects. An empty array requests the full tenant feed.
+- `cursor` — ****MAY**** be present. A [[ref:Progress Token]] obtained from a prior `MessagesQuery` response, `MessagesSubscribe` event, or EventLog interaction for the same source stream. When present, the query returns feed entries after the cursor position.
+- `limit` — ****MAY**** be present. When present, it ****MUST**** be an integer greater than or equal to `0`.
+- `cidsOnly` — ****MAY**** be present. When `true`, entries omit full messages and inline data.
+- `permissionGrantIds` — ****MAY**** be present. Required when permission-grant authorization is used.
+
+The message ****MUST**** contain an `authorization` property.
+
+##### MessagesFilter
+
+`MessagesQuery` uses the same `MessagesFilter` shape as `MessagesSubscribe`:
+
+| Property | Type | Description |
+|----------|------|-------------|
+| `interface` | `string` | Filter by interface name. Valid values: `Records`, `Protocols`, `Messages`. |
+| `method` | `string` | Filter by method name. Valid values: `Configure`, `Delete`, `Write`. Only state-mutating methods produce feed entries. |
+| `protocol` | `string` | Filter by protocol URI. |
+| `protocolPathPrefix` | `string` | Boundary-aware protocol path prefix. Matches records whose protocol path equals this value or starts with this value followed by `/`. |
+| `contextIdPrefix` | `string` | Boundary-aware context ID prefix. Matches records whose context ID equals this value or starts with this value followed by `/`. |
+| `messageTimestamp` | `RangeFilter` | Filter by message timestamp range. |
+
+Multiple filters use OR semantics. A feed entry is returned when it matches at least one filter.
+
+##### Response
+
+```json
+{
+  "status": { "code": 200, "detail": "OK" },
+  "entries": [{
+    "seq": "42",
+    "messageCid": "bafy...",
+    "isLatestBaseState": true,
+    "protocol": "https://example.com/protocol",
+    "message": { ... },
+    "encodedData": "<base64url>"
+  }],
+  "cursor": {
+    "streamId": "<stream-id>",
+    "epoch": "<stream-epoch>",
+    "position": "42",
+    "messageCid": "bafy..."
+  },
+  "drained": true,
+  "fingerprint": "<64-char hex>"
+}
+```
+
+- `entries` — feed entries in ascending source position order.
+- `seq` — the source feed row sequence as a decimal string.
+- `messageCid` — the CID of the stored message.
+- `isLatestBaseState` — whether the source row was indexed as latest base state when read.
+- `protocol` — present when the stored message indexes include a protocol URI.
+- `message` — the full message object, omitted when `cidsOnly` is `true`.
+- `encodedData` — base64url-encoded inline record data when present in the stored message, omitted when `cidsOnly` is `true`.
+- `cursor` — the high-water progress token for a subsequent query. The cursor can identify a scanned position that did not produce an in-scope entry; in that case `messageCid` is omitted.
+- `drained` — `true` when the query reached the captured feed head for the tenant.
+- `fingerprint` — a 64-character lowercase hexadecimal replication fingerprint, present only for canonical sync scopes as defined in [Replication Fingerprints](#replication-fingerprints).
+
+If the provided cursor token is no longer replayable, the DWN ****MUST**** return status `410` with error code `ProgressGap` and include `requested`, `oldestAvailable`, `latestAvailable`, and `reason`.
+
+If the DWN's message store does not provide the durable replication feed reader required by `MessagesQuery`, the DWN ****MUST**** return status `501`.
+
+##### Authorization
+
+A non-tenant author using permission-grant authorization ****MUST**** include `permissionGrantIds`. `Messages`/`Read` is the unified permission scope for `MessagesRead`, `MessagesQuery`, and `MessagesSubscribe`.
+
+Every query filter ****MUST**** be covered by at least one invoked grant. An empty `filters` array requests the full tenant feed and is only authorized for the [[ref:Tenant]] or at least one unscoped `Messages`/`Read` grant.
+
+The `MessagesQuery` descriptor defined here is authorized at unscoped or protocol granularity. A protocol-scoped `Messages`/`Read` grant can authorize filters for that protocol, including filters that further narrow by `protocolPathPrefix` or `contextIdPrefix`. A `protocolPath`-scoped or `contextId`-scoped `Messages`/`Read` grant does not authorize `MessagesQuery` feed filters in this implementation.
+
 #### `MessagesSubscribe`
 
 `MessagesSubscribe` creates a real-time subscription to **all** message events matching specified filters. Unlike `RecordsSubscribe` which only covers Records events, `MessagesSubscribe` covers all interfaces (Records, Protocols, Messages). When a `cursor` token is provided, the [[ref:EventLog]] replays missed events before transitioning to live delivery (see [RecordsSubscribe](#recordssubscribe) for the full cursor/EOSE semantics).
@@ -2282,7 +2384,7 @@ Each filter object ****MAY**** contain:
 | `messageTimestamp` | `RangeFilter` | Filter by message timestamp range |
 
 ::: note
-Only state-mutating operations emit events to the [[ref:EventLog]]: `RecordsWrite`, `RecordsDelete`, and `ProtocolsConfigure`. Read, query, subscribe, count, and sync operations do not produce events.
+Only state-mutating operations emit events to the [[ref:EventLog]]: `RecordsWrite`, `RecordsDelete`, and `ProtocolsConfigure`. Read, query, subscribe, and count operations do not produce events.
 :::
 
 ##### Response
@@ -2359,7 +2461,7 @@ If the DWN does not have an [[ref:EventLog]] configured, it ****MUST**** return 
 
 ##### Authorization
 
-A non-tenant author using permission-grant authorization ****MUST**** include `permissionGrantIds`. `Messages`/`Read` is the unified permission scope for `MessagesRead`, `MessagesSubscribe`, and `MessagesSync`.
+A non-tenant author using permission-grant authorization ****MUST**** include `permissionGrantIds`. `Messages`/`Read` is the unified permission scope for `MessagesRead`, `MessagesQuery`, and `MessagesSubscribe`.
 
 Every subscription filter ****MUST**** be covered by at least one invoked grant. An empty `filters` array requests all message events and is only authorized for the [[ref:Tenant]] or at least one unscoped `Messages`/`Read` grant.
 
@@ -2369,360 +2471,141 @@ For delegated subscriptions, the DWN ****MUST**** validate every invoked grant w
 
 ### Sync
 
-The Sync interface enables different [[ref:Decentralized Web Nodes]] to communicate and synchronize their data state using SMT-based (Sparse Merkle Tree) set reconciliation. This approach provides efficient O(log n) detection of divergent message sets between nodes.
+Sync between DWN instances is implemented as durable message-feed replication. A node exposes its retained message set through `MessagesQuery`, supports real-time catch-up through `MessagesSubscribe`, allows individual message and record-data fetches through `MessagesRead`, and admits inbound replicated messages through a structured replicated-apply path.
 
-#### `MessagesSync`
+This version of the implementation does not expose a `MessagesSync` interface and does not maintain a State Index or Sparse Merkle Tree for synchronization. Convergence is established by replaying feed entries, applying missing messages idempotently, and comparing replication fingerprints for the active sync scope.
 
-`MessagesSync` messages perform set reconciliation between two DWN nodes. The protocol uses root, subtree, leaves, and optional diff actions to progressively narrow down differences.
+#### Replication Feed
 
-##### Descriptor
+The replication feed is part of the `MessageStore`. For each tenant, a newly stored, unique message CID is assigned a monotonic decimal sequence number and becomes a feed entry. Duplicate writes of an already-stored message CID do not create a new feed entry. Same-CID index or payload replacement operations keep the same feed position. When a retained message row is removed, its feed row and fingerprint contribution are removed; therefore, positions can become sparse and consumers ****MUST**** treat progress tokens as high-water cursors, not as contiguous event counts.
 
-- `interface` — ****MUST**** be `"Messages"`.
-- `method` — ****MUST**** be `"Sync"`.
-- `messageTimestamp` — ****MUST**** be an [[spec:rfc3339]] timestamp.
-- `action` — ****MUST**** be one of: `"root"`, `"subtree"`, `"leaves"`, or `"diff"`.
-- `protocol` — ****MAY**** be present for per-protocol scoped sync.
-- `projectionRootVersion` — ****MAY**** be present for a scoped Records projection root. When present in this version of the spec it ****MUST**** be `"records-primary-scope-root-v1"`.
-- `projectionScopes` — ****MUST**** be present when `projectionRootVersion` is present, and ****MUST NOT**** be present otherwise. It is a non-empty array of Records projection scope entries. Each entry ****MUST**** specify `protocol` and ****MAY**** specify either `protocolPath` or `contextId`, but not both. `protocolPath` is an exact match. `contextId` is a boundary-aware subtree match.
-- `prefix` — Required for `subtree` and `leaves` actions. ****MUST**** be a string containing only the characters `0` and `1`, representing a bit path in the SMT. ****MUST NOT**** exceed 256 characters in length.
-- `hashes` — Required for `diff` actions. It is a map from bit-prefix strings to lowercase hex subtree hashes supplied by the requester.
-- `depth` — Required for `diff` actions. It is the bit depth represented by the `hashes` map.
-- `permissionGrantIds` — ****MAY**** be present. Required when permission-grant authorization is used.
+Only state-mutating messages enter the feed: `RecordsWrite`, `RecordsDelete`, and `ProtocolsConfigure`. Read, query, subscribe, count, and sync-agent operations do not create feed entries.
 
-A descriptor ****MUST NOT**** contain both `protocol` and `projectionRootVersion` or both `protocol` and `projectionScopes`. State Index full/per-protocol sync and projected Records sync compare different tree definitions.
+Each feed reader ****MUST**** support:
 
-##### Actions
+- `logRead(tenant, { cursor, filters, limit })` — returns matching feed entries after `cursor`;
+- `logBounds(tenant)` — returns oldest and latest available progress tokens, or `undefined` when the tenant has no feed entries;
+- `fingerprint(tenant, scopes)` — returns a replication fingerprint for one or more fingerprint domains;
+- `epoch()` — returns the store's current stream epoch.
 
-**`root`** — Returns the root hash of the tenant's Sparse Merkle Tree. If a `protocol` is specified, returns the protocol-specific root hash. If two nodes have the same root hash, they have the same message CID set for that tree.
+For this implementation, the `streamId` in a [[ref:Progress Token]] is the first eight bytes of `SHA-256(UTF-8(tenant DID))`, encoded as lowercase hexadecimal. The `epoch` is a persisted UUID-like generation value and changes after destructive reset. The `position` is a monotonic decimal string compared numerically. `messageCid` is included when the cursor points at a delivered feed row and omitted for high-water positions that did not produce an in-scope entry.
 
-```json
-{
-  "descriptor": {
-    "interface": "Messages",
-    "method": "Sync",
-    "messageTimestamp": "2024-01-15T10:30:00.000000Z",
-    "action": "root"
-  },
-  "authorization": { ... }
-}
-```
+A feed reader ****MUST**** reject a cursor with status `410` / `ProgressGap` when:
 
-Response: `{ "status": { "code": 200 }, "root": "<hex-hash>" }`
+- `streamId` does not match the tenant feed (`stream_mismatch`);
+- `epoch` does not match the current store epoch (`epoch_mismatch`);
+- `position` is greater than the current head (`token_too_new`);
+- `messageCid` is present and no longer matches the message at that position (`message_mismatch`);
+- a retention policy makes the requested position older than the oldest replayable position (`token_too_old`).
 
-**`subtree`** — Returns the hash at a given bit prefix in the tree. Used for binary search of divergent subtrees during set reconciliation.
+#### Replication Fingerprints
 
-```json
-{
-  "descriptor": {
-    "interface": "Messages",
-    "method": "Sync",
-    "messageTimestamp": "2024-01-15T10:30:00.000000Z",
-    "action": "subtree",
-    "prefix": "0110"
-  },
-  "authorization": { ... }
-}
-```
+A replication fingerprint is a 32-byte XOR fold over `SHA-256(UTF-8(messageCid))` contributions, encoded as a 64-character lowercase hexadecimal string. XOR is order-independent and self-inverse, so the same fold operation adds a message contribution on insert and removes it on deletion.
 
-Response: `{ "status": { "code": 200 }, "hash": "<hex-hash>" }`
+The implementation maintains these fingerprint domains:
 
-**`leaves`** — Returns all `messageCid` values under a given bit prefix. Used to enumerate actual messages in a divergent subtree.
+- global domain `""` — every retained feed message for the tenant;
+- protocol domain `"protocol:<protocolUri>"` — messages indexed with that protocol URI;
+- permission domain `"perm:<protocolUri>"` — permission protocol grant records tagged for that protocol URI.
 
-```json
-{
-  "descriptor": {
-    "interface": "Messages",
-    "method": "Sync",
-    "messageTimestamp": "2024-01-15T10:30:00.000000Z",
-    "action": "leaves",
-    "prefix": "011010"
-  },
-  "authorization": { ... }
-}
-```
+`MessagesQuery` includes a `fingerprint` only for canonical sync scopes:
 
-Response: `{ "status": { "code": 200 }, "entries": ["bafy...", "bafy..."] }`
+- an empty `filters` array returns the global-domain fingerprint;
+- a filters array where every filter is exactly `{ "protocol": "<uri>" }` returns the XOR of the requested protocol domains plus their permission domains, unless the requested protocol set includes the permissions protocol itself.
 
-**`diff`** — Compares client-provided subtree hashes at a fixed depth with the server tree and returns entries that exist only on the server plus prefixes where the client may have entries the server lacks.
+No fingerprint is returned for narrower filters such as `method`, `protocolPathPrefix`, `contextIdPrefix`, or `messageTimestamp`. Agents that need those narrower views use event filtering for delivery, but the implemented durable convergence scopes are full tenant and protocol roots.
 
-```json
-{
-  "descriptor": {
-    "interface": "Messages",
-    "method": "Sync",
-    "messageTimestamp": "2024-01-15T10:30:00.000000Z",
-    "action": "diff",
-    "hashes": {
-      "00": "<hex-hash>",
-      "01": "<hex-hash>"
-    },
-    "depth": 2
-  },
-  "authorization": { ... }
-}
-```
+#### Sync Scopes
 
-Response: `{ "status": { "code": 200 }, "onlyRemote": [{ "messageCid": "bafy...", "message": { ... } }], "onlyLocal": ["00"] }`
+The agent sync engine supports two feed scopes:
 
-##### Projected Records Sync
+- **Full tenant** — all retained feed messages for a tenant. This is used for owner full-replica sync or delegated sync with an unscoped `Messages`/`Read` grant.
+- **Protocol set** — one or more protocol-root feeds. Protocol URIs are sorted and deduplicated to form a canonical scope union.
 
-When `projectionRootVersion` is `"records-primary-scope-root-v1"`, the `root`, `subtree`, `leaves`, and `diff` actions operate over the [Scoped Records Projection Roots](#scoped-records-projection-roots) tree instead of the global or per-protocol State Index tree.
+The projection ID for a link is a stable hash of `{ tenantDid, normalized scope, version: "replication-log-feed-v1" }`. It intentionally excludes endpoint URL and grant IDs. The authorization epoch is a separate stable hash: owner links use `{ kind: "owner", version: "messages-read-grants-v1" }`; delegate links hash the delegate DID plus active grant IDs and grant timing metadata. Grant churn therefore creates a new link epoch without changing the primary CID set being compared.
 
-Projected sync responses ****MUST**** contain only primary `Records` message CIDs selected by the requested `projectionScopes`. `ProtocolsConfigure` messages, permission records, key-delivery records, dependency records, and record data payload bytes are not part of the projected root unless another projection independently defines them as primary messages.
+Narrow `protocolPath` and `contextId` roots are not durable sync scopes in this implementation. A delegate with only narrow Messages grants can use `MessagesRead` for authorized direct reads, but cannot run durable feed sync for that narrow scope.
 
-For a single projected `MessagesSync` request, the DWN ****MUST**** compute all subtree hashes and leaf enumerations from one stable projection view. An implementation may satisfy this by using a store snapshot/high-watermark or by building an in-memory projection tree from one candidate CID enumeration for the request.
+#### Authorization
 
-Projected `diff` responses ****MAY**** include a `dependencies` array. Dependency entries are advisory messages that can help the receiver apply `onlyRemote` primary entries. They are not part of the projected root and ****MUST NOT**** change `root`, `hash`, `entries`, `onlyRemote`, or `onlyLocal`.
+A tenant author can query, subscribe to, read from, and replicate its own feed. A non-tenant author ****MUST**** invoke `permissionGrantIds`; `Messages`/`Read` is the unified permission scope for `MessagesRead`, `MessagesQuery`, and `MessagesSubscribe`.
 
-Each dependency entry ****MUST**** include:
+For `MessagesQuery` and `MessagesSubscribe`, every filter ****MUST**** be covered by at least one invoked grant. An empty `filters` array requires an unscoped `Messages`/`Read` grant. A protocol filter is authorized by an unscoped grant or by a protocol-root grant for the same protocol. Protocol-scoped grants can authorize filters that further narrow by `protocolPathPrefix` or `contextIdPrefix`, but grants scoped directly to `protocolPath` or `contextId` do not authorize message-feed query or subscription filters.
 
-- `messageCid` — the CID of the dependency message;
-- `message` — the dependency message;
-- `rootMessageCid` — the CID of the `onlyRemote` primary entry that requires the dependency;
-- `dependencyClass` — one of `"protocolsConfigure"` or `"recordsInitialWrite"`.
+For delegated protocol-set sync, the agent resolves active `Messages`/`Read` grants and requires every requested protocol root to be covered. The agent invokes the active grants that participate in the requested root set, sorted by grant ID. Invalid, expired, revoked, unresolved, wrong-grantor, wrong-grantee, or wrong-interface grants fail the whole Messages request.
 
-For a `RecordsWrite` primary entry, the DWN ****MAY**** return `"protocolsConfigure"` dependencies for the governing protocol configuration closure of the primary record. The closure begins at the primary record's `protocol` and follows `definition.uses` recursively. For each protocol in the closure, the dependency is the newest `ProtocolsConfigure` message for that protocol whose `messageTimestamp` is less than or equal to the primary record's `messageTimestamp`.
+Before registering a protocol-set sync scope, the agent validates local protocol closure. If retained protocol definitions use other protocols or contain cross-protocol role/reference dependencies, the closure protocols must be included in the sync scope or independently covered by active delegate grants. A scope that splits required cross-protocol dependencies is rejected rather than widened implicitly.
 
-For a `RecordsDelete` primary entry, the DWN ****MAY**** return a `"recordsInitialWrite"` dependency containing the deleted record's initial `RecordsWrite` message. This dependency lets the receiver verify the delete's immutable protocol metadata and apply the tombstone without widening the projected root. The DWN ****MAY**** also return `"protocolsConfigure"` dependencies for the governing protocol configuration closure of that initial write, using the initial write's `messageTimestamp`.
+#### Reconciliation Flow
 
-Dependency hints are untrusted. A receiver ****MUST**** verify a dependency before applying it:
+Sync is bidirectional. A full sync run performs pull (remote to local), push (local to remote), or both:
 
-- The dependency's `messageCid` ****MUST**** equal the CID of `message`, and `rootMessageCid` ****MUST**** identify an `onlyRemote` primary entry in the same response.
-- A `"recordsInitialWrite"` dependency ****MUST**** be a valid, authenticated initial `RecordsWrite`; its `recordId` ****MUST**** equal the root `RecordsDelete` `recordId`; the delete classified through this initial write ****MUST**** match the requested projection scope; and the dependency entry ****MUST NOT**** carry record data payload bytes.
-- A `"protocolsConfigure"` dependency ****MUST**** be a valid, tenant-authored `ProtocolsConfigure` message; it ****MUST**** be no newer than the root `RecordsWrite`, or no newer than the verified initial write when the root is a `RecordsDelete`; and it ****MUST**** be in the governing protocol configuration closure for that root.
+1. Resolve the tenant's DWN service endpoints and create one replication link per `(tenant DID, remote endpoint, projection ID, authorization epoch)`.
+2. Query the source feed with `MessagesQuery`, using the link's durable checkpoint cursor when available.
+3. If no checkpoint exists, collect the peer's CID inventory with `cidsOnly: true` and transfer only CIDs missing from the destination.
+4. Fetch or use full feed entries for missing CIDs. `MessagesQuery` can carry inline `encodedData`; otherwise a sync agent uses `MessagesRead` to fetch the full message and, for `RecordsWrite`, its data stream when available.
+5. Apply messages through replicated apply on the destination DWN.
+6. Advance the directional checkpoint only after all delivered entries up to that cursor have been durably applied or classified as idempotent success.
+7. When requested, query both sides' canonical-scope fingerprints. Equal fingerprints plus no active terminal failures means the link is converged for that scope.
 
-Malformed, unauthenticated, unrelated, out-of-scope, or unknown-class dependency entries ****MUST**** be ignored or rejected before local application. Receivers ****MUST NOT**** widen the requested projection scope merely to satisfy a dependency hint.
+Pull and push maintain independent checkpoints. A progress-token gap resets or repairs only the affected direction and link. Checkpoints are source-local; a token from one provider or logical stream ****MUST NOT**** be reused against another provider or stream.
 
-Dependency hints do not prove completeness. A client can verify that a supplied dependency is signed and closure-related, and local `ProtocolsConfigure` processing preserves newest-wins when newer config history is already present. A client cannot prove from advisory hints alone that a remote did not withhold a newer protocol config. A future protocol version that requires Byzantine-style completeness for projected dependencies needs an independent config-history proof, current-config root, or equivalent integrity mechanism.
+#### Replicated Apply
 
-Dependency hints ****MUST NOT**** include permission records, key-delivery records, role records, out-of-scope records, or record data payload bytes unless a future dependency class explicitly defines that exposure rule.
+Replicated apply is the DWN admission surface used by sync. It runs normal message integrity validation and normal handler processing, then maps the result to a structured outcome:
 
-##### Wire Format
-
-Hashes in `MessagesSync` responses ****MUST**** be encoded as lowercase hexadecimal strings, zero-padded to exactly 64 characters (representing 32 bytes). For example: `"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"`.
-
-Bit prefixes in requests ****MUST**** be strings containing only the characters `0` and `1`, with a maximum length of 256 characters. An empty string `""` is valid and refers to the root.
-
-The `entries` array in `leaves` responses contains `messageCid` strings in no guaranteed order.
-
-##### Error Handling
-
-| Status Code | Condition |
+| Result | Meaning |
 |---|---|
-| `200` | Success |
-| `400` | Invalid message structure, unknown `action` value, unsupported `projectionRootVersion`, incompatible `protocol`/projection fields, or schema validation failure |
-| `401` | Authentication failure or authorization denied, including a delegated projected sync scope not covered by the invoked grants |
-| `500` | Internal error (e.g., invalid prefix reaching the handler, state index failure) |
+| `Applied` | The message was accepted. When the destination store has a durable feed, the result can include the local admission `position`. |
+| `Duplicate` | The exact message CID is already stored; this is an idempotent success. |
+| `Superseded` | The message is valid but no longer changes latest visible state, such as an older write beaten by a delete; this is an idempotent success for sync. |
+| `Incomplete` | The destination lacks dependencies required to validate or apply the message. |
+| `Invalid` | The message is terminally invalid for the destination. |
+| `Deferred` | The destination could not make a final decision because the tenant is inactive, DID resolution is unavailable, or storage failed. |
 
-If the `prefix` field contains characters other than `0`/`1`, or exceeds 256 characters, the DWN ****MUST**** reject the request.
+`Incomplete` results carry structured dependency references. The implemented dependency types are:
 
-##### Sync Flow
+- `Protocol` — missing governing or composed protocol configuration;
+- `InitialWrite` — missing initial write for an update or delete;
+- `Parent` / `Ancestor` — missing parent-chain records;
+- `Role` — missing protocol role record;
+- `Grant` — missing invoked permission grant;
+- `KeyDelivery` — missing key-delivery record;
+- `CrossProtocolRef` — missing record referenced through protocol composition;
+- `RecordData` — missing prior record data required for update validation.
 
-Synchronization between two DWN nodes proceeds in phases:
+The receiver remains the dependency authority. A sync agent fetches the referenced dependencies, orders them for admission, and retries the root. `Applied`, `Duplicate`, and `Superseded` are successful outcomes. `Deferred` is retryable. `Invalid` and terminal dependencies are recorded as terminal failures and ****MUST NOT**** cause the agent to widen the active sync scope.
 
-**Phase 1 — Root comparison**: Query both nodes with `action: "root"` (optionally scoped to a `protocol`). If the root hashes are identical, the compared message CID sets are equal. Root equality is message-set convergence; it does not by itself prove that every message is applied, decryptable, or usable by the receiving node.
+Records with payload data require the data stream before apply when the feed entry represents latest base state and the descriptor requires data. Data bytes are not part of replication fingerprints; fingerprints compare message CIDs only. Record data correctness is verified by normal DWN data CID validation during apply.
 
-**Phase 2 — Tree walk**: If roots differ, use `action: "subtree"` to identify divergent regions. Starting from the root prefix `""`, compare subtree hashes at progressively longer prefixes:
+Normal DWN semantics remain in force during sync. Protocol configs must be available before records that use them, initial writes before updates and deletes, parent/ancestor records before children, and grants/roles before messages that invoke them. Squash writes, prune deletes, record-limit occupancy, and protocol-config validity are re-executed by the receiver using the same processing rules as local writes.
 
-1. Query both nodes for the hash at a given prefix.
-2. If the hashes match, the subtree is identical — skip it.
-3. If one side returns the default hash (empty subtree) while the other does not, all entries under that prefix exist only on the non-empty side — enumerate them directly with `action: "leaves"` instead of recursing further.
-4. If both sides are non-empty and differ, extend the prefix by appending `0` and `1` and repeat for both children.
-5. When a prefix reaches sufficient depth for the use case, switch to `action: "leaves"` and compute a set difference on the returned `messageCid` values.
+#### Live Sync
 
-::: note
-The depth at which to stop the tree walk and switch to leaf enumeration is an implementation choice. Deeper walks produce smaller leaf sets but require more round trips. A depth of 16 covers 65,536 buckets, which is a reasonable balance for most deployments.
-:::
+The agent supports two sync modes:
 
-**Phase 3 — Fetch missing messages**: For each `messageCid` that exists on one node but not the other, use `MessagesRead` to retrieve the full message (and associated data) from the node that has it.
+- **Poll** — periodically runs durable feed reconciliation.
+- **Live** — opens `MessagesSubscribe` subscriptions for real-time pull from each remote endpoint and a local `MessagesSubscribe` subscription for push-on-write, while still running periodic durable feed settle checks.
 
-**Phase 4 — Apply messages**: Process the fetched messages on the receiving node. Messages have dependency relationships that ****MUST**** be respected during application:
+Live pull subscriptions resume from the link's pull `contiguousAppliedToken` when one exists. On reconnect with a cursor, the EventLog replays stored events, emits EOSE, then continues live. Subscription events are applied asynchronously, but the agent tracks delivery ordinals and advances the durable checkpoint only when all earlier delivered events for that link have committed. On process restart, replay begins from the last durable contiguous token; duplicate apply makes redelivery safe.
 
-- A `ProtocolsConfigure` ****MUST**** be applied before any records that reference that protocol.
-- A parent record ****MUST**** be applied before its children (records with `parentId` pointing to it).
-- The initial `RecordsWrite` for a record ****MUST**** be applied before any subsequent updates to the same `recordId`.
-- A `RecordsDelete` ****MUST**** be applied after the initial write of the record it targets.
-- Permission grants ****MUST**** be applied before any message that references them via `permissionGrantId` or `permissionGrantIds`.
-- A squash `RecordsWrite` (with `squash: true`) triggers the deletion of all older sibling records at the same protocol path and parent context. When applying a squash during sync, the receiving node ****MUST**** process the squash write using the standard [Squash Writes](#squash-writes) processing rules, which will delete any pre-squash records that already exist on the receiving node. Records that predate the squash and have not yet been synced ****SHOULD NOT**** be fetched — implementations ****MAY**** skip fetching records whose `messageTimestamp` is older than a known squash at the same protocol path and parent context.
+Local live push subscriptions are opportunistic. They subscribe from "now" and enqueue local CIDs for debounced push to each remote endpoint. A CID recently pulled from a given remote is temporarily suppressed only for push back to that same remote, preventing echo loops while still allowing fan-out to other endpoints.
 
-**Phase 5 — Verify closure**: After applying accepted messages, the receiving node ****MUST**** verify that each accepted message is closure-complete for the active sync scope before advancing a durable checkpoint or reporting the sync process as healthy. A message is closure-complete when every message needed to validate, authorize, order, interpret, and decrypt it is locally available and allowed for the active scope.
+Live mode falls back to durable feed reconciliation after cold start, reconnect, progress gap, suspected out-of-scope classification, push retry exhaustion, or periodic settle checks. A link that cannot open live subscriptions can remain in polling mode for its durable scope.
 
-A sync process is sync-healthy only when the compared roots are converged, all accepted messages are closure-complete, and there are no terminal dependency failures for the active sync scope.
+#### Health and Repair
 
-For protocol-scoped sync, dependencies already present in the local DWN ****MUST NOT**** satisfy closure merely because they exist locally. They ****MUST**** either be inside the active protocol scope, independently authorized by the active grant set, or accepted by a dependency policy that is re-derived from an accepted primary message.
+A sync link is healthy when:
 
-Dependency failures are either transient or terminal:
+- the active feed scope's fingerprints converge;
+- there are no retryable push failures pending for that link;
+- all accepted roots are closure-complete for the active scope;
+- no current terminal admission failures are recorded for that tenant/scope;
+- the link is not paused or repairing.
 
-- **Transient** — the dependency is missing but may be fetched or applied later, such as a missing protocol definition, initial write, parent record, active permission grant, or key-delivery record that is allowed for the active scope. Implementations ****MAY**** retry transient failures through sync repair.
-- **Terminal** — the dependency is forbidden by the active grant or protocol scope, addressed to a different recipient, temporally invalid for the message, or otherwise not exposable under the active dependency policy. Implementations ****MUST**** fail closed for terminal failures, ****MUST NOT**** widen the active scope to satisfy them, and ****MUST NOT**** loop repair indefinitely for the same terminal primary.
+The agent records terminal admission failures as dead letters keyed by tenant, message CID, and optionally remote endpoint. Dead letters are current health state, not permanent history: they are cleared automatically when the same CID later succeeds. Repeated deferred pull entries can be dead-lettered after the implementation's retry window so one permanently unavailable root does not block checkpoint progress forever.
 
-With State Index protocol-root sync, terminal primaries remain part of the compared State Index root because the root is defined over the protocol message CID set, not a deliverable subset. A node that encounters a terminal dependency failure ****MUST**** track the sync scope as terminal-incomplete or equivalent local state and ****MUST NOT**** report it as sync-healthy from root convergence alone.
-
-::: note
-Implementations can satisfy these ordering requirements through topological sorting, multiple passes with retry, or any other strategy. Some messages may fail on first attempt due to missing dependencies and succeed on retry after dependencies have been applied.
-:::
-
-::: note
-Sync is inherently bidirectional — each node may have messages the other lacks. Implementations typically perform both a "pull" (remote → local) and a "push" (local → remote) phase, or run the same algorithm from each node's perspective.
-:::
-
-::: note
-The SMT operates exclusively on `messageCid` sets derived from message envelopes. Record data availability does not affect the SMT root hash or the correctness of the sync protocol. A node that holds all message envelopes for a tenant will produce the same SMT root hash as any other node holding the same message set, regardless of record data retention policy. This enables storage-constrained nodes (such as cache/relay endpoints) to participate fully in sync while managing record data independently.
-:::
-
-#### Sparse Merkle Tree
-
-The Sparse Merkle Tree (SMT) is a fixed-depth binary Merkle tree over the SHA-256 key space. It provides a deterministic root hash that represents the complete set of messages stored for a tenant. Two nodes with the same root hash are guaranteed to contain exactly the same set of messages.
-
-##### Tree Structure
-
-The SMT has a depth of 256 levels (one level per bit of a SHA-256 hash). Each message occupies a leaf position determined by `SHA-256(messageCid)`, which maps the message's CID into the 256-bit key space.
-
-The tree contains three kinds of positions:
-
-- **Leaf**: A position occupied by a message. Stores the key hash and the `messageCid` value.
-- **Internal node**: A position with two children (left and right), each of which may be another internal node, a leaf, or empty.
-- **Empty position**: A position with no data. Represented implicitly via precomputed default hashes rather than stored explicitly.
-
-::: note
-This is a conceptual description of the tree's structure. Implementations may use any internal representation (collapsed paths, hash maps, database tables, etc.) as long as they produce identical root hashes and correct responses to subtree and leaf queries.
-:::
-
-##### Hash Functions
-
-All hashes in the SMT use SHA-256, producing 32-byte (256-bit) digests.
-
-**Key hash** — Maps a `messageCid` into the tree's key space:
-
-```
-keyHash = SHA-256(UTF-8(messageCid))
-```
-
-**Leaf hash** — Commits to both the key and value at a leaf position:
-
-```
-leafHash = SHA-256(0x00 || keyHash || UTF-8(messageCid))
-```
-
-The `0x00` prefix byte is a **domain separator** that distinguishes leaf hashes from internal node hashes, preventing second-preimage attacks between the two node types.
-
-**Internal node hash** — Commits to both children:
-
-```
-nodeHash = SHA-256(leftChildHash || rightChildHash)
-```
-
-The input is exactly 64 bytes (two concatenated 32-byte hashes). There is no domain separator for internal nodes.
-
-##### Bit Path Ordering
-
-The key hash determines a leaf's position in the tree by its individual bits, read from **most-significant bit first**:
-
-- Depth 0: most significant bit of byte 0 (bit 7)
-- Depth 1: next bit of byte 0 (bit 6)
-- ...
-- Depth 7: least significant bit of byte 0 (bit 0)
-- Depth 8: most significant bit of byte 1 (bit 7)
-- And so on through depth 255.
-
-At each depth, a `0` bit means **left child** and a `1` bit means **right child**.
-
-Formally, for a 32-byte hash `H`, the bit at depth `d` is:
-
-```
-byteIndex = floor(d / 8)
-bitIndex  = 7 - (d mod 8)
-bit       = (H[byteIndex] >> bitIndex) & 1
-```
-
-##### Default Hashes
-
-Empty subtrees are represented by precomputed **default hashes** — one for each depth level (0 through 256, inclusive — 257 values total):
-
-```
-DEFAULT[256] = ZERO_HASH    (32 bytes of 0x00)
-DEFAULT[d]   = SHA-256(DEFAULT[d+1] || DEFAULT[d+1])    for d = 255 down to 0
-```
-
-`DEFAULT[0]` is the root hash of a completely empty tree. `DEFAULT[d]` represents an empty subtree rooted at depth `d`. These values ****MUST**** be precomputed and are constant across all implementations.
-
-##### Determinism
-
-The SMT ****MUST**** be **insertion-order independent**: inserting the same set of `messageCid` values in any order ****MUST**** produce the same root hash.
-
-The SMT ****MUST**** also be **delete-consistent**: inserting messages A and B then deleting A ****MUST**** produce the same root hash as inserting only B. This requires that implementations collapse internal nodes when a deletion leaves a subtree containing only a single leaf — the internal chain above that leaf must be removed so the leaf's hash propagates directly to its ancestor.
-
-These two invariants are what make the root hash a reliable equality check between nodes.
-
-#### State Index
-
-The State Index is the component responsible for maintaining the SMT(s) for each tenant. It tracks which messages are in the tree and provides the query interface that `MessagesSync` uses.
-
-##### Tree Membership
-
-The State Index maintains two kinds of trees per tenant:
-
-- **Global tree**: Contains every message stored for the tenant, regardless of interface or protocol.
-- **Per-protocol trees**: One tree for each protocol URI that has messages. Contains only messages belonging to that protocol.
-
-The following message types are inserted into the State Index when they are successfully processed:
-
-| Message Type | Global Tree | Protocol Tree |
-|---|---|---|
-| `RecordsWrite` (with protocol) | Inserted | Inserted into the tree for the record's `protocol` |
-| `RecordsWrite` (no protocol) | Inserted | — |
-| `RecordsDelete` | Inserted | Inserted into the tree for the deleted record's `protocol` (if any) |
-| `ProtocolsConfigure` | Inserted | Inserted into the tree for the configured `protocol` |
-
-When a message supersedes a previous message (e.g., a `RecordsWrite` update replaces a prior write, or a `RecordsDelete` replaces the latest write), the superseded message's `messageCid` ****MUST**** be removed from all trees it was inserted into.
-
-::: note
-The State Index must be able to determine which trees a message belongs to when deleting it. Implementations may store reverse-lookup metadata, re-derive the protocol from the message, or use any other strategy.
-:::
-
-##### Per-Protocol Sync
-
-When a `protocol` is specified in the `MessagesSync` descriptor, the sync operation is scoped to the per-protocol tree for that protocol URI. This enables selective synchronization — for example, syncing only a specific application's data between nodes without transferring unrelated records.
-
-The per-protocol tree includes both the `ProtocolsConfigure` message that defines the protocol and all records written under that protocol. This ensures that syncing a protocol also delivers its definition to the receiving node.
-
-##### Scoped Records Projection Roots
-
-Implementations ****MAY**** compute on-demand projection roots for scoped Records subsets. The initial projection-root algorithm is `records-primary-scope-root-v1`.
-
-A Records projection scope is a non-empty union of entries. Each entry ****MUST**** specify `protocol` and ****MAY**** specify either `protocolPath` or `contextId`, but not both:
-
-- `protocolPath` is an exact protocol-path match.
-- `contextId` is a boundary-aware context subtree match. A candidate context is in scope when it equals the scoped context ID or starts with the scoped context ID followed by `/`.
-- An entry with only `protocol` covers all Records primary messages under that protocol and subsumes narrower entries for the same protocol.
-
-Before computing the root, the scope union ****MUST**** be normalized by sorting entries, removing duplicates, and removing narrower entries that are covered by a protocol-wide entry.
-
-The candidate primary CID set for `records-primary-scope-root-v1` contains the message CIDs of latest Records primary messages whose indexed immutable projection metadata matches the normalized scope union:
-
-- `RecordsWrite` messages match by their own `protocol`, optional exact `protocolPath`, and optional context subtree.
-- `RecordsDelete` tombstones match by the deleted record's immutable projection metadata from the record's initial `RecordsWrite`.
-
-Protocol configuration messages, permission records, key-delivery records, dependency records, and record data payload bytes are not part of this Records primary projection root. They can still be required dependencies for applying or using the projected records, but they do not change the root unless they are independently primary messages for another projection.
-
-The projection root is the Sparse Merkle Tree root over the candidate primary CID set using the same hash, leaf, internal-node, default-hash, insertion-order independence, and delete-consistency rules defined for the State Index.
-
-When served through `MessagesSync` with `projectionRootVersion: "records-primary-scope-root-v1"`, root, subtree, leaves, and diff responses ****MUST**** be computed over this projected tree. State Index full/per-protocol `MessagesSync` roots remain the State Index roots described above.
-
-##### Authorization
-
-A non-tenant author using permission-grant authorization ****MUST**** include `permissionGrantIds`. `Messages`/`Read` is the unified permission scope for `MessagesRead`, `MessagesSubscribe`, and `MessagesSync`.
-
-A per-protocol `MessagesSync` request is authorized when at least one invoked grant covers the requested protocol at protocol granularity. A full-tenant sync request, where the descriptor omits `protocol`, is only authorized for the [[ref:Tenant]] or at least one unscoped `Messages`/`Read` grant.
-
-A projected `MessagesSync` request with `projectionRootVersion` is authorized for the [[ref:Tenant]]. For a non-tenant author, every requested `projectionScopes` entry ****MUST**** be covered by at least one invoked active `Messages`/`Read` grant:
-
-- an unscoped `Messages`/`Read` grant covers every projection scope;
-- a protocol-scoped grant covers the same protocol and any narrower `protocolPath` or `contextId` projection scope under that protocol;
-- a `protocolPath`-scoped grant covers only the exact same `protocolPath` under the same protocol;
-- a `contextId`-scoped grant covers the same context or a child context under the same protocol using the boundary-aware context rule.
-
-A `protocolPath`-scoped or `contextId`-scoped `Messages`/`Read` grant does not authorize State Index per-protocol `MessagesSync` root, subtree, leaves, or diff actions because those actions compare the whole per-protocol tree. Such grants authorize `MessagesSync` only through the explicit projection-root fields described above.
+Repair resets affected checkpoints to a valid boundary, re-runs durable feed reconciliation, and reopens live subscriptions when possible. Repeated repair failures or repeated verified fingerprint mismatches pause the link, making degraded state visible through sync health instead of silently reporting success.
 
 ## Permissions
 
@@ -2801,7 +2684,7 @@ When a message invokes one or more permission grants, the implementation ****MUS
 1. **Grantor/grantee match**: The grantor of the grant ****MUST**** be the [[ref:Tenant]] (or the tenant must be acting through delegation). The grantee ****MUST**** match the message author.
 2. **Active period**: The current time ****MUST**** be between the grant's `dateCreated` (from the `RecordsWrite` message) and `dateExpires`.
 3. **Revocation check**: There ****MUST NOT**** be an active `PermissionRevocation` record nested under the grant.
-4. **Scope match**: The message's interface and method ****MUST**** match the grant's scope. For Records scopes, the protocol (and optionally `protocolPath` or `contextId`) ****MUST**** match. For Messages scopes, apply the operation-specific coverage rules for `MessagesRead`, `MessagesSubscribe`, or `MessagesSync`.
+4. **Scope match**: The message's interface and method ****MUST**** match the grant's scope. For Records scopes, the protocol (and optionally `protocolPath` or `contextId`) ****MUST**** match. For Messages scopes, apply the operation-specific coverage rules for `MessagesRead`, `MessagesQuery`, or `MessagesSubscribe`.
 5. **Conditions check**: If the grant has conditions (e.g., `publication: "Required"`), the message ****MUST**** satisfy them.
 
 Messages `permissionGrantIds` is always an array, including the single-grant case. Grant sets are all-or-nothing: invalid, expired, revoked, unresolved, or wrong-interface grants in the set ****MUST**** fail the whole request. Direct Records and Protocols operations use the singular `permissionGrantId` field.
@@ -2845,14 +2728,14 @@ Permission scopes define the bounds of what a grant authorizes. There are three 
   "protocolPath": "thread/reply"
 }
 ```
-- `Messages`/`Read` is the unified scope that authorizes `MessagesRead`, `MessagesSubscribe`, and `MessagesSync`.
+- `Messages`/`Read` is the unified scope that authorizes `MessagesRead`, `MessagesQuery`, and `MessagesSubscribe`.
 - `protocol` is optional. When present, it restricts the grant to messages for that specific protocol.
 - `contextId` and `protocolPath` are mutually exclusive — specify one or neither, not both.
 - `contextId` and `protocolPath` require `protocol`.
 - `contextId` scopes the grant to a specific protocol context subtree. Permission grant matching treats a candidate context as in scope when it equals the scoped context ID or starts with the scoped context ID followed by `/`.
 - `protocolPath` scopes the grant to a specific type path within the protocol using exact equality.
 - `contextId` and `protocolPath` values ****MUST NOT**** exceed 600 characters.
-- Operation support is not identical for every scope shape. Direct `MessagesRead` supports protocol, exact `protocolPath`, and context subtree matching for Records messages, and same-protocol `ProtocolsConfigure` metadata reads for any of those scope shapes. StateIndex `MessagesSync` roots support unscoped and protocol-scoped grants; projected `MessagesSync` roots support exact `protocolPath` and context subtree grants through `projectionRootVersion` and `projectionScopes`. `MessagesSubscribe` authorization, as defined in this specification, supports unscoped and protocol-scoped grants only.
+- Operation support is not identical for every scope shape. Direct `MessagesRead` supports protocol, exact `protocolPath`, and context subtree matching for Records messages, and same-protocol `ProtocolsConfigure` metadata reads for any of those scope shapes. `MessagesQuery` and `MessagesSubscribe` feed filters are authorized at unscoped or protocol-root granularity in this implementation; protocol-root grants can authorize filters that further narrow by `protocolPathPrefix` or `contextIdPrefix`, but grants scoped directly to `protocolPath` or `contextId` do not authorize durable feed sync.
 
 **Records Scope:**
 ```json
