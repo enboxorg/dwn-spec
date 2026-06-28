@@ -2908,6 +2908,8 @@ The record envelope ****MUST**** include one key-encryption entry for each selec
 
 A DWN accepting an encrypted application `RecordsWrite` ****MUST**** verify that the record envelope includes a `protocolPath` key-encryption entry whose `keyId` matches the target tenant's exact protocol path public key.
 
+A DWN accepting an encrypted application `RecordsWrite` ****MUST**** compute the required actor-chain audiences using [Encryption Audience Selection](#encryption-audience-selection). For each required actor-chain audience, the envelope ****MUST**** contain a `protocolPath` key-encryption entry whose `keyId` matches the actor's resolved exact-path public key. If any required actor-chain public key cannot be resolved, or any required actor-chain entry is missing or mismatched, the DWN ****MUST**** reject the write.
+
 If the encrypted record's read rules require role-audience access, the DWN ****MUST**** compute the required role audiences using [Encryption Audience Selection](#encryption-audience-selection). For each required role audience, the envelope ****MUST**** contain a `roleAudience` key-encryption entry whose `protocol`, `role`, `epoch`, and `keyId` match an accepted `audienceEpoch` for the computed `(protocol, contextId, role)`. If any required role-audience entry is missing or mismatched, the DWN ****MUST**** reject the write.
 
 #### Role Audience Context {#role-audience-context}
@@ -3012,7 +3014,7 @@ A multi-party encrypted record is encrypted once with a record CEK. Access to th
 2. **Actor-chain access**: the source record author, source record recipient, and readers identified by `who: "author"` or `who: "recipient"` rules use `protocolPath` key-encryption entries encrypted to their installed source-protocol path public keys.
 3. **Role-audience access**: readers identified by `role` rules use the role's delivered [[ref:Audience Key]]. The record envelope wraps the CEK to a selected role audience epoch public key using a `roleAudience` key-encryption entry.
 
-If an encrypted record's read rules include both actor-chain and role-audience access, the record uses both mechanisms. A writer ****MUST**** be able to resolve each required role audience epoch before creating an encrypted record readable by that role.
+If an encrypted record's read rules include both actor-chain and role-audience access, the record uses both mechanisms. A writer ****MUST**** be able to resolve each required actor-chain key declaration and role audience epoch before creating the encrypted record.
 
 Protocol authorization is evaluated through the record's protocol rules and any invoked permission grants. Permission grants and delivered keys are separate: a grant authorizes operations, and delivered keys enable decryption.
 
