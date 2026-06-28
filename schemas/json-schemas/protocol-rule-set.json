@@ -2,6 +2,19 @@
   "$id": "https://enbox.org/dwn/json-schemas/protocol-rule-set.json",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "type": "object",
+  "allOf": [
+    {
+      "if": {
+        "required": ["$audienceEncryption"]
+      },
+      "then": {
+        "required": ["$role", "$encryption"],
+        "properties": {
+          "$role": { "const": true }
+        }
+      }
+    }
+  ],
   "properties": {
     "$encryption": {
       "type": "object",
