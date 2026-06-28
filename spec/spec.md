@@ -304,14 +304,14 @@ Extends the Image Storage protocol with roles for collaborative access:
     "image": {
       "$size": { "max": 500000000 },
       "$actions": [
-        { "role": "viewer", "can": ["read", "query"] },
+        { "role": "viewer", "can": ["read"] },
         { "role": "writer", "can": ["create"] },
         { "who": "author", "of": "image", "can": ["update", "delete"] }
       ],
       "metadata": {
         "$size": { "max": 100000 },
         "$actions": [
-          { "role": "viewer", "can": ["read", "query"] },
+          { "role": "viewer", "can": ["read"] },
           { "who": "author", "of": "image", "can": ["create", "update", "delete"] }
         ]
       }
@@ -406,7 +406,7 @@ Demonstrates `encryptionRequired` on a protocol type to enforce record-level enc
           "publicKeyJwk": { "kty": "OKP", "crv": "X25519", "x": "..." }
         },
         "$actions": [
-          { "role": "thread/participant", "can": ["create", "read", "query"] }
+          { "role": "thread/participant", "can": ["create", "read"] }
         ]
       }
     }
@@ -1573,7 +1573,7 @@ Protocol Definition objects are declarative rule sets that specify the types, hi
       "$actions": [
         { "who": "anyone", "can": ["create"] },
         { "who": "author", "of": "thread", "can": ["update", "delete"] },
-        { "role": "thread/participant", "can": ["read", "query"] }
+        { "role": "thread/participant", "can": ["read"] }
       ],
       "participant": {
         "$role": true,
@@ -2380,7 +2380,7 @@ A non-tenant author using permission-grant authorization ****MUST**** include `p
 
 Every query filter ****MUST**** be covered by at least one invoked grant. An empty `filters` array requests the full tenant feed and is only authorized for the [[ref:Tenant]] or at least one unscoped `Messages`/`Read` grant.
 
-The `MessagesQuery` descriptor defined here is authorized at unscoped or protocol granularity. A protocol-scoped `Messages`/`Read` grant can authorize filters for that protocol, including filters that further narrow by `protocolPathPrefix` or `contextIdPrefix`. A `protocolPath`-scoped or `contextId`-scoped `Messages`/`Read` grant does not authorize `MessagesQuery` feed filters in this implementation.
+The `MessagesQuery` descriptor defined here is authorized at unscoped or protocol granularity. A protocol-scoped `Messages`/`Read` grant can authorize filters for that protocol, including filters that further narrow by `protocolPathPrefix` or `contextIdPrefix`. A `protocolPath`-scoped `Messages`/`Read` grant does not authorize `MessagesQuery` feed filters in this implementation.
 
 #### `MessagesSubscribe`
 
@@ -2551,13 +2551,13 @@ The agent sync engine supports two feed scopes:
 
 The projection ID for a link is a stable hash of `{ tenantDid, normalized scope, version: "replication-log-feed-v1" }`. It intentionally excludes endpoint URL and grant IDs. The authorization epoch is a separate stable hash: owner links use `{ kind: "owner", version: "messages-read-grants-v1" }`; delegate links hash the delegate DID plus active grant IDs and grant timing metadata. Grant churn therefore creates a new link epoch without changing the primary CID set being compared.
 
-Narrow `protocolPath` and `contextId` roots are not durable sync scopes in this implementation. A delegate with only narrow Messages grants can use `MessagesRead` for authorized direct reads, but cannot run durable feed sync for that narrow scope.
+Narrow `protocolPath` roots are not durable sync scopes in this implementation. A delegate with only a protocol-path Messages grant can use `MessagesRead` for authorized direct reads, but cannot run durable feed sync for that narrow scope.
 
 #### Authorization
 
 A tenant author can query, subscribe to, read from, and replicate its own feed. A non-tenant author ****MUST**** invoke `permissionGrantIds`; `Messages`/`Read` is the unified permission scope for `MessagesRead`, `MessagesQuery`, and `MessagesSubscribe`.
 
-For `MessagesQuery` and `MessagesSubscribe`, every filter ****MUST**** be covered by at least one invoked grant. An empty `filters` array requires an unscoped `Messages`/`Read` grant. A protocol filter is authorized by an unscoped grant or by a protocol-root grant for the same protocol. Protocol-scoped grants can authorize filters that further narrow by `protocolPathPrefix` or `contextIdPrefix`, but grants scoped directly to `protocolPath` or `contextId` do not authorize message-feed query or subscription filters.
+For `MessagesQuery` and `MessagesSubscribe`, every filter ****MUST**** be covered by at least one invoked grant. An empty `filters` array requires an unscoped `Messages`/`Read` grant. A protocol filter is authorized by an unscoped grant or by a protocol-root grant for the same protocol. Protocol-scoped grants can authorize filters that further narrow by `protocolPathPrefix` or `contextIdPrefix`, but grants scoped directly to `protocolPath` do not authorize message-feed query or subscription filters.
 
 For delegated protocol-set sync, the agent resolves active `Messages`/`Read` grants and requires every requested protocol root to be covered. The agent invokes the active grants that participate in the requested root set, sorted by grant ID. Invalid, expired, revoked, unresolved, wrong-grantor, wrong-grantee, or wrong-interface grants fail the whole Messages request.
 
@@ -2950,7 +2950,7 @@ To decrypt a record using a `keyEncryption` entry, an implementation ****MUST***
 1. Verify that `encryption.algorithm` is `"A256CTR"`.
 2. Find a `keyEncryption` entry whose `keyId` matches the JWK Thumbprint of a public key corresponding to a private key available to the decryptor.
 3. Select the matching private key:
-   - For `protocolPath` on an application protocol record, derive or select candidate private keys for the protocol paths selected by actor-chain audience resolution and choose the key whose public key thumbprint matches the key-encryption entry's `keyId`.
+   - For `protocolPath` on an application protocol record, derive or select candidate private keys for the target tenant's exact protocol path and any protocol paths selected by actor-chain audience resolution, then choose the key whose public key thumbprint matches the key-encryption entry's `keyId`.
    - For `protocolPath` on an `audienceKey` record, derive or select candidate private keys for the protocol and role path identified by the record tags, and choose the key whose public key thumbprint matches the key-encryption entry's `keyId`.
    - For `protocolPath` on a `grantKey` record, derive or select the grantee's application protocol private key for the protocol and optional protocol path identified by the record tags, and choose the key whose public key thumbprint matches the key-encryption entry's `keyId`.
    - For `roleAudience`, select the delivered audience private key whose public key thumbprint matches the key-encryption entry's `keyId` and whose delivered protocol, role, and epoch match `protocol`, `role`, and `epoch`.
