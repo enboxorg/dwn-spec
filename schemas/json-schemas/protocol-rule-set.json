@@ -2,19 +2,6 @@
   "$id": "https://identity.foundation/dwn/json-schemas/protocol-rule-set.json",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "type": "object",
-  "allOf": [
-    {
-      "if": {
-        "required": ["$audienceEncryption"]
-      },
-      "then": {
-        "required": ["$role", "$encryption"],
-        "properties": {
-          "$role": { "const": true }
-        }
-      }
-    }
-  ],
   "properties": {
     "$encryption": {
       "type": "object",
@@ -24,17 +11,6 @@
         "rootKeyId": { "type": "string" },
         "publicKeyJwk": {
           "$ref": "https://identity.foundation/dwn/json-schemas/public-jwk.json"
-        }
-      }
-    },
-    "$audienceEncryption": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["scheme"],
-      "properties": {
-        "scheme": {
-          "type": "string",
-          "enum": ["roleAudience"]
         }
       }
     },

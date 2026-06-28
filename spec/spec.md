@@ -392,8 +392,9 @@ Demonstrates `encryptionRequired` on a protocol type to enforce record-level enc
       ],
       "participant": {
         "$role": true,
-        "$audienceEncryption": {
-          "scheme": "roleAudience"
+        "$encryption": {
+          "rootKeyId": "did:example:alice#enc-1",
+          "publicKeyJwk": { "kty": "OKP", "crv": "X25519", "x": "..." }
         },
         "$actions": [
           { "who": "author", "of": "thread", "can": ["create", "delete"] }
@@ -1523,7 +1524,7 @@ When processing a `ProtocolsConfigure` message, a conforming implementation ****
 3. **Version tracking**: All `ProtocolsConfigure` messages for the same `protocol` URI ****MUST**** be stored, not just the newest. The implementation ****MUST**** track which version is the latest via an `isLatestBaseState` flag (or equivalent). This is required for **temporal protocol governance**: records created under an older protocol version continue to be governed by that version's rules. When evaluating protocol authorization, the implementation ****MUST**** use the protocol definition that was active at the time the governed record was created (`messageTimestamp` of the governing `ProtocolsConfigure` ****MUST**** be less than or equal to the `messageTimestamp` of the record being authorized).
 4. **Conflict resolution**: If a configuration already exists for the same `protocol` URI with the same `messageTimestamp`, the message with the lexicographically greater CID wins.
 5. Perform any indexing, setup, or optimization processes required to enforce the protocol rules.
-6. Validate encryption configuration: each path whose type has `encryptionRequired: true` ****MUST**** resolve a `$encryption` directive from the protocol definition that owns the encrypted path. Each read rule on an encrypted path ****MUST**** resolve through actor-chain or role-audience selection. If that path grants encrypted read access through a `role`, the referenced role ****MUST**** have `$audienceEncryption`.
+6. Validate encryption configuration: each path whose type has `encryptionRequired: true` ****MUST**** resolve a `$encryption` directive from the protocol definition that owns the encrypted path. Each read rule on an encrypted path ****MUST**** resolve through actor-chain or role-audience selection. If that path grants encrypted read access through a `role`, the referenced role path ****MUST**** have `$role: true` and `$encryption` in its owning protocol definition.
 7. Store the configuration.
 8. **Config-validity reconciliation**: After storing a `ProtocolsConfigure`, the implementation ****MUST**** re-evaluate stored initial `RecordsWrite` messages for that protocol against the governing protocol definition now known for each record's initial `messageTimestamp`. A record whose initial write remains valid under an older governing protocol definition ****MUST NOT**** be removed merely because a later protocol definition is stricter. A record whose now-known governing definition clearly does not permit its initial write ****MUST**** be removed from the local active record set. This reconciliation is limited to config-owned checks such as type/schema/dataFormat/encryption, size, tags, squash eligibility, role-recipient shape, and static create-action allowance. It ****MUST NOT**** re-run live grant, role, delegate, parent, or record-limit authorization; if validity depends on a missing dependency record, the stored record ****MUST**** be preserved. Descendant records ****MUST**** be evaluated independently rather than cascade-purged. The implementation ****MUST NOT**** synthesize a `RecordsDelete` tombstone unless it can produce a valid authorization for that delete; local purge/repair is acceptable. Stateful admission constraints such as `$recordLimit` are enforced when processing inbound `RecordsWrite` messages and need not be replayed during config-validity reconciliation.
 
@@ -1576,8 +1577,9 @@ Protocol Definition objects are declarative rule sets that specify the types, hi
       ],
       "participant": {
         "$role": true,
-        "$audienceEncryption": {
-          "scheme": "roleAudience"
+        "$encryption": {
+          "rootKeyId": "did:example:alice#key-1",
+          "publicKeyJwk": { ... }
         },
         "$actions": [
           { "who": "author", "of": "thread", "can": ["create", "delete"] }
@@ -1664,9 +1666,7 @@ There are no separate `query`, `subscribe`, or `count` action values. The `read`
 Each rule set object in the `structure` ****MAY**** contain the following directives:
 
 - `$actions` — Access control rules (see [Protocol Actions](#protocol-actions)).
-- `$role` — When `true`, records at this path serve as [[ref:Role]] assignments. The `recipient` of the role record is the DID granted the role. Role records ****MUST**** have a `recipient`. A given DID ****MUST NOT**** be assigned the same role more than once within the same parent context (duplicate recipients are rejected). Roles are scoped to their context — a role record under `thread/participant` grants the recipient access only within that thread's context. Deleting a role record revokes the role (the `isLatestBaseState` filter ensures deleted records are invisible during role lookups).
-- `$audienceEncryption` — Declares that a [[ref:Role]] uses role-audience encryption. This directive ****MAY**** appear only on rule sets with `$role: true`. A rule set with `$audienceEncryption` ****MUST**** also declare `$encryption` on the same rule set so role holders can receive audience keys at the role path. Concrete role audience public keys are published through [Audience Epoch](#audience-epoch) records.
-  - `scheme` — ****MUST**** be `"roleAudience"`.
+- `$role` — When `true`, records at this path serve as [[ref:Role]] assignments. The `recipient` of the role record is the DID granted the role. Role records ****MUST**** have a `recipient`. A given DID ****MUST NOT**** be assigned the same role more than once within the same parent context (duplicate recipients are rejected). Roles are scoped to their context — a role record under `thread/participant` grants the recipient access only within that thread's context. Deleting a role record revokes the role (the `isLatestBaseState` filter ensures deleted records are invisible during role lookups). A role path referenced by a `read` rule on an encrypted path ****MUST**** also declare `$encryption`.
 - `$size` — Size constraints: `{ min?: number, max?: number }` in bytes.
 - `$tags` — Tag schema enforcement:
   - `$requiredTags` — Array of tag property names that ****MUST**** be present.
@@ -1735,7 +1735,7 @@ A `$ref` node is subject to the following constraints:
 
 1. **Root level only**: `$ref` ****MUST**** only appear at the root level of the `structure` hierarchy (i.e., the protocol path of the `$ref` node ****MUST NOT**** contain a `/`). The referenced path itself may be multi-segment (e.g., `"threads:thread/participant"` is valid as long as the node is at root level).
 
-2. **Pure attachment point**: A `$ref` node ****MUST NOT**** have any of the following directives: `$actions`, `$role`, `$audienceEncryption`, `$size`, `$tags`, or `$encryption`. Authorization for the referenced type is governed by its own protocol's rules. Children defined under the `$ref` node belong to the composing protocol and may have their own directives.
+2. **Pure attachment point**: A `$ref` node ****MUST NOT**** have any of the following directives: `$actions`, `$role`, `$size`, `$tags`, or `$encryption`. Authorization for the referenced type is governed by its own protocol's rules. Children defined under the `$ref` node belong to the composing protocol and may have their own directives.
 
 3. **Types exemption**: A structure key with a `$ref` directive is exempt from the requirement that it appear in the local `types` map. Type definitions (schema, dataFormats, encryptionRequired) for the `$ref` position are resolved from the **referenced** protocol's `types` map.
 
@@ -2125,17 +2125,6 @@ The following JSON Schemas define the DWN Protocol Language. These schemas are t
         "rootKeyId": { "type": "string" },
         "publicKeyJwk": {
           "$ref": "https://identity.foundation/dwn/json-schemas/public-jwk.json"
-        }
-      }
-    },
-    "$audienceEncryption": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["scheme"],
-      "properties": {
-        "scheme": {
-          "type": "string",
-          "enum": ["roleAudience"]
         }
       }
     },
@@ -2881,8 +2870,8 @@ Each entry in the `keyEncryption` array has the following properties:
 - `algorithm` — ****MUST**** be `"X25519-HKDF-SHA256+A256KW"`.
 - `keyId` — ****MUST**** be the `base64url` encoded SHA-256 JWK Thumbprint ([[spec:RFC7638]]) of the public key used to wrap the CEK.
 - `derivationScheme` — ****MUST**** be `"protocolPath"` or `"roleAudience"`.
-- `protocol` — ****MUST**** be present for `"roleAudience"` entries and is absent for `"protocolPath"` entries. Its value is the protocol URI containing the role path whose `$audienceEncryption` declaration was selected.
-- `role` — ****MUST**** be present for `"roleAudience"` entries and is absent for `"protocolPath"` entries. Its value is the role path within `protocol` whose `$audienceEncryption` declaration was selected.
+- `protocol` — ****MUST**** be present for `"roleAudience"` entries and is absent for `"protocolPath"` entries. Its value is the protocol URI containing the referenced role path.
+- `role` — ****MUST**** be present for `"roleAudience"` entries and is absent for `"protocolPath"` entries. Its value is the referenced role path within `protocol`.
 - `epoch` — ****MUST**** be present for `"roleAudience"` entries and is absent for `"protocolPath"` entries. Its value is the audience epoch used to select the role audience public key.
 - `ephemeralPublicKey` — The ephemeral public key in JWK format ([[spec:RFC7517]]) used for X25519 key agreement. ****MUST**** use curve `X25519`.
 - `encryptedKey` — ****MUST**** be a `base64url` encoded string of the wrapped CEK.
@@ -2893,7 +2882,7 @@ Before encrypting an application protocol record, the writer determines the reco
 
 1. **Tenant protocol/path audience**: select the `$encryption` declaration from the target tenant's governing `ProtocolsConfigure` for the encrypted record's exact protocol path. For a record at a `$ref` position, the record's own protocol path is the referenced protocol path. Children under a `$ref` node use the composing protocol path. The exact path declaration ****MUST**** exist, and this audience is required for every encrypted application record.
 2. **Actor-chain audiences**: include the encrypted record's author and `recipient` if present, using the encrypted record's own protocol path. For read rules using `who: "author"` or `who: "recipient"`, use the encrypted record when `of` is omitted; otherwise resolve the referenced record from the current record or its ancestor chain and identify that record's author or recipient. For each actor DID, resolve the actor's installed `ProtocolsConfigure` for the referenced record's protocol, then select the referenced record's exact path `$encryption.publicKeyJwk`. The exact path declaration ****MUST**** exist.
-3. **Role audiences**: for read rules using `role`, resolve the role's protocol URI and protocol path. For cross-protocol roles, resolve the alias through `uses`. Select an accepted [Audience Epoch](#audience-epoch) for the `(protocol, contextId, role)` tuple of the referenced role audience.
+3. **Role audiences**: for read rules using `role`, resolve the role's protocol URI and protocol path. For cross-protocol roles, resolve the alias through `uses`. The referenced role path ****MUST**** have `$role: true` and `$encryption` in its owning protocol definition. Select an accepted [Audience Epoch](#audience-epoch) for the `(protocol, contextId, role)` tuple of the referenced role audience.
 
 The record envelope ****MUST**** include one key-encryption entry for each selected target public key. Entries using protocol/path keys use `derivationScheme: "protocolPath"`. Entries using role audience keys use `derivationScheme: "roleAudience"`.
 
@@ -3107,7 +3096,7 @@ The `audienceEpoch` record's data ****MUST**** validate against `https://identit
 
 A role audience key pair for a new epoch ****MUST**** be a fresh X25519 key pair.
 
-A DWN accepting an `audienceEpoch` write ****MUST**** verify that the referenced role path has `$role: true` and `$audienceEncryption`, that the writer is authorized to create role records at the referenced role path in the referenced context, and that `keyId` is the `base64url` encoded SHA-256 JWK Thumbprint ([[spec:RFC7638]]) of `publicKeyJwk`. The DWN ****MUST**** reject an `audienceEpoch` write if it stores an accepted `audienceEpoch` for the same `(protocol, contextId, role, epoch)` with a different `keyId` or `publicKeyJwk`.
+A DWN accepting an `audienceEpoch` write ****MUST**** verify that the referenced role path has `$role: true` and `$encryption` in its owning protocol definition, that the writer is authorized to create role records at the referenced role path in the referenced context, and that `keyId` is the `base64url` encoded SHA-256 JWK Thumbprint ([[spec:RFC7638]]) of `publicKeyJwk`. The DWN ****MUST**** reject an `audienceEpoch` write if it stores an accepted `audienceEpoch` for the same `(protocol, contextId, role, epoch)` with a different `keyId` or `publicKeyJwk`.
 
 The current audience epoch is the accepted `audienceEpoch` record with the greatest `epoch` value for the same `(protocol, contextId, role)`.
 
@@ -3171,7 +3160,7 @@ The `grantKey` record's `recipient` is the permission grantee DID. The `grantKey
 
 #### Audience Key Distribution
 
-When a role record becomes active for a role that has `$audienceEncryption`, an implementation that controls an audience epoch private key the holder is intended to use ****MUST**** deliver it to the role holder:
+When a role record becomes active for a role used as an encrypted read audience, an implementation that controls an audience epoch private key the holder is intended to use ****MUST**** deliver it to the role holder:
 
 1. Verify that the role record assigns the role to the target DID.
 2. Resolve, from the recipient's DWN endpoints, the recipient's installed `ProtocolsConfigure` for the protocol containing the role.
@@ -3193,7 +3182,7 @@ The `grantKey` data ****MUST**** be encrypted using a `protocolPath` key-encrypt
 
 #### Role Audience Lifecycle
 
-For each role path with `$audienceEncryption`, a DID authorized to create role records at that path creates an initial `audienceEpoch` record for the role audience before encrypted records are written to that audience. The DID retains the epoch private key and writes an `audienceKey` record for each active role holder.
+For each role path used as an encrypted read audience, a DID authorized to create role records at that path creates an initial `audienceEpoch` record for the role audience before encrypted records are written to that audience. The DID retains the epoch private key and writes an `audienceKey` record for each active role holder.
 
 When a record is readable by a role audience, the writer ****MUST**** select an accepted `audienceEpoch` for `(protocol, contextId, role)` and wrap the record CEK to that epoch's `publicKeyJwk`. A DWN accepting the encrypted write ****MUST**** verify that each `roleAudience` key-encryption entry's `protocol`, `role`, `epoch`, and `keyId` match an accepted `audienceEpoch` for that role audience. The selected epoch is part of the encryption binding; later accepted epochs do not invalidate records encrypted to earlier epochs.
 
