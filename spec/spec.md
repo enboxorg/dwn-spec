@@ -2045,7 +2045,7 @@ The following JSON Schemas define the DWN Protocol Language. These schemas are t
 
 ```json
 {
-  "$id": "https://enbox.org/dwn/json-schemas/protocol-definition.json",
+  "$id": "https://identity.foundation/dwn/json-schemas/protocol-definition.json",
   "$schema": "http://json-schema.org/draft-07/schema#",
   "type": "object",
   "additionalProperties": false,
@@ -2072,7 +2072,7 @@ The following JSON Schemas define the DWN Protocol Language. These schemas are t
       "properties": {
         "rootKeyId": { "type": "string" },
         "publicKeyJwk": {
-          "$ref": "https://enbox.org/dwn/json-schemas/public-jwk.json"
+          "$ref": "https://identity.foundation/dwn/json-schemas/public-jwk.json"
         }
       }
     },
@@ -2098,7 +2098,7 @@ The following JSON Schemas define the DWN Protocol Language. These schemas are t
       "type": "object",
       "patternProperties": {
         ".*": {
-          "$ref": "https://enbox.org/dwn/json-schemas/protocol-rule-set.json"
+          "$ref": "https://identity.foundation/dwn/json-schemas/protocol-rule-set.json"
         }
       }
     }
@@ -2113,7 +2113,7 @@ The following JSON Schemas define the DWN Protocol Language. These schemas are t
 
 ```json
 {
-  "$id": "https://enbox.org/dwn/json-schemas/protocol-rule-set.json",
+  "$id": "https://identity.foundation/dwn/json-schemas/protocol-rule-set.json",
   "$schema": "http://json-schema.org/draft-07/schema#",
   "type": "object",
   "properties": {
@@ -2124,7 +2124,7 @@ The following JSON Schemas define the DWN Protocol Language. These schemas are t
       "properties": {
         "rootKeyId": { "type": "string" },
         "publicKeyJwk": {
-          "$ref": "https://enbox.org/dwn/json-schemas/public-jwk.json"
+          "$ref": "https://identity.foundation/dwn/json-schemas/public-jwk.json"
         }
       }
     },
@@ -2241,7 +2241,7 @@ The following JSON Schemas define the DWN Protocol Language. These schemas are t
   },
   "patternProperties": {
     "^[^$].*": {
-      "$ref": "https://enbox.org/dwn/json-schemas/protocol-rule-set.json"
+      "$ref": "https://identity.foundation/dwn/json-schemas/protocol-rule-set.json"
     }
   }
 }
@@ -2821,6 +2821,8 @@ Encrypted messages ****MUST**** include a top-level `encryption` property on the
 
 Because `encryption` is outside the descriptor, every accepted encrypted `RecordsWrite` ****MUST**** bind the final `encryption` property through the `encryptionCid` in its authorization signature payload. Implementations ****MUST**** reject encrypted `RecordsWrite` messages that carry encryption metadata in the descriptor or that omit the required `encryptionCid` binding.
 
+For encrypted records, `descriptor.schema` and `descriptor.dataFormat` identify the plaintext payload. A DWN that cannot decrypt the record validates the encrypted envelope, descriptor metadata, tags, and authorization it can observe. The decrypting recipient ****MUST**** validate the plaintext against the declared schema before using the plaintext.
+
 An encrypted application protocol path is declared by setting `encryptionRequired: true` on the type and providing `$encryption` on each corresponding rule set. Top-level protocol `$encryption` identifies the protocol-scoped key; it is not a fallback key for encrypted records at application protocol paths.
 
 ### Required v1 Algorithms
@@ -3016,12 +3018,15 @@ The encryption protocol is a standard DWN protocol with the following definition
   "published": true,
   "types": {
     "audienceEpoch": {
+      "schema": "https://identity.foundation/dwn/json-schemas/encryption/audience-epoch.json",
       "dataFormats": ["application/json"]
     },
     "audienceKey": {
+      "schema": "https://identity.foundation/dwn/json-schemas/encryption/audience-key.json",
       "dataFormats": ["application/json"]
     },
     "grantKey": {
+      "schema": "https://identity.foundation/dwn/json-schemas/encryption/grant-key.json",
       "dataFormats": ["application/json"]
     }
   },
@@ -3098,7 +3103,7 @@ An `audienceEpoch` record's data ****MUST**** be JSON with the following propert
 - `keyId` — ****MUST**** be the `base64url` encoded SHA-256 JWK Thumbprint ([[spec:RFC7638]]) of `publicKeyJwk`.
 - `publicKeyJwk` — ****MUST**** be the role audience X25519 public key for this epoch.
 
-The `audienceEpoch` record's tags ****MUST**** match the corresponding payload fields.
+The `audienceEpoch` record's data ****MUST**** validate against `https://identity.foundation/dwn/json-schemas/encryption/audience-epoch.json`. The record's tags ****MUST**** match the corresponding payload fields.
 
 A role audience key pair for a new epoch ****MUST**** be a fresh X25519 key pair.
 
@@ -3130,7 +3135,7 @@ An `audienceKey` record's data ****MUST**** be encrypted JSON with the following
 - `publicKeyJwk` — ****MUST**** match the audience epoch public key.
 - `privateKeyJwk` — ****MUST**** be the audience epoch private key.
 
-The `audienceKey` record's tags ****MUST**** match the corresponding payload fields.
+After decryption, the `audienceKey` record's plaintext ****MUST**** validate against `https://identity.foundation/dwn/json-schemas/encryption/audience-key.json`. The record's tags ****MUST**** match the corresponding payload fields.
 
 #### Grant Key
 
@@ -3162,7 +3167,7 @@ For a protocol-scoped key, `scope.protocolPath` is absent and `derivationPath` i
 - `publicKeyJwk` — ****MUST**** correspond to `privateKeyJwk`.
 - `privateKeyJwk` — ****MUST**** be the delivered X25519 private key.
 
-The `grantKey` record's `recipient` is the permission grantee DID. The `grantKey` record's tags ****MUST**** match the payload's `grantId`, `scope.protocol`, optional `scope.protocolPath`, and `keyId`. Before using a `grantKey`, the grantee ****MUST**** verify that the tags match the decrypted payload, that `keyId` is the `base64url` encoded SHA-256 JWK Thumbprint ([[spec:RFC7638]]) of `publicKeyJwk`, that `publicKeyJwk` corresponds to `privateKeyJwk`, and that the referenced permission grant is active, names the grantee as recipient, and covers the delivered key scope.
+The `grantKey` record's `recipient` is the permission grantee DID. The `grantKey` record's tags ****MUST**** match the payload's `grantId`, `scope.protocol`, optional `scope.protocolPath`, and `keyId`. Before using a `grantKey`, the grantee ****MUST**** verify that the decrypted plaintext validates against `https://identity.foundation/dwn/json-schemas/encryption/grant-key.json`, that the tags match the decrypted payload, that `keyId` is the `base64url` encoded SHA-256 JWK Thumbprint ([[spec:RFC7638]]) of `publicKeyJwk`, that `publicKeyJwk` corresponds to `privateKeyJwk`, and that the referenced permission grant is active, names the grantee as recipient, and covers the delivered key scope.
 
 #### Audience Key Distribution
 
@@ -3174,7 +3179,7 @@ When a role record becomes active for a role that has `$audienceEncryption`, an 
 4. Write an `audienceKey` record to the DWN that stores the role record, with `recipient` set to the role holder DID and tags identifying the role audience epoch.
 5. Encrypt the `audienceKey` data to the recipient's selected application-protocol public key using a `protocolPath` key-encryption entry.
 
-Before using an `audienceKey`, the recipient ****MUST**** verify that the payload and tags match, that the role record assigns the role to the recipient, that the matching `audienceEpoch` has the same `keyId` and `publicKeyJwk`, that `keyId` is the `base64url` encoded SHA-256 JWK Thumbprint ([[spec:RFC7638]]) of `publicKeyJwk`, and that `privateKeyJwk` corresponds to `publicKeyJwk`.
+Before using an `audienceKey`, the recipient ****MUST**** verify that the decrypted plaintext validates against `https://identity.foundation/dwn/json-schemas/encryption/audience-key.json`, that the payload and tags match, that the role record assigns the role to the recipient, that the matching `audienceEpoch` has the same `keyId` and `publicKeyJwk`, that `keyId` is the `base64url` encoded SHA-256 JWK Thumbprint ([[spec:RFC7638]]) of `publicKeyJwk`, and that `privateKeyJwk` corresponds to `publicKeyJwk`.
 
 A DWN accepting an `audienceKey` write ****MUST**** verify that the write is encrypted, that it stores the matching `audienceEpoch` record, that it stores an active role record whose protocol, context, role path, and recipient match the `audienceKey` record's tags and `recipient`, and that the writer is authorized to create role records at the referenced role path in the referenced context. If any verification fails, the DWN ****MUST**** reject the write.
 

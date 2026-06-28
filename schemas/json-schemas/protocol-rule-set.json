@@ -1,5 +1,5 @@
 {
-  "$id": "https://enbox.org/dwn/json-schemas/protocol-rule-set.json",
+  "$id": "https://identity.foundation/dwn/json-schemas/protocol-rule-set.json",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "type": "object",
   "allOf": [
@@ -23,7 +23,7 @@
       "properties": {
         "rootKeyId": { "type": "string" },
         "publicKeyJwk": {
-          "$ref": "https://enbox.org/dwn/json-schemas/public-jwk.json"
+          "$ref": "https://identity.foundation/dwn/json-schemas/public-jwk.json"
         }
       }
     },
@@ -146,7 +146,7 @@
   },
   "patternProperties": {
     "^[^$].*": {
-      "$ref": "https://enbox.org/dwn/json-schemas/protocol-rule-set.json"
+      "$ref": "https://identity.foundation/dwn/json-schemas/protocol-rule-set.json"
     }
   }
 }
