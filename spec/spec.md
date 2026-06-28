@@ -2919,6 +2919,8 @@ The role audience context is computed from the resolved role protocol and role p
 - For a root-level role path, `contextId` is the empty string.
 - For a nested role path, `contextId` is the context ID of the ancestor record at the role path's parent path. If the parent context cannot be resolved, audience selection fails.
 
+Role audience context matching is exact. The empty string identifies only a root-level role audience and is not a context-prefix filter.
+
 Example: a record at `chat/message` with context ID `chatA/message1` that is readable by `chat/member` uses role audience context ID `chatA`. A record at `chat/channel/message` with context ID `chatA/channelB/message1` that is readable by `chat/channel/member` uses role audience context ID `chatA/channelB`.
 
 ### Encryption Process
