@@ -2072,7 +2072,16 @@ The following JSON Schemas define the DWN Protocol Language. These schemas are t
       "properties": {
         "rootKeyId": { "type": "string" },
         "publicKeyJwk": {
-          "$ref": "https://identity.foundation/dwn/json-schemas/public-jwk.json"
+          "allOf": [
+            { "$ref": "https://identity.foundation/dwn/json-schemas/public-jwk.json" }
+          ],
+          "type": "object",
+          "required": ["kty", "crv", "x"],
+          "properties": {
+            "kty": { "const": "OKP" },
+            "crv": { "const": "X25519" },
+            "x": { "$ref": "https://identity.foundation/dwn/json-schemas/defs.json#/definitions/base64url" }
+          }
         }
       }
     },
@@ -2124,7 +2133,16 @@ The following JSON Schemas define the DWN Protocol Language. These schemas are t
       "properties": {
         "rootKeyId": { "type": "string" },
         "publicKeyJwk": {
-          "$ref": "https://identity.foundation/dwn/json-schemas/public-jwk.json"
+          "allOf": [
+            { "$ref": "https://identity.foundation/dwn/json-schemas/public-jwk.json" }
+          ],
+          "type": "object",
+          "required": ["kty", "crv", "x"],
+          "properties": {
+            "kty": { "const": "OKP" },
+            "crv": { "const": "X25519" },
+            "x": { "$ref": "https://identity.foundation/dwn/json-schemas/defs.json#/definitions/base64url" }
+          }
         }
       }
     },
@@ -2863,6 +2881,8 @@ The encryption property ****MUST**** be structured as follows:
 - `initializationVector` — ****MUST**** be a `base64url` encoded 16-byte value used as the AES-CTR initial counter block.
 - `keyEncryption` — ****MUST**** be a non-empty array of key-encryption entries. Each entry describes how to unwrap the record's CEK using a selected encryption key.
 
+After JSON Schema validation, implementations ****MUST**** validate encryption-specific constraints that depend on decoded values or cryptographic key type: `initializationVector` ****MUST**** decode to exactly 16 bytes, and every `ephemeralPublicKey` ****MUST**** be an OKP/X25519 public key.
+
 #### Key Encryption Entries
 
 Each entry in the `keyEncryption` array has the following properties:
@@ -2887,6 +2907,8 @@ Before encrypting an application protocol record, the writer determines the reco
 The record envelope ****MUST**** include one key-encryption entry for each selected target public key. Entries using protocol/path keys use `derivationScheme: "protocolPath"`. Entries using role audience keys use `derivationScheme: "roleAudience"`.
 
 A DWN accepting an encrypted application `RecordsWrite` ****MUST**** verify that the record envelope includes a `protocolPath` key-encryption entry whose `keyId` matches the target tenant's exact protocol path public key.
+
+If the encrypted record's read rules require role-audience access, the DWN ****MUST**** compute the required role audiences using [Encryption Audience Selection](#encryption-audience-selection). For each required role audience, the envelope ****MUST**** contain a `roleAudience` key-encryption entry whose `protocol`, `role`, `epoch`, and `keyId` match an accepted `audienceEpoch` for the computed `(protocol, contextId, role)`. If any required role-audience entry is missing or mismatched, the DWN ****MUST**** reject the write.
 
 #### Role Audience Context {#role-audience-context}
 
@@ -2933,7 +2955,7 @@ for each segment in derivation_path:
     )
 ```
 
-The resulting 32-byte value is the derived private key. The corresponding public key is computed as `X25519_public(derived_private_key)` and is the value published in `$encryption.publicKeyJwk`.
+The resulting 32-byte value is the derived X25519 private key material. JWK `d` encodes this 32-byte value using `base64url`. X25519 operations ****MUST**** apply [[spec:RFC7748]] scalar decoding and clamping to that material when computing shared secrets or public keys. The corresponding public key is computed as `X25519_public(derived_private_key)` and is the value published in `$encryption.publicKeyJwk`.
 
 #### Protocol Path Scheme (`protocolPath`)
 
@@ -3014,7 +3036,7 @@ The encryption protocol is a standard DWN protocol with the following definition
 
 ```json
 {
-  "protocol": "https://enbox.org/protocols/encryption",
+  "protocol": "https://identity.foundation/dwn/protocols/encryption",
   "published": true,
   "types": {
     "audienceEpoch": {
