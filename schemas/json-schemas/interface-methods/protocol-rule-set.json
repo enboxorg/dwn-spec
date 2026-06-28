@@ -4,19 +4,36 @@
   "type": "object",
   "additionalProperties": false,
   "properties": {
-    "$encryption": {
+    "$keyAgreement": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "rootKeyId": {
-          "type": "string"
-        },
         "publicKeyJwk": {
-          "$ref": "https://identity.foundation/dwn/json-schemas/public-jwk.json"
+          "allOf": [
+            {
+              "$ref": "https://identity.foundation/dwn/json-schemas/public-jwk.json"
+            }
+          ],
+          "type": "object",
+          "required": [
+            "kty",
+            "crv",
+            "x"
+          ],
+          "properties": {
+            "kty": {
+              "const": "OKP"
+            },
+            "crv": {
+              "const": "X25519"
+            },
+            "x": {
+              "$ref": "https://identity.foundation/dwn/json-schemas/defs.json#/definitions/base64url"
+            }
+          }
         }
       },
       "required": [
-        "rootKeyId",
         "publicKeyJwk"
       ]
     },
@@ -103,7 +120,7 @@
       "type": "boolean"
     },
     "$ref": {
-      "$comment": "References a type from an external protocol declared in `uses`. Format: 'alias:typePath'. A $ref node is a pure attachment point and must not have $actions, $role, $size, $tags, or $encryption.",
+      "$comment": "References a type from an external protocol declared in `uses`. Format: 'alias:typePath'. A $ref node is a pure attachment point and must not have $actions, $role, $size, $tags, or $keyAgreement.",
       "type": "string",
       "pattern": "^[a-zA-Z][a-zA-Z0-9_-]*:.+$"
     },
@@ -144,6 +161,11 @@
       "$comment": "When true, enables squash writes at this protocol path — a RecordsWrite with squash: true atomically creates a snapshot and deletes all older sibling records",
       "type": "boolean"
     },
+    "$delivery": {
+      "$comment": "Delivery strategy hint for records at this protocol path. 'direct' = origin pushes to all participant DWN endpoints; 'subscribe' = participant providers subscribe to the origin DWN. Future strategies (e.g., 'relay') may be added.",
+      "type": "string",
+      "enum": ["direct", "subscribe"]
+    },
     "$tags": {
       "type": "object",
       "minProperties": 1,
@@ -174,7 +196,7 @@
                 }
               },
               "patternProperties": {
-                "^(enum|minimum|maximum|exclusiveMinimum|exclusiveMaximum|minLength|maxLength)$": {}
+                "^(enum|minimum|maximum|exclusiveMinimum|exclusiveMaximum|minLength|maxLength|pattern)$": {}
               }
             },
             "contains": {
@@ -185,12 +207,12 @@
                 }
               },
               "patternProperties": {
-                "^(enum|minimum|maximum|exclusiveMinimum|exclusiveMaximum|minLength|maxLength)$": {}
+                "^(enum|minimum|maximum|exclusiveMinimum|exclusiveMaximum|minLength|maxLength|pattern)$": {}
               }
             }
           },
           "patternProperties": {
-            "^(enum|minimum|maximum|exclusiveMinimum|exclusiveMaximum|minLength|maxLength|minItems|maxItems|uniqueItems|minContains|maxContains)$": {
+            "^(enum|minimum|maximum|exclusiveMinimum|exclusiveMaximum|minLength|maxLength|pattern|minItems|maxItems|uniqueItems|minContains|maxContains)$": {
             }
           }
         }
