@@ -1,6 +1,6 @@
 {
   "$id": "https://identity.foundation/dwn/json-schemas/protocol-definition.json",
-  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -17,6 +17,7 @@
       "type": "boolean"
     },
     "uses": {
+      "$comment": "Maps alias names to external protocol URIs for composition. Each alias can be used in $ref values and cross-protocol role/of references using 'alias:path' syntax.",
       "type": "object",
       "minProperties": 1,
       "patternProperties": {
@@ -53,7 +54,7 @@
               "const": "X25519"
             },
             "x": {
-              "$ref": "https://identity.foundation/dwn/json-schemas/defs.json#/definitions/base64url"
+              "$ref": "https://identity.foundation/dwn/json-schemas/defs.json#/$defs/base64url"
             }
           }
         }

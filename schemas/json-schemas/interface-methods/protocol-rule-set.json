@@ -7,6 +7,9 @@
     "$keyAgreement": {
       "type": "object",
       "additionalProperties": false,
+      "required": [
+        "publicKeyJwk"
+      ],
       "properties": {
         "publicKeyJwk": {
           "allOf": [
@@ -28,14 +31,11 @@
               "const": "X25519"
             },
             "x": {
-              "$ref": "https://identity.foundation/dwn/json-schemas/defs.json#/definitions/base64url"
+              "$ref": "https://identity.foundation/dwn/json-schemas/defs.json#/$defs/base64url"
             }
           }
         }
-      },
-      "required": [
-        "publicKeyJwk"
-      ]
+      }
     },
     "$actions": {
       "type": "array",
@@ -138,10 +138,6 @@
         }
       }
     },
-    "$immutable": {
-      "$comment": "When true, records at this protocol path cannot be updated after initial write",
-      "type": "boolean"
-    },
     "$recordLimit": {
       "type": "object",
       "additionalProperties": false,
@@ -157,14 +153,19 @@
         }
       }
     },
-    "$squash": {
-      "$comment": "When true, enables squash writes at this protocol path — a RecordsWrite with squash: true atomically creates a snapshot and deletes all older sibling records",
+    "$immutable": {
+      "$comment": "When true, records at this protocol path cannot be updated after initial write",
       "type": "boolean"
     },
     "$delivery": {
-      "$comment": "Delivery strategy hint for records at this protocol path. 'direct' = origin pushes to all participant DWN endpoints; 'subscribe' = participant providers subscribe to the origin DWN. Future strategies (e.g., 'relay') may be added.",
+      "$comment": "Delivery strategy hint for records at this protocol path. 'direct' = origin pushes to all participant DWN endpoints; 'subscribe' = participant providers subscribe to the origin DWN.",
       "type": "string",
       "enum": ["direct", "subscribe"]
+    },
+    "$squash": {
+      "$comment": "When true, enables squash writes at this protocol path — a RecordsWrite with squash: true atomically creates a snapshot and deletes all older sibling records",
+      "type": "boolean",
+      "enum": [true]
     },
     "$tags": {
       "type": "object",
@@ -196,7 +197,7 @@
                 }
               },
               "patternProperties": {
-                "^(enum|minimum|maximum|exclusiveMinimum|exclusiveMaximum|minLength|maxLength|pattern)$": {}
+                "^(enum|minimum|maximum|exclusiveMinimum|exclusiveMaximum|minLength|maxLength)$": {}
               }
             },
             "contains": {
@@ -207,12 +208,12 @@
                 }
               },
               "patternProperties": {
-                "^(enum|minimum|maximum|exclusiveMinimum|exclusiveMaximum|minLength|maxLength|pattern)$": {}
+                "^(enum|minimum|maximum|exclusiveMinimum|exclusiveMaximum|minLength|maxLength)$": {}
               }
             }
           },
           "patternProperties": {
-            "^(enum|minimum|maximum|exclusiveMinimum|exclusiveMaximum|minLength|maxLength|pattern|minItems|maxItems|uniqueItems|minContains|maxContains)$": {
+            "^(enum|minimum|maximum|exclusiveMinimum|exclusiveMaximum|minLength|maxLength|minItems|maxItems|uniqueItems|minContains|maxContains)$": {
             }
           }
         }
