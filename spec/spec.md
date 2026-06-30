@@ -632,7 +632,7 @@ All CIDs referenced in this specification are [Version 1 CIDs](https://docs.ipfs
 
 - Message objects ****MAY**** contain an `authorization` property. If present, its value ****MUST**** be an [Authorization Model](#message-authorization) object. Messages that require authorization (writes, deletes, configures, etc.) ****MUST**** include this property. Some read and query operations on published records may omit it.
 
-- Message objects ****MAY**** contain an `encodedData` property in **responses** (e.g., `RecordsQuery`, `RecordsSubscribe`). If present, its value ****MUST**** be a `base64url` encoded string of the record's data. This property is a read-side optimization: when the data payload is **30,000 bytes or fewer**, the server ****MAY**** include the data inline via `encodedData` in query and subscribe results rather than requiring a separate `RecordsRead`. The `encodedData` property is ****NOT**** a valid field in write requests — when writing records, data ****MUST**** always be provided via the data stream (HTTP body) regardless of size.
+- Message objects ****MAY**** contain an `encodedData` property in **responses** (e.g., `RecordsQuery`, `RecordsSubscribe`). If present, its value ****MUST**** be a `base64url` encoded string of the record's data. This property is a read-side optimization: when the data payload is at or below an implementation-defined threshold (suggested default: 30,000 bytes), the server ****MAY**** include the data inline via `encodedData` in query and subscribe results rather than requiring a separate `RecordsRead`. The `encodedData` property is ****NOT**** a valid field in write requests — when writing records, data ****MUST**** always be provided via the data stream (HTTP body) regardless of size.
 
 ::: note
 The data CID (`dataCid`) in the descriptor is computed using DAG-PB (UnixFS) encoding.
@@ -1342,7 +1342,7 @@ Authorization follows the same pattern as `RecordsQuery`: the [[ref:Tenant]], pe
 
 ##### Cascading Prune
 
-When `prune` is `true`, the implementation ****MUST**** recursively walk all records with a `parentId` matching the deleted record's `recordId` and delete them. This operation is crash-safe — it uses a resumable task system (`ResumableTaskManager`) to ensure completion even if the process is interrupted.
+When `prune` is `true`, the implementation ****MUST**** recursively walk all records with a `parentId` matching the deleted record's `recordId` and delete them. This operation ****SHOULD**** be crash-safe — the implementation ****SHOULD**** ensure completion even if the process is interrupted.
 
 ##### Write After Delete
 
@@ -1466,7 +1466,7 @@ Squash writes are the `RecordsWrite` analog of `prune` on `RecordsDelete` — a 
 When a `RecordsWrite` with `squash: true` is successfully stored, the implementation ****MUST**** perform the following additional steps:
 
 1. **Identify squash targets**: Query all records at the same `protocolPath` within the same parent context whose `messageTimestamp` is strictly less than the squash record's `messageTimestamp`.
-2. **Delete squash targets**: Delete all matching records and their associated data. Each deleted record's [[ref:Initial Write]] is also removed (unlike normal `RecordsDelete` tombstones, squash targets are fully purged — there is no need to retain initial writes for records that have been superseded by a snapshot). This operation is crash-safe — it ****SHOULD**** use a resumable task system to ensure completion even if the process is interrupted.
+2. **Delete squash targets**: Delete all matching records and their associated data. Each deleted record's [[ref:Initial Write]] is also removed (unlike normal `RecordsDelete` tombstones, squash targets are fully purged — there is no need to retain initial writes for records that have been superseded by a snapshot). This operation ****SHOULD**** be crash-safe and complete even if the process is interrupted.
 
 Subscribers are notified of the squash via the `RecordsWrite` event for the squash record itself. No individual delete events are emitted for purged records — this matches the `prune` precedent, where the `RecordsDelete` message with `prune: true` serves as the deletion signal for all descendants. Receiving nodes re-execute the squash processing locally (see [Sync](#sync)).
 
@@ -1527,7 +1527,7 @@ When processing a `ProtocolsConfigure` message, a conforming implementation ****
 5. Perform any indexing, setup, or optimization processes required to enforce the protocol rules.
 6. Validate key-agreement and encryption configuration: a protocol definition with any type whose `encryptionRequired` is `true` ****MUST**** declare top-level `$keyAgreement`, and each path whose type has `encryptionRequired: true` ****MUST**** resolve a `$keyAgreement` directive from the protocol definition that owns the encrypted path. A path with `$role: true` ****MUST NOT**** resolve to a type with `encryptionRequired: true`; role records remain visible authorization state. Each read rule on an encrypted path ****MUST**** resolve through actor-chain or role-audience selection; a `who: "anyone"` read rule is invalid on an encrypted path. If that path grants encrypted read access through a `role`, the referenced role path ****MUST**** have `$role: true` and `$keyAgreement` in its owning protocol definition.
 7. Store the configuration.
-8. **Config-validity reconciliation**: After storing a `ProtocolsConfigure`, the implementation ****MUST**** re-evaluate stored initial `RecordsWrite` messages for that protocol against the governing protocol definition now known for each record's initial `messageTimestamp`. A record whose initial write remains valid under an older governing protocol definition ****MUST NOT**** be removed merely because a later protocol definition is stricter. A record whose now-known governing definition clearly does not permit its initial write ****MUST**** be removed from the local active record set. This reconciliation is limited to config-owned checks such as type/schema/dataFormat/encryption, size, tags, squash eligibility, role-recipient shape, and static create-action allowance. It ****MUST NOT**** re-run live grant, role, delegate, parent, or record-limit authorization; if validity depends on a missing dependency record, the stored record ****MUST**** be preserved. Descendant records ****MUST**** be evaluated independently rather than cascade-purged. The implementation ****MUST NOT**** synthesize a `RecordsDelete` tombstone unless it can produce a valid authorization for that delete; local purge/repair is acceptable. Stateful admission constraints such as `$recordLimit` are enforced when processing inbound `RecordsWrite` messages and need not be replayed during config-validity reconciliation.
+8. **Config-validity reconciliation**: After storing a `ProtocolsConfigure`, the implementation ****MUST**** re-evaluate stored initial `RecordsWrite` messages for that protocol against the governing protocol definition now known for each record's initial `messageTimestamp`. A record whose initial write remains valid under an older governing protocol definition ****MUST NOT**** be removed merely because a later protocol definition is stricter. A record whose now-known governing definition clearly does not permit its initial write ****MUST**** be removed from the local active record set. This reconciliation is limited to static, config-owned checks (type, schema, dataFormat, size, tags, encryption configuration, and squash eligibility). It ****MUST NOT**** re-run live authorization checks (grants, roles, delegates, parent records, or record-limit occupancy); if validity depends on a missing dependency record, the stored record ****MUST**** be preserved. Descendant records ****MUST**** be evaluated independently rather than cascade-purged.
 
 ##### Authorization
 
@@ -2520,60 +2520,43 @@ For delegated subscriptions, the DWN ****MUST**** validate every invoked grant w
 
 ### Sync
 
-Sync between DWN instances is implemented as durable message-feed replication. A node exposes its retained message set through `MessagesQuery`, supports real-time catch-up through `MessagesSubscribe`, allows individual message and record-data fetches through `MessagesRead`, and admits inbound replicated messages through a structured replicated-apply path.
+Sync between DWN instances enables convergence through durable message-feed replication. A DWN exposes its retained message set through `MessagesQuery`, supports real-time catch-up through `MessagesSubscribe`, allows individual message and record-data fetches through `MessagesRead`, and admits inbound replicated messages through a structured replicated-apply path.
 
-This version of the implementation does not expose a `MessagesSync` interface and does not maintain a State Index or Sparse Merkle Tree for synchronization. Convergence is established by replaying feed entries, applying missing messages idempotently, and comparing replication fingerprints for the active sync scope.
+Convergence is established by replaying feed entries, applying missing messages idempotently, and comparing replication fingerprints for the active sync scope.
 
 #### Replication Feed
 
-The replication feed is part of the `MessageStore`. For each tenant, a newly stored, unique message CID is assigned a monotonic decimal sequence number and becomes a feed entry. Duplicate writes of an already-stored message CID do not create a new feed entry. Same-CID index or payload replacement operations keep the same feed position. When a retained message row is removed, its feed row and fingerprint contribution are removed; therefore, positions can become sparse and consumers ****MUST**** treat progress tokens as high-water cursors, not as contiguous event counts.
+The replication feed is a logical, per-tenant ordered sequence of all stored state-mutating messages. For each tenant, a newly stored, unique message CID is assigned a monotonic sequence number and becomes a feed entry. Duplicate writes of an already-stored message CID do not create a new feed entry. When a retained message is removed, its feed entry is removed; therefore, positions can become sparse and consumers ****MUST**** treat progress tokens as high-water cursors, not as contiguous event counts.
 
-Only state-mutating messages enter the feed: `RecordsWrite`, `RecordsDelete`, and `ProtocolsConfigure`. Read, query, subscribe, count, and sync-agent operations do not create feed entries.
+Only state-mutating messages enter the feed: `RecordsWrite`, `RecordsDelete`, and `ProtocolsConfigure`. Read, query, subscribe, count, and sync operations do not create feed entries.
 
-Each feed reader ****MUST**** support:
+The `streamId` in a [[ref:Progress Token]] is a deterministic identifier derived from the tenant DID. The `epoch` is a generation value that changes when replay continuity cannot be guaranteed (e.g., destructive reset). The `position` is a monotonic value compared numerically. `messageCid` is included when the cursor points at a delivered feed row and omitted for high-water positions that did not produce an in-scope entry.
 
-- `logRead(tenant, { cursor, filters, limit })` — returns matching feed entries after `cursor`;
-- `logBounds(tenant)` — returns oldest and latest available progress tokens, or `undefined` when the tenant has no feed entries;
-- `fingerprint(tenant, scopes)` — returns a replication fingerprint for one or more fingerprint domains;
-- `epoch()` — returns the store's current stream epoch.
-
-For this implementation, the `streamId` in a [[ref:Progress Token]] is the first eight bytes of `SHA-256(UTF-8(tenant DID))`, encoded as lowercase hexadecimal. The `epoch` is a persisted UUID-like generation value and changes after destructive reset. The `position` is a monotonic decimal string compared numerically. `messageCid` is included when the cursor points at a delivered feed row and omitted for high-water positions that did not produce an in-scope entry.
-
-A feed reader ****MUST**** reject a cursor with status `410` / `ProgressGap` when:
+A DWN ****MUST**** reject a cursor with status `410` / `ProgressGap` when:
 
 - `streamId` does not match the tenant feed (`stream_mismatch`);
-- `epoch` does not match the current store epoch (`epoch_mismatch`);
+- `epoch` does not match the current stream epoch (`epoch_mismatch`);
 - `position` is greater than the current head (`token_too_new`);
 - `messageCid` is present and no longer matches the message at that position (`message_mismatch`);
 - a retention policy makes the requested position older than the oldest replayable position (`token_too_old`).
 
 #### Replication Fingerprints
 
-A replication fingerprint is a 32-byte XOR fold over `SHA-256(UTF-8(messageCid))` contributions, encoded as a 64-character lowercase hexadecimal string. XOR is order-independent and self-inverse, so the same fold operation adds a message contribution on insert and removes it on deletion.
+A replication fingerprint is a deterministic, order-independent digest computed from the set of message CIDs within a given sync scope. Implementations ****MUST**** produce identical fingerprints for identical CID sets, and ****MUST**** produce different fingerprints when the CID sets differ. The fingerprint is returned in `MessagesQuery` responses for canonical sync scopes:
 
-The implementation maintains these fingerprint domains:
+- an empty `filters` array returns the global-domain fingerprint (all retained feed messages for the tenant);
+- a filters array where every filter is exactly `{ "protocol": "<uri>" }` returns the combined fingerprint for the requested protocol domains.
 
-- global domain `""` — every retained feed message for the tenant;
-- protocol domain `"protocol:<protocolUri>"` — messages indexed with that protocol URI;
-- permission domain `"perm:<protocolUri>"` — permission protocol grant records tagged for that protocol URI.
-
-`MessagesQuery` includes a `fingerprint` only for canonical sync scopes:
-
-- an empty `filters` array returns the global-domain fingerprint;
-- a filters array where every filter is exactly `{ "protocol": "<uri>" }` returns the XOR of the requested protocol domains plus their permission domains, unless the requested protocol set includes the permissions protocol itself.
-
-No fingerprint is returned for narrower filters such as `method`, `protocolPathPrefix`, `contextIdPrefix`, or `messageTimestamp`. Agents that need those narrower views use event filtering for delivery, but the implemented durable convergence scopes are full tenant and protocol roots.
+No fingerprint is returned for narrower filters such as `method`, `protocolPathPrefix`, `contextIdPrefix`, or `messageTimestamp`.
 
 #### Sync Scopes
 
-The agent sync engine supports two feed scopes:
+Sync operates over two feed scopes:
 
-- **Full tenant** — all retained feed messages for a tenant. This is used for owner full-replica sync or delegated sync with an unscoped `Messages`/`Read` grant.
+- **Full tenant** — all retained feed messages for a tenant. Used for owner full-replica sync or delegated sync with an unscoped `Messages`/`Read` grant.
 - **Protocol set** — one or more protocol-root feeds. Protocol URIs are sorted and deduplicated to form a canonical scope union.
 
-The projection ID for a link is a stable hash of `{ tenantDid, normalized scope, version: "replication-log-feed-v1" }`. It intentionally excludes endpoint URL and grant IDs. The authorization epoch is a separate stable hash: owner links use `{ kind: "owner", version: "messages-read-grants-v1" }`; delegate links hash the delegate DID plus active grant IDs and grant timing metadata. Grant churn therefore creates a new link epoch without changing the primary CID set being compared.
-
-Narrow `protocolPath` roots are not durable sync scopes in this implementation. A delegate with only a protocol-path Messages grant can use `MessagesRead` for authorized direct reads, but cannot run durable feed sync for that narrow scope.
+A delegate with only a protocol-path Messages grant can use `MessagesRead` for authorized direct reads, but cannot run durable feed sync for that narrow scope.
 
 #### Authorization
 
@@ -2581,23 +2564,23 @@ A tenant author can query, subscribe to, read from, and replicate its own feed. 
 
 For `MessagesQuery` and `MessagesSubscribe`, every filter ****MUST**** be covered by at least one invoked grant. An empty `filters` array requires an unscoped `Messages`/`Read` grant. A protocol filter is authorized by an unscoped grant or by a protocol-root grant for the same protocol. Protocol-scoped grants can authorize filters that further narrow by `protocolPathPrefix` or `contextIdPrefix`, but grants scoped directly to `protocolPath` do not authorize message-feed query or subscription filters.
 
-For delegated protocol-set sync, the agent resolves active `Messages`/`Read` grants and requires every requested protocol root to be covered. The agent invokes the active grants that participate in the requested root set, sorted by grant ID. Invalid, expired, revoked, unresolved, wrong-grantor, wrong-grantee, or wrong-interface grants fail the whole Messages request.
+For delegated protocol-set sync, every requested protocol root ****MUST**** be covered by at least one active `Messages`/`Read` grant. Invalid, expired, revoked, or wrong-scope grants fail the whole request.
 
-Before registering a protocol-set sync scope, the agent validates local protocol closure. If retained protocol definitions use other protocols or contain cross-protocol role/reference dependencies, the closure protocols must be included in the sync scope or independently covered by active delegate grants. A scope that splits required cross-protocol dependencies is rejected rather than widened implicitly.
+Before registering a protocol-set sync scope, the implementation ****MUST**** validate local protocol closure. If retained protocol definitions use other protocols or contain cross-protocol role/reference dependencies, the closure protocols ****MUST**** be included in the sync scope or independently covered by active delegate grants. A scope that splits required cross-protocol dependencies ****MUST**** be rejected rather than widened implicitly.
 
 #### Reconciliation Flow
 
 Sync is bidirectional. A full sync run performs pull (remote to local), push (local to remote), or both:
 
-1. Resolve the tenant's DWN service endpoints and create one replication link per `(tenant DID, remote endpoint, projection ID, authorization epoch)`.
-2. Query the source feed with `MessagesQuery`, using the link's durable checkpoint cursor when available.
+1. Resolve the tenant's DWN service endpoints and establish a replication link.
+2. Query the source feed with `MessagesQuery`, using a durable checkpoint cursor when available.
 3. If no checkpoint exists, collect the peer's CID inventory with `cidsOnly: true` and transfer only CIDs missing from the destination.
 4. Fetch or use full feed entries for missing CIDs. `MessagesQuery` can carry inline `encodedData`; otherwise a sync agent uses `MessagesRead` to fetch the full message and, for `RecordsWrite`, its data stream when available.
 5. Apply messages through replicated apply on the destination DWN.
 6. Advance the directional checkpoint only after all delivered entries up to that cursor have been durably applied or classified as idempotent success.
-7. When requested, query both sides' canonical-scope fingerprints. Equal fingerprints plus no active terminal failures means the link is converged for that scope.
+7. When requested, query both sides' canonical-scope fingerprints. Equal fingerprints with no active terminal failures means the link is converged for that scope.
 
-Encrypted `RecordsWrite` entries use the decryption-closure rules defined in [Grant Decryption Keys](#grant-decryption-keys) and [Encryption Protocol](#encryption-protocol). Required `audienceEpoch`, `audienceKey`, and `grantKey` records are ordinary Records messages in the Encryption Protocol; sync agents obtain them through normal feed delivery, independently authorized Encryption Protocol sync scopes, or record-specific dependency-closure repair.
+Encrypted `RecordsWrite` entries use the decryption-closure rules defined in [Grant Decryption Keys](#grant-decryption-keys) and [Encryption Protocol](#encryption-protocol). Required `audienceEpoch`, `audienceKey`, and `grantKey` records are ordinary Records messages in the Encryption Protocol; sync agents obtain them through normal feed delivery or record-specific dependency-closure repair.
 
 Pull and push maintain independent checkpoints. A progress-token gap resets or repairs only the affected direction and link. Checkpoints are source-local; a token from one provider or logical stream ****MUST NOT**** be reused against another provider or stream.
 
@@ -2607,14 +2590,14 @@ Replicated apply is the DWN admission surface used by sync. It runs normal messa
 
 | Result | Meaning |
 |---|---|
-| `Applied` | The message was accepted. When the destination store has a durable feed, the result can include the local admission `position`. |
+| `Applied` | The message was accepted. |
 | `Duplicate` | The exact message CID is already stored; this is an idempotent success. |
 | `Superseded` | The message is valid but no longer changes latest visible state, such as an older write beaten by a delete; this is an idempotent success for sync. |
 | `Incomplete` | The destination lacks dependencies required to validate or apply the message. |
 | `Invalid` | The message is terminally invalid for the destination. |
-| `Deferred` | The destination could not make a final decision because the tenant is inactive, DID resolution is unavailable, or storage failed. |
+| `Deferred` | The destination could not make a final decision (e.g., tenant inactive, DID resolution unavailable, or storage failure). |
 
-`Incomplete` results carry structured dependency references. The implemented dependency types are:
+`Incomplete` results carry structured dependency references. The defined dependency types are:
 
 - `Protocol` — missing governing or composed protocol configuration;
 - `InitialWrite` — missing initial write for an update or delete;
@@ -2625,38 +2608,28 @@ Replicated apply is the DWN admission surface used by sync. It runs normal messa
 - `CrossProtocolRef` — missing record referenced through protocol composition;
 - `RecordData` — missing prior record data required for update validation.
 
-The receiver remains the dependency authority. A sync agent fetches the referenced dependencies, orders them for admission, and retries the root. `Applied`, `Duplicate`, and `Superseded` are successful outcomes. `Deferred` is retryable. `Invalid` and terminal dependencies are recorded as terminal failures and ****MUST NOT**** cause the agent to widen the active sync scope.
+A sync agent fetches the referenced dependencies, orders them for admission, and retries the root. `Applied`, `Duplicate`, and `Superseded` are successful outcomes. `Deferred` is retryable. `Invalid` and terminal dependencies ****MUST NOT**** cause the agent to widen the active sync scope.
 
-Records with payload data require the data stream before apply when the feed entry represents latest base state and the descriptor requires data. Data bytes are not part of replication fingerprints; fingerprints compare message CIDs only. Record data correctness is verified by normal DWN data CID validation during apply.
+Data bytes are not part of replication fingerprints; fingerprints compare message CIDs only. Record data correctness is verified by normal DWN data CID validation during apply.
 
 Normal DWN semantics remain in force during sync. Protocol configs must be available before records that use them, initial writes before updates and deletes, parent/ancestor records before children, and grants/roles before messages that invoke them. Squash writes, prune deletes, record-limit occupancy, and protocol-config validity are re-executed by the receiver using the same processing rules as local writes.
 
 #### Live Sync
 
-The agent supports two sync modes:
+An implementation ****MAY**** support two sync modes:
 
 - **Poll** — periodically runs durable feed reconciliation.
-- **Live** — opens `MessagesSubscribe` subscriptions for real-time pull from each remote endpoint and a local `MessagesSubscribe` subscription for push-on-write, while still running periodic durable feed settle checks.
+- **Live** — opens `MessagesSubscribe` subscriptions for real-time pull from each remote endpoint and a local subscription for push-on-write, while still running periodic durable feed settle checks.
 
-Live pull subscriptions resume from the link's pull `contiguousAppliedToken` when one exists. On reconnect with a cursor, the EventLog replays stored events, emits EOSE, then continues live. Subscription events are applied asynchronously, but the agent tracks delivery ordinals and advances the durable checkpoint only when all earlier delivered events for that link have committed. On process restart, replay begins from the last durable contiguous token; duplicate apply makes redelivery safe.
+Live pull subscriptions resume from the last durable checkpoint. On reconnect with a cursor, the EventLog replays stored events, emits EOSE, then continues live. Subscription events are applied asynchronously, but the checkpoint ****MUST**** advance only after all earlier delivered events have committed. On process restart, replay begins from the last durable checkpoint; duplicate apply makes redelivery safe.
 
-Local live push subscriptions are opportunistic. They subscribe from "now" and enqueue local CIDs for debounced push to each remote endpoint. A CID recently pulled from a given remote is temporarily suppressed only for push back to that same remote, preventing echo loops while still allowing fan-out to other endpoints.
-
-Live mode falls back to durable feed reconciliation after cold start, reconnect, progress gap, suspected out-of-scope classification, push retry exhaustion, or periodic settle checks. A link that cannot open live subscriptions can remain in polling mode for its durable scope.
+Live mode ****SHOULD**** fall back to durable feed reconciliation after cold start, reconnect, progress gap, or periodic settle checks. A link that cannot open live subscriptions ****MAY**** remain in polling mode for its durable scope.
 
 #### Health and Repair
 
-A sync link is healthy when:
+A sync link is healthy when its fingerprints converge and there are no terminal failures pending. Terminal admission failures ****SHOULD**** be tracked as current health state (not permanent history) and cleared automatically when the same CID later succeeds.
 
-- the active feed scope's fingerprints converge;
-- there are no retryable push failures pending for that link;
-- all accepted roots are closure-complete for the active scope;
-- no current terminal admission failures are recorded for that tenant/scope;
-- the link is not paused or repairing.
-
-The agent records terminal admission failures as dead letters keyed by tenant, message CID, and optionally remote endpoint. Dead letters are current health state, not permanent history: they are cleared automatically when the same CID later succeeds. Repeated deferred pull entries can be dead-lettered after the implementation's retry window so one permanently unavailable root does not block checkpoint progress forever.
-
-Repair resets affected checkpoints to a valid boundary, re-runs durable feed reconciliation, and reopens live subscriptions when possible. Repeated repair failures or repeated verified fingerprint mismatches pause the link, making degraded state visible through sync health instead of silently reporting success.
+Repair resets affected checkpoints to a valid boundary, re-runs durable feed reconciliation, and reopens live subscriptions when possible. Repeated repair failures or verified fingerprint mismatches ****SHOULD**** pause the link, making degraded state visible through sync health instead of silently reporting success.
 
 ## Permissions
 
