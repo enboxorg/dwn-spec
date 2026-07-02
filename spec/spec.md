@@ -133,7 +133,7 @@ comes from the referenced permission grant.
 ~ An authorization record that allows a grantee DID to perform specific
 operations on a DWN. Grants have a scope (interface, method, and optionally
 protocol/protocolPath), an expiration date, and optional conditions.
-Managed via the permissions protocol at `https://tbd.website/dwn/permissions`.
+Managed via the permissions protocol at `https://identity.foundation/dwn/permissions`.
 
 [[def:Permission Scope]]
 ~ The interface, method, and protocol bounds of a [[ref:Permission Grant]].
@@ -1342,7 +1342,7 @@ Authorization follows the same pattern as `RecordsQuery`: the [[ref:Tenant]], pe
 
 ##### Cascading Prune
 
-When `prune` is `true`, the implementation ****MUST**** recursively walk all records with a `parentId` matching the deleted record's `recordId` and delete them. The implementation ****SHOULD**** complete the prune even if the process is interrupted.
+When `prune` is `true`, the implementation ****MUST**** recursively walk all records with a `parentId` matching the deleted record's `recordId` and delete them. The implementation ****SHOULD**** ensure the prune completes even if interrupted, e.g. by resuming after restart.
 
 ##### Write After Delete
 
@@ -1466,7 +1466,7 @@ Squash writes are the `RecordsWrite` analog of `prune` on `RecordsDelete` — a 
 When a `RecordsWrite` with `squash: true` is successfully stored, the implementation ****MUST**** perform the following additional steps:
 
 1. **Identify squash targets**: Query all records at the same `protocolPath` within the same parent context whose `messageTimestamp` is strictly less than the squash record's `messageTimestamp`.
-2. **Delete squash targets**: Delete all matching records and their associated data. Each deleted record's [[ref:Initial Write]] is also removed (unlike normal `RecordsDelete` tombstones, squash targets are fully purged — there is no need to retain initial writes for records that have been superseded by a snapshot). This operation ****SHOULD**** complete even if the process is interrupted.
+2. **Delete squash targets**: Delete all matching records and their associated data. Each deleted record's [[ref:Initial Write]] is also removed (unlike normal `RecordsDelete` tombstones, squash targets are fully purged — there is no need to retain initial writes for records that have been superseded by a snapshot). The implementation ****SHOULD**** ensure the deletion completes even if interrupted, e.g. by resuming after restart.
 
 Subscribers are notified of the squash via the `RecordsWrite` event for the squash record itself. No individual delete events are emitted for purged records — this matches the `prune` precedent, where the `RecordsDelete` message with `prune: true` serves as the deletion signal for all descendants. Receiving nodes re-execute the squash processing locally (see [Sync](#sync)).
 
@@ -1527,7 +1527,7 @@ When processing a `ProtocolsConfigure` message, a conforming implementation ****
 5. Perform any indexing, setup, or optimization processes required to enforce the protocol rules.
 6. Validate key-agreement and encryption configuration: a protocol definition with any type whose `encryptionRequired` is `true` ****MUST**** declare top-level `$keyAgreement`, and each path whose type has `encryptionRequired: true` ****MUST**** resolve a `$keyAgreement` directive from the protocol definition that owns the encrypted path. A path with `$role: true` ****MUST NOT**** resolve to a type with `encryptionRequired: true`; role records remain visible authorization state. Each read rule on an encrypted path ****MUST**** resolve through actor-chain or role-audience selection; a `who: "anyone"` read rule is invalid on an encrypted path. If that path grants encrypted read access through a `role`, the referenced role path ****MUST**** have `$role: true` and `$keyAgreement` in its owning protocol definition.
 7. Store the configuration.
-8. **Config-validity reconciliation**: After storing a `ProtocolsConfigure`, the implementation ****MUST**** re-evaluate stored initial `RecordsWrite` messages for that protocol against the governing protocol definition now known for each record's initial `messageTimestamp`. A record whose initial write remains valid under an older governing protocol definition ****MUST NOT**** be removed merely because a later protocol definition is stricter. A record whose now-known governing definition clearly does not permit its initial write ****MUST**** be removed from the local active record set. This reconciliation is limited to static, config-owned checks (type, schema, dataFormat, size, tags, encryption configuration, and squash eligibility). It ****MUST NOT**** re-run live authorization checks (grants, roles, delegates, parent records, or record-limit occupancy); if validity depends on a missing dependency record, the stored record ****MUST**** be preserved. Descendant records ****MUST**** be evaluated independently rather than cascade-purged. Records removed during reconciliation are local purges; the implementation ****MUST NOT**** emit a `RecordsDelete` message for them.
+8. **Config-validity reconciliation**: After storing a `ProtocolsConfigure`, the implementation ****MUST**** re-evaluate stored initial `RecordsWrite` messages for that protocol against the governing protocol definition now known for each record's initial `messageTimestamp`. A record whose initial write remains valid under an older governing protocol definition ****MUST NOT**** be removed merely because a later protocol definition is stricter. A record whose now-known governing definition clearly does not permit its initial write ****MUST**** be removed from the local active record set. This reconciliation is limited to static, config-owned checks (type, schema, dataFormat, size, tags, encryption configuration, role-recipient shape, static create-action allowance, and squash eligibility). It ****MUST NOT**** re-run live authorization checks (grant validation, role-record authorization, delegate verification, parent-chain resolution, or record-limit occupancy); if validity depends on a missing dependency record, the stored record ****MUST**** be preserved. Descendant records ****MUST**** be evaluated independently rather than cascade-purged. Records removed during reconciliation are local purges; the implementation ****MUST NOT**** emit a `RecordsDelete` message for them.
 
 ##### Authorization
 
@@ -2047,214 +2047,38 @@ Schema documents are validated according to the `$schema` URI declared by each d
 
 ::: Protocol Definition -- JSON Schema
 
-```json
-{
-  "$id": "https://identity.foundation/dwn/json-schemas/protocol-definition.json",
-  "$schema": "http://json-schema.org/draft-07/schema#",
-  "type": "object",
-  "additionalProperties": false,
-  "required": ["protocol", "published", "types", "structure"],
-  "properties": {
-    "protocol": {
-      "type": "string"
-    },
-    "published": {
-      "type": "boolean"
-    },
-    "uses": {
-      "type": "object",
-      "minProperties": 1,
-      "patternProperties": {
-        "^[a-zA-Z][a-zA-Z0-9_-]*$": { "type": "string" }
-      },
-      "additionalProperties": false
-    },
-    "$keyAgreement": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["publicKeyJwk"],
-      "properties": {
-        "publicKeyJwk": {
-          "allOf": [
-            { "$ref": "https://identity.foundation/dwn/json-schemas/public-jwk.json" }
-          ],
-          "type": "object",
-          "required": ["kty", "crv", "x"],
-          "properties": {
-            "kty": { "const": "OKP" },
-            "crv": { "const": "X25519" },
-            "x": { "$ref": "https://identity.foundation/dwn/json-schemas/defs.json#/definitions/base64url" }
-          }
-        }
-      }
-    },
-    "types": {
-      "type": "object",
-      "patternProperties": {
-        ".*": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "schema": { "type": "string" },
-            "dataFormats": {
-              "type": "array",
-              "minItems": 1,
-              "items": { "type": "string" }
-            },
-            "encryptionRequired": { "type": "boolean" }
-          }
-        }
-      }
-    },
-    "structure": {
-      "type": "object",
-      "patternProperties": {
-        ".*": {
-          "$ref": "https://identity.foundation/dwn/json-schemas/protocol-rule-set.json"
-        }
-      }
-    }
-  }
-}
-```
+The authoritative JSON Schema is [`protocol-definition.json`](../json-schemas/protocol-definition.json). A `ProtocolDefinition` is a JSON object with the following properties:
+
+| Property | Required | Description |
+|---|---|---|
+| `protocol` | Yes | The protocol URI string. |
+| `published` | Yes | Boolean indicating whether the protocol is publicly discoverable. |
+| `uses` | No | Maps alias names to external protocol URIs for composition. Each alias can be used in `$ref` values and cross-protocol role references. |
+| `$keyAgreement` | No | Declares the tenant's X25519 public key for encryption. Required when any type has `encryptionRequired: true`. |
+| `types` | Yes | Maps type names to their schema/dataFormat/encryption constraints. Type names matching `^[^$].*$` are permitted; `$`-prefixed names are reserved. |
+| `structure` | Yes | Maps protocol paths to [[ref:Protocol Rule Set]] objects. Path names matching `^[^$].*$` are permitted; `$`-prefixed names are reserved. |
+
 </section>
 
 <section>
 
 ::: Protocol Rule Set -- JSON Schema
 
-```json
-{
-  "$id": "https://identity.foundation/dwn/json-schemas/protocol-rule-set.json",
-  "$schema": "http://json-schema.org/draft-07/schema#",
-  "type": "object",
-  "properties": {
-    "$keyAgreement": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["publicKeyJwk"],
-      "properties": {
-        "publicKeyJwk": {
-          "allOf": [
-            { "$ref": "https://identity.foundation/dwn/json-schemas/public-jwk.json" }
-          ],
-          "type": "object",
-          "required": ["kty", "crv", "x"],
-          "properties": {
-            "kty": { "const": "OKP" },
-            "crv": { "const": "X25519" },
-            "x": { "$ref": "https://identity.foundation/dwn/json-schemas/defs.json#/definitions/base64url" }
-          }
-        }
-      }
-    },
-    "$actions": {
-      "type": "array",
-      "minItems": 1,
-      "items": {
-        "type": "object",
-        "oneOf": [
-          {
-            "required": ["who", "can"],
-            "additionalProperties": false,
-            "properties": {
-              "who": {
-                "type": "string",
-                "enum": ["anyone", "author", "recipient"]
-              },
-              "of": { "type": "string" },
-              "can": {
-                "type": "array",
-                "minItems": 1,
-                "items": {
-                  "type": "string",
-                  "enum": [
-                    "co-delete", "co-prune", "co-update",
-                    "create", "delete", "prune", "read", "squash", "update"
-                  ]
-                }
-              }
-            }
-          },
-          {
-            "required": ["role", "can"],
-            "properties": {
-              "role": { "type": "string" },
-              "can": {
-                "type": "array",
-                "minItems": 1,
-                "items": {
-                  "type": "string",
-                  "enum": [
-                    "co-delete", "co-prune", "co-update",
-                    "create", "delete", "prune", "read", "squash", "update"
-                  ]
-                }
-              }
-            }
-          }
-        ]
-      }
-    },
-    "$role": {
-      "type": "boolean"
-    },
-    "$ref": {
-      "type": "string",
-      "pattern": "^[a-zA-Z][a-zA-Z0-9_-]*:.+$"
-    },
-    "$size": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "min": { "type": "number", "minimum": 0 },
-        "max": { "type": "number", "minimum": 0 }
-      }
-    },
-    "$immutable": {
-      "type": "boolean"
-    },
-    "$recordLimit": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["max", "strategy"],
-      "properties": {
-        "max": { "type": "integer", "minimum": 1 },
-        "strategy": {
-          "type": "string",
-          "enum": ["reject", "purgeOldest"]
-        }
-      }
-    },
-    "$squash": {
-      "type": "boolean",
-      "enum": [true]
-    },
-    "$delivery": {
-      "type": "string",
-      "enum": ["direct", "subscribe"]
-    },
-    "$tags": {
-      "type": "object",
-      "properties": {
-        "$requiredTags": {
-          "type": "array",
-          "items": { "type": "string" }
-        },
-        "$allowUndefinedTags": {
-          "type": "boolean"
-        }
-      },
-      "additionalProperties": true
-    }
-  },
-  "patternProperties": {
-    "^[^$].*": {
-      "$ref": "https://identity.foundation/dwn/json-schemas/protocol-rule-set.json"
-    }
-  }
-}
-```
+The authoritative JSON Schema is [`protocol-rule-set.json`](../json-schemas/protocol-rule-set.json). A `ProtocolRuleSet` is a JSON object that may declare the following directives:
+
+| Property | Description |
+|---|---|
+| `$actions` | Array of action rules. Each rule grants `who` (`anyone`, `author`, `recipient`) or `role` the ability to perform `can` operations (`create`, `update`, `delete`, `prune`, `squash`, `read`, `co-update`, `co-delete`, `co-prune`). |
+| `$role` | When `true`, records at this path are role records. Role records must carry a `recipient`. |
+| `$ref` | References another protocol's type/path via `alias:path` syntax for composition. |
+| `$size` | Declares `min`/`max` size bounds for record data. |
+| `$immutable` | When `true`, records at this path are write-once. |
+| `$recordLimit` | Declares `max` count and `strategy` (`reject` or `purgeOldest`) for occupancy control. |
+| `$squash` | When `true`, records at this path support squash (snapshot compaction). |
+| `$delivery` | Declares delivery mode (`direct` or `subscribe`) for role-record key delivery. |
+| `$tags` | Declares `$requiredTags` and `$allowUndefinedTags` for tag validation. |
+| (pattern) | Any path name matching `^[^$].*$` references a nested `ProtocolRuleSet`, enabling hierarchical protocol structure. |
+
 </section>
 </tab-panels>
 
@@ -2520,7 +2344,7 @@ For delegated subscriptions, the DWN ****MUST**** validate every invoked grant w
 
 ### Sync
 
-Sync between DWN instances enables convergence through durable message-feed replication. A DWN exposes its retained message set through `MessagesQuery`, supports real-time catch-up through `MessagesSubscribe`, allows individual message and record-data fetches through `MessagesRead`, and admits inbound replicated messages through a structured replicated-apply path.
+Sync between DWN instances enables convergence through durable message-feed replication. The **serving DWN** exposes its retained message set through `MessagesQuery`, supports real-time catch-up through `MessagesSubscribe`, allows individual message and record-data fetches through `MessagesRead`, and admits inbound replicated messages through a structured replicated-apply path. The **sync client** drives reconciliation: it queries remote feeds, fetches missing entries, applies them to the destination DWN, and advances durable checkpoints.
 
 Convergence is established by replaying feed entries, applying missing messages idempotently, and comparing replication fingerprints for the active sync scope.
 
@@ -2530,7 +2354,7 @@ The replication feed is a logical, per-tenant ordered sequence of all stored sta
 
 Only state-mutating messages enter the feed: `RecordsWrite`, `RecordsDelete`, and `ProtocolsConfigure`. Read, query, subscribe, count, and sync operations do not create feed entries.
 
-The `streamId` in a [[ref:Progress Token]] is derived deterministically from the tenant DID: the first eight bytes of `SHA-256(UTF-8(tenant DID))`, encoded as lowercase hexadecimal. Both peers independently recompute the `streamId` from the tenant DID and compare for equality; the value is never parsed structurally. The `epoch` is a generation value that changes when replay continuity cannot be guaranteed (e.g., destructive reset). The `position` is a monotonic value compared numerically. `messageCid` is included when the cursor points at a delivered feed row and omitted for high-water positions that did not produce an in-scope entry.
+The `streamId` in a [[ref:Progress Token]] is derived deterministically from the tenant DID: the first eight bytes of `SHA-256(UTF-8(tenant DID))`, encoded as lowercase hexadecimal. Both peers independently recompute the `streamId` from the tenant DID and compare for equality; the value is never parsed structurally. The `epoch` is a generation value that changes when replay continuity cannot be guaranteed (e.g., destructive reset). The `position` is a monotonic decimal string compared numerically. `messageCid` is included when the cursor points at a delivered feed row and omitted for high-water positions that did not produce an in-scope entry.
 
 A DWN ****MUST**** reject a cursor with status `410` / `ProgressGap` when:
 
@@ -2542,14 +2366,11 @@ A DWN ****MUST**** reject a cursor with status `410` / `ProgressGap` when:
 
 #### Replication Fingerprints
 
-A replication fingerprint is a 32-byte XOR fold over `SHA-256(UTF-8(messageCid))` for all messages in scope, encoded as lowercase hexadecimal. XOR is self-inverse, so insertion and deletion use the same fold operation. Both peers compute the fingerprint independently; the algorithm ****MUST**** be identical across implementations.
+A replication fingerprint is a 32-byte XOR fold over `SHA-256(UTF-8(messageCid))` for all messages in scope, encoded as lowercase hexadecimal. XOR is self-inverse, so insertion and deletion use the same fold operation. Implementations ****MUST**** compute fingerprints exactly as defined above.
 
-`MessagesQuery` returns a `fingerprint` only for canonical sync scopes:
+A protocol-set query's fingerprint combines, for each requested protocol: the feed messages tagged with that protocol URI; the permission grant records tagged for it, unless the requested set includes the permissions protocol (whose own feed messages then cover them); and the Encryption Protocol records tagged for it, unless the requested set includes the encryption protocol (whose own feed messages then cover them).
 
-- An empty `filters` array returns the fingerprint of all retained feed messages for the tenant.
-- A `filters` array where every entry is `{ "protocol": "<uri>" }` returns the combined fingerprint of feed messages for the requested protocols and their associated permission grant records, unless the requested set includes the permissions protocol itself.
-
-No fingerprint is returned for narrower filters (`method`, `protocolPathPrefix`, `contextIdPrefix`, `messageTimestamp`).
+`MessagesQuery` returns a `fingerprint` only when `filters` is empty (the fingerprint of all retained feed messages for the tenant) or when every filter is exactly `{ "protocol": "<uri>" }`. Any other filter shape yields no fingerprint.
 
 #### Sync Scopes
 
@@ -2568,7 +2389,7 @@ For `MessagesQuery` and `MessagesSubscribe`, every filter ****MUST**** be covere
 
 For delegated protocol-set sync, every requested protocol root ****MUST**** be covered by at least one active `Messages`/`Read` grant. Invalid, expired, revoked, or wrong-scope grants fail the whole request.
 
-Before registering a protocol-set sync scope, the implementation ****MUST**** validate local protocol closure. If retained protocol definitions use other protocols or contain cross-protocol role/reference dependencies, the closure protocols ****MUST**** be included in the sync scope or independently covered by active delegate grants. A scope that splits required cross-protocol dependencies ****MUST**** be rejected rather than widened implicitly.
+Before registering a protocol-set sync scope, the sync client ****MUST**** validate local protocol closure. If retained protocol definitions use other protocols or contain cross-protocol role/reference dependencies, the closure protocols ****MUST**** be included in the sync scope or independently covered by active delegate grants. A scope that splits required cross-protocol dependencies ****MUST**** be rejected rather than widened implicitly.
 
 #### Reconciliation Flow
 
@@ -2577,12 +2398,12 @@ Sync is bidirectional. A full sync run performs pull (remote to local), push (lo
 1. Resolve the tenant's DWN service endpoints and establish a replication link.
 2. Query the source feed with `MessagesQuery`, using a durable checkpoint cursor when available.
 3. If no checkpoint exists, collect the peer's CID inventory with `cidsOnly: true` and transfer only CIDs missing from the destination.
-4. Fetch or use full feed entries for missing CIDs. `MessagesQuery` can carry inline `encodedData`; otherwise a sync agent uses `MessagesRead` to fetch the full message and, for `RecordsWrite`, its data stream when available.
+4. Fetch or use full feed entries for missing CIDs. `MessagesQuery` can carry inline `encodedData`; otherwise the sync client uses `MessagesRead` to fetch the full message and, for `RecordsWrite`, its data stream when available.
 5. Apply messages through replicated apply on the destination DWN.
 6. Advance the directional checkpoint only after all delivered entries up to that cursor have been durably applied or classified as idempotent success.
 7. When requested, query both sides' canonical-scope fingerprints. Equal fingerprints with no active terminal failures means the link is converged for that scope.
 
-Encrypted `RecordsWrite` entries use the decryption-closure rules defined in [Grant Decryption Keys](#grant-decryption-keys) and [Encryption Protocol](#encryption-protocol). Required `audienceEpoch`, `audienceKey`, and `grantKey` records are ordinary Records messages in the Encryption Protocol; sync agents obtain them through normal feed delivery or record-specific dependency-closure repair.
+Encrypted `RecordsWrite` entries use the decryption-closure rules defined in [Grant Decryption Keys](#grant-decryption-keys) and [Encryption Protocol](#encryption-protocol). Required `audienceEpoch`, `audienceKey`, and `grantKey` records are ordinary Records messages in the Encryption Protocol; the sync client obtains them through normal feed delivery or record-specific dependency-closure repair.
 
 Pull and push maintain independent checkpoints. A progress-token gap resets or repairs only the affected direction and link. Checkpoints are source-local; a token from one provider or logical stream ****MUST NOT**** be reused against another provider or stream.
 
@@ -2592,12 +2413,12 @@ Replicated apply is the DWN admission surface used by sync. It runs normal messa
 
 | Result | Meaning |
 |---|---|
-| `Applied` | The message was accepted. |
+| `Applied` | The message was accepted. When the receiving store maintains a replication feed, the result ****MAY**** include a `position` ([[ref:Progress Token]]) for the local admission. An optional `ancestryOnly: true` flag indicates the message was retained for dependency ancestry but did not advance latest state. |
 | `Duplicate` | The exact message CID is already stored; this is an idempotent success. |
 | `Superseded` | The message is valid but no longer changes latest visible state, such as an older write beaten by a delete; this is an idempotent success for sync. |
 | `Incomplete` | The destination lacks dependencies required to validate or apply the message. |
 | `Invalid` | The message is terminally invalid for the destination. |
-| `Deferred` | The destination could not make a final decision (e.g., tenant inactive, DID resolution unavailable, or storage failure). |
+| `Deferred` | The destination could not make a final decision. The `reason` ****MUST**** be one of: `tenant-inactive`, `resolver-unavailable`, `storage`. |
 
 `Incomplete` results carry structured dependency references. The defined dependency types are:
 
@@ -2610,22 +2431,22 @@ Replicated apply is the DWN admission surface used by sync. It runs normal messa
 - `CrossProtocolRef` — missing record referenced through protocol composition;
 - `RecordData` — missing prior record data required for update validation.
 
-A sync agent fetches the referenced dependencies, orders them for admission, and retries the root. `Applied`, `Duplicate`, and `Superseded` are successful outcomes. `Deferred` is retryable. `Invalid` and terminal dependencies ****MUST NOT**** cause the agent to widen the active sync scope.
+The sync client fetches the referenced dependencies, orders them for admission, and retries the root. `Applied`, `Duplicate`, and `Superseded` are successful outcomes. `Deferred` is retryable. `Invalid` and terminal dependencies ****MUST NOT**** cause the sync client to widen the active sync scope.
 
-Data bytes are not part of replication fingerprints; fingerprints compare message CIDs only. Record data correctness is verified by normal DWN data CID validation during apply.
+A replicated `RecordsWrite` that establishes latest base state and whose descriptor requires data ****MUST**** be applied with its data (inline `encodedData` or a data stream). Data bytes are not part of replication fingerprints; fingerprints compare message CIDs only. Record data correctness is verified by normal DWN data CID validation during apply.
 
 Normal DWN semantics remain in force during sync. Protocol configs must be available before records that use them, initial writes before updates and deletes, parent/ancestor records before children, and grants/roles before messages that invoke them. Squash writes, prune deletes, record-limit occupancy, and protocol-config validity are re-executed by the receiver using the same processing rules as local writes.
 
 #### Live Sync
 
-An implementation ****MAY**** support two sync modes:
+A sync client ****MAY**** operate in either or both of the following modes:
 
 - **Poll** — periodically runs durable feed reconciliation.
-- **Live** — opens `MessagesSubscribe` subscriptions for real-time pull from each remote endpoint and a local subscription for push-on-write, while still running periodic durable feed settle checks.
+- **Live** — opens `MessagesSubscribe` subscriptions for real-time pull from each remote endpoint and a local subscription for push-on-write, while still running periodic durable feed reconciliation.
 
 Live pull subscriptions resume from the last durable checkpoint. On reconnect with a cursor, stored events are replayed, EOSE is emitted, then live delivery continues. Subscription events are applied asynchronously, but the checkpoint ****MUST**** advance only after all earlier delivered events have committed. On process restart, replay begins from the last durable checkpoint; duplicate apply makes redelivery safe.
 
-Live mode ****SHOULD**** fall back to durable feed reconciliation after cold start, reconnect, progress gap, or periodic settle checks. A link that cannot open live subscriptions ****MAY**** remain in polling mode for its durable scope.
+Live mode ****SHOULD**** fall back to durable feed reconciliation after cold start, reconnect, progress gap, or periodic reconciliation checks. A link that cannot open live subscriptions ****MAY**** remain in polling mode for its durable scope.
 
 #### Health and Repair
 
@@ -2635,14 +2456,14 @@ Repair resets affected checkpoints to a valid boundary, re-runs durable feed rec
 
 ## Permissions
 
-Permissions are managed via a first-class DWN protocol at `https://tbd.website/dwn/permissions`. This protocol defines three record types — `request`, `grant`, and `grant/revocation` (nested) — that together form a complete authorization delegation system.
+Permissions are managed via a first-class DWN protocol at `https://identity.foundation/dwn/permissions`. This protocol defines three record types — `request`, `grant`, and `grant/revocation` (nested) — that together form a complete authorization delegation system.
 
 ### Permissions Protocol Definition
 
 ```json
 {
   "published": true,
-  "protocol": "https://tbd.website/dwn/permissions",
+  "protocol": "https://identity.foundation/dwn/permissions",
   "types": {
     "request": {
       "dataFormats": ["application/json"]
