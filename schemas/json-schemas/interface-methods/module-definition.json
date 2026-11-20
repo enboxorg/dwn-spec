@@ -1,22 +1,23 @@
 {
-  "$id": "https://identity.foundation/dwn/json-schemas/protocol-definition.json",
-  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://identity.foundation/dwn/json-schemas/module-definition.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
   "type": "object",
   "additionalProperties": false,
   "required": [
-    "protocol",
+    "module",
     "published",
     "types",
     "structure"
   ],
   "properties": {
-    "protocol": {
+    "module": {
       "type": "string"
     },
     "published": {
       "type": "boolean"
     },
     "uses": {
+      "$comment": "Maps alias names to external module URIs for composition. Each alias can be used in $ref values and cross-module role/of references using 'alias:path' syntax.",
       "type": "object",
       "minProperties": 1,
       "patternProperties": {
@@ -53,7 +54,7 @@
               "const": "X25519"
             },
             "x": {
-              "$ref": "https://identity.foundation/dwn/json-schemas/defs.json#/definitions/base64url"
+              "$ref": "https://identity.foundation/dwn/json-schemas/defs.json#/$defs/base64url"
             }
           }
         }
@@ -61,8 +62,9 @@
     },
     "types": {
       "type": "object",
+      "additionalProperties": false,
       "patternProperties": {
-        ".*": {
+        "^[^$].*$": {
           "type": "object",
           "additionalProperties": false,
           "properties": {
@@ -85,9 +87,10 @@
     },
     "structure": {
       "type": "object",
+      "additionalProperties": false,
       "patternProperties": {
-        ".*": {
-          "$ref": "https://identity.foundation/dwn/json-schemas/protocol-rule-set.json"
+        "^[^$].*$": {
+          "$ref": "https://identity.foundation/dwn/json-schemas/module-rule-set.json"
         }
       }
     }

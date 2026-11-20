@@ -1,5 +1,5 @@
 {
-  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://identity.foundation/dwn/json-schemas/records-query.json",
   "type": "object",
   "additionalProperties": false,
@@ -8,7 +8,7 @@
   ],
   "properties": {
     "authorization": {
-      "$ref": "https://identity.foundation/dwn/json-schemas/general-jws.json"
+      "$ref": "https://identity.foundation/dwn/json-schemas/authorization-delegated-grant.json"
     },
     "descriptor": {
       "type": "object",
@@ -33,49 +33,24 @@
           "type": "string"
         },
         "messageTimestamp": {
-          "$ref": "https://identity.foundation/dwn/json-schemas/defs.json#/definitions/date-time"
+          "$ref": "https://identity.foundation/dwn/json-schemas/defs.json#/$defs/date-time"
         },
         "filter": {
+          "$ref": "https://identity.foundation/dwn/json-schemas/records-filter.json"
+        },
+        "permissionGrantId": {
+          "type": "string"
+        },
+        "pagination": {
           "type": "object",
-          "minProperties": 1,
           "additionalProperties": false,
           "properties": {
-            "protocol": {
-              "type": "string"
+            "limit": {
+              "type": "number",
+              "minimum": 1
             },
-            "attester": {
-              "$ref": "https://identity.foundation/dwn/json-schemas/defs.json#/definitions/did"
-            },
-            "recipient": {
-              "$ref": "https://identity.foundation/dwn/json-schemas/defs.json#/definitions/did"
-            },
-            "contextId": {
-              "type": "string"
-            },
-            "schema": {
-              "type": "string"
-            },
-            "recordId": {
-              "type": "string"
-            },
-            "parentId": {
-              "type": "string"
-            },
-            "dataFormat": {
-              "type": "string"
-            },
-            "dateCreated": {
-              "type": "object",
-              "minProperties": 1,
-              "additionalProperties": false,
-              "properties": {
-                "from": {
-                  "$ref": "https://identity.foundation/dwn/json-schemas/defs.json#/definitions/date-time"
-                },
-                "to": {
-                  "$ref": "https://identity.foundation/dwn/json-schemas/defs.json#/definitions/date-time"
-                }
-              }
+            "cursor": {
+              "$ref": "https://identity.foundation/dwn/json-schemas/pagination-cursor.json"
             }
           }
         },
@@ -84,7 +59,9 @@
             "createdAscending",
             "createdDescending",
             "publishedAscending",
-            "publishedDescending"
+            "publishedDescending",
+            "updatedAscending",
+            "updatedDescending"
           ],
           "type": "string"
         }

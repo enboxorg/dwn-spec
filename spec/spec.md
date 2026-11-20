@@ -31,8 +31,9 @@ Decentralized Web Node
 
 A Decentralized Web Node (DWN) is a personal data storage and message relay node
 that entities can use to store, discover, and exchange data related to a given
-Decentralized Identifier (DID). DWNs provide protocol-based access control,
-granular permissions, record-level encryption, and real-time event subscriptions.
+Decentralized Identifier (DID). DWNs provide module-based access control and
+composition, granular permissions, record-level encryption with sealed role
+audiences, and real-time event subscriptions.
 
 An entity may operate multiple DWN instances that synchronize to the same state
 through durable message-feed replication, enabling the owning entity to secure,
@@ -44,7 +45,8 @@ provider-specific infrastructure.
 Decentralized Web Node is a _DRAFT_ specification under development by
 [Enbox](https://enbox.org). This specification is derived from the original
 [DIF Decentralized Web Node specification](https://identity.foundation/decentralized-web-node/spec/)
-and has been substantially revised to reflect the current implementation.
+and has been substantially revised to reflect the current implementation in
+[enboxorg/enbox](https://github.com/enboxorg/enbox).
 
 The specification will be updated to incorporate feedback. We encourage reviewers 
 to submit [GitHub Issues](https://github.com/enboxorg/dwn-spec/issues) 
@@ -69,19 +71,24 @@ stored in a DWN are scoped to a tenant. The tenant has full authority over the
 data in their node.
 
 [[def:Author]]
-~ The DID that signed a message. The author is extracted from the `kid` header
-of the message's authorization JWS signature, or from the grantor of a delegated
-grant when delegation is used.
+~ The logical DID on whose behalf a message is authored. The author is extracted
+from the `kid` header of the message's authorization JWS signature, or from the
+grantor of `authorDelegatedGrant` when delegation is used.
+
+[[def:Requester]]
+~ The effective identity submitting a message: when a message is signed by an
+author delegate (`authorDelegatedGrant` is present), the requester is the
+delegate signer; otherwise the requester is the [[ref:Author]].
 
 [[def:Recipient]]
 ~ The target DID of a record, specified in the `recipient` field of a
 `RecordsWrite` descriptor. Used for authorization (recipients can read records
-addressed to them) and protocol-based access control.
+addressed to them), role assignment, and module-based access control.
 
 [[def:Record]]
 ~ A data object stored in a [[ref:Decentralized Web Node]]. A record has a
 lifecycle of initial write, zero or more updates, and optional deletion.
-Records may be associated with a protocol and organized hierarchically via
+All records belong to a [[ref:Module]] and may be organized hierarchically via
 parent-child relationships.
 
 [[def:Record ID]]
@@ -93,112 +100,142 @@ the same logical record.
 
 [[def:Entry ID]]
 ~ The CID of the DAG-CBOR encoded object `{ ...descriptor, author }` for a
-specific message. Used to identify individual message versions within a
-record's lifecycle. When the Entry ID equals the Record ID, the message is
-the initial write.
+specific `RecordsWrite` message. Used to identify individual message versions
+within a record's lifecycle. When the Entry ID equals the Record ID, the message
+is the initial write.
 
 [[def:Context ID]]
-~ A hierarchical path that links records in a parent-child chain within a protocol.
-Computed as `rootRecordId/childRecordId/grandchildRecordId/...`. Present on
-all records. Root records have a Context ID equal to their Record ID.
+~ A hierarchical path that links records in a parent-child chain within a module
+or across composed modules. Computed as
+`rootRecordId/childRecordId/grandchildRecordId/...`, up to a maximum depth of 10
+segments and 600 characters. Present on all records. Root records have a Context
+ID equal to their Record ID.
 
-[[def:Protocol]]
+[[def:Module, Modules]]
 ~ A declarative rule set that defines data types, hierarchical structure,
-access control rules, size constraints, encryption requirements, and tag
-schemas for records within a [[ref:Decentralized Web Node]]. Protocols enable
-interoperability between applications that share the same protocol URI.
+composition dependencies, access control rules, size constraints, visibility
+limits, encryption policy, and tag schemas for records within a
+[[ref:Decentralized Web Node]]. Modules enable interoperability between
+applications that share the same module URI. (Previously referred to as
+"Protocols" in earlier drafts.)
 
-[[def:Protocol Path]]
-~ A type path within a protocol's structure hierarchy (e.g., `thread/reply`).
-Computed by joining the type names from root to the current level with `/`
-separators. Used for authorization scoping, encryption key derivation, and
-permission grant targeting.
+[[def:Module Path]]
+~ A type path within a module's structure hierarchy (e.g., `thread/reply`), or a
+reserved encryption control path (`$encryption/audience`,
+`$encryption/delivery`). For application paths, computed by joining the type
+names from root to the current level with `/` separators. Used for authorization
+scoping, encryption key derivation, and permission grant targeting.
 
 [[def:Role]]
-~ A protocol-defined capability assigned to a DID via a role record (a record
-at a protocol path with `$role: true`). Roles grant the assigned DID specific
-actions (read, create, update, delete, etc.) within the protocol context.
+~ A module-defined capability assigned to a DID via a role record (a record
+at a module path with `$role: true`). Roles grant the assigned DID specific
+actions (create, read, update, delete, squash, etc.) within the role's context.
+
+[[def:Encryption Control]]
+~ Reserved source-module-native record paths (`$encryption/audience` and
+`$encryption/delivery`) stored under an application module's own URI to publish
+sealed role-audience public keys and deliver role-audience private keys to
+active role holders.
 
 [[def:Audience Key]]
-~ A shared encryption capability for a role audience. Writers encrypt record
-Content Encryption Keys to a selected audience epoch public key; role holders
-receive the corresponding private key through the encryption protocol.
+~ A shared encryption capability for a role audience, published via an
+`$encryption/audience` record (which includes a `sealedPrivateKey` wrapped to
+the role path's `$keyAgreement` key) and distributed to active role holders via
+`$encryption/delivery` records.
 
 [[def:Grant Key]]
-~ An encrypted delivery of a protocol/path private key to the recipient of a
-[[ref:Permission Grant]]. A grant key enables decryption only; authorization
-comes from the referenced permission grant.
+~ An encrypted delivery of a module or module-path private key to the recipient
+of a [[ref:Permission Grant]], stored under the built-in Encryption Module at
+`https://identity.foundation/dwn/modules/encryption` as either a DWN-encrypted
+`grantKey` record or a plaintext `wrappedGrantKey` envelope record. A grant key
+enables decryption (and, for write grants on role paths, audience sealing);
+authorization comes from the referenced permission grant.
 
 [[def:Permission Grant]]
-~ An authorization record that allows a grantee DID to perform specific
-operations on a DWN. Grants have a scope (interface, method, and optionally
-protocol/protocolPath), an expiration date, and optional conditions.
-Managed via the permissions protocol at `https://tbd.website/dwn/permissions`.
+~ An immutable authorization record that allows a grantee DID to perform
+specific operations on a DWN. Grants have a scope (interface, method, and
+optional module, `modulePath`, or `contextId` bounds), an expiration date,
+optional conditions, and optional connect session metadata. Managed via the
+built-in Permissions Module at `https://identity.foundation/dwn/permissions`.
 
 [[def:Permission Scope]]
-~ The interface, method, and protocol bounds of a [[ref:Permission Grant]].
-Three variants exist: `ProtocolPermissionScope` (for Protocols interface),
-`MessagesPermissionScope` (for Messages interface), and
-`RecordsPermissionScope` (for Records interface, requires a protocol).
+~ The interface, method, and module/subtree bounds of a [[ref:Permission Grant]].
+Six scope variants exist across three interfaces: `Modules` (`Configure` or
+`Query`), `Messages` (`Read`), and `Records` (`Read`, `Write`, or `Delete`,
+requiring a `module`).
 
 [[def:Delegated Grant]]
 ~ A [[ref:Permission Grant]] with `delegated: true` that allows the grantee to
 act on behalf of the grantor. When used, the message includes an
-`authorDelegatedGrant` property, and the author is extracted from the grantor
-of the delegated grant rather than the direct signer.
+`authorDelegatedGrant` (or `ownerDelegatedGrant` on `RecordsWrite`) property
+carrying the full data-encoded grant message, the signature payload binds its
+message CID via `delegatedGrantId`, and the logical [[ref:Author]] (or owner) is
+extracted from the grantor of the delegated grant rather than the direct signer.
 
 [[def:Attestation]]
 ~ An optional third-party JWS signature on a `RecordsWrite` message, separate
-from the authorization signature. Allows external parties to cryptographically
+from the authorization signature. Allows an external party to cryptographically
 attest to the content of a record without being the author.
 
 [[def:CID, Content Identifier]]
 ~ A self-describing content-addressed identifier as defined by the IPLD
 specification. DWN uses Version 1 CIDs with DAG-CBOR codec and SHA-256
-multihash for message descriptors, and DAG-PB (UnixFS) for data CIDs.
+multihash for message descriptors, messages, and encryption envelopes, and
+DAG-PB (UnixFS) for data CIDs.
 
 [[def:Initial Write]]
 ~ The first `RecordsWrite` message for a record, identified by its Entry ID
-equaling the Record ID. The initial write is always retained even after
-updates or deletion, as it contains the immutable properties and encryption
-context needed for verification.
+equaling the Record ID. The initial write is retained across updates and
+deletes (unless purged by a squash write or cascading prune) to preserve
+immutable properties and ancestry verification.
 
 [[def:EventLog]]
-~ A persistent, ordered event log that powers real-time subscriptions in a
-[[ref:Decentralized Web Node]]. When configured, it enables `RecordsSubscribe`
-and `MessagesSubscribe` operations. Events are persisted before delivery.
-For replay/resume, each event is assigned a [[ref:Progress Token]].
-When a subscription includes a progress token, stored events are replayed first,
-followed by an End-of-Stored-Events (EOSE) marker, then live events.
-Implementations that do not configure an EventLog return status `501` for
-subscribe requests.
+~ A persistent, ordered event log backed by the durable replication feed that
+powers real-time subscriptions in a [[ref:Decentralized Web Node]]. When
+configured, it enables `RecordsSubscribe` and `MessagesSubscribe` operations.
+Events are persisted in the Message Store before delivery. For replay/resume,
+each event is assigned a [[ref:Progress Token]]. When a subscription includes a
+progress token, stored events are replayed first, followed by an
+End-of-Stored-Events (EOSE) marker, then live events. Implementations that do
+not configure an EventLog return status `501` for subscribe requests.
 
-For scalability, implementations SHOULD persist EventLog data in durable storage
-and keep only connection-local flow-control state in process memory. Durable
-replay progress checkpoints are client/agent state, not server EventLog memory.
+For scalability, implementations ****SHOULD**** persist EventLog data in durable
+storage and keep only connection-local flow-control state in process memory.
+Durable replay progress checkpoints are client/agent state, not server EventLog
+memory.
 
 [[def:Stream ID]]
 ~ A stable identifier for the logical event stream domain used to issue
 [[ref:Progress Token]] values. A Stream ID identifies the stream continuity
-domain (for example, tenant-partition stream), is not tied to a single
-process instance, and MUST remain stable across restarts, horizontal scaling,
-and failover. It MUST NOT include process-specific identifiers. It SHOULD
-identify a stable tenant-partitioned logical stream domain.
+domain (for example, a tenant-partition stream), is not tied to a single
+process instance, and ****MUST**** remain stable across restarts, horizontal
+scaling, and failover. It ****MUST NOT**** include process-specific identifiers.
+It ****SHOULD**** identify a stable tenant-partitioned logical stream domain.
 
 [[def:Stream Epoch]]
 ~ A generation identifier for a [[ref:Stream ID]]. Epoch changes when replay
-continuity cannot be guaranteed (for example, destructive reset or non-compatible
-backend migration). Progress tokens from older epochs are invalid. Epoch values
-are compared by equality only and SHOULD be generated as UUID v4 values.
+continuity cannot be guaranteed (for example, destructive reset or
+non-compatible backend migration). Progress tokens from older epochs are
+invalid. Epoch values are compared by equality only and ****SHOULD**** be
+generated as UUID v4 values.
 
 [[def:Progress Token]]
-~ An opaque replay position object with the shape:
-`{ streamId, epoch, position, messageCid }`.
-`position` is monotonic within the `(streamId, epoch)` domain. Clients MUST
-persist and replay progress tokens exactly as provided, and MUST NOT synthesize
-or transform them. Position ordering comparisons MUST be numeric (BigInt-safe),
-not lexicographic. Progress tokens are source-local resume artifacts and MUST
-NOT be reused across different remote providers or different logical streams.
+~ A replay position object with the shape:
+`{ streamId, epoch, position, messageCid? }`.
+`position` is a monotonic decimal string within the `(streamId, epoch)` domain.
+`messageCid` is present when the token identifies a specific delivered feed row,
+and is omitted for high-water cursors that did not produce an in-scope entry and
+for position-zero empty-log anchor tokens (`position: "0"`). Clients
+****MUST**** persist and replay progress tokens exactly as provided, and
+****MUST NOT**** synthesize or transform them. Position ordering comparisons
+****MUST**** be numeric (BigInt-safe), not lexicographic. Progress tokens are
+source-local resume artifacts and ****MUST NOT**** be reused across different
+remote providers or different logical streams.
+
+[[def:Service Endpoint, Service Endpoints]]
+~ A network URL advertised in a DID Document's `DecentralizedWebNode` service
+entry identifying a [[ref:Decentralized Web Node]] that serves messages for that
+DID.
 
 ## Topology
 
@@ -210,29 +247,30 @@ Decentralized Web Nodes are comprised of the following architectural layers:
 
 | Layer | Description |
 |-------|-------------|
-| **Transport** | HTTP and WebSocket endpoints for message delivery |
+| **Transport** | HTTP (`application/vnd.enbox.dwn-rpc` binary framing) and WebSocket JSON-RPC endpoints (defined in the companion DWN Transport Protocol specification) |
 | **Identity** | DID resolution (`did:dht`, `did:jwk`, `did:key`, `did:web`) |
-| **Signing** | JOSE (JWS with Ed25519, secp256k1, secp256r1) |
-| **Encryption** | DWN encryption envelope (`A256CTR`, `X25519-HKDF-SHA256+A256KW`), HKDF key derivation |
-| **Interfaces** | Records (Write/Read/Query/Subscribe/Delete/Count), Protocols (Configure/Query), Messages (Read/Query/Subscribe) |
-| **Authorization** | Owner, delegate, permission grant, protocol rules (priority cascade) |
-| **Message Processing** | JSON Schema validation, parse, authenticate, authorize, handle |
-| **Storage** | MessageStore with durable replication feed, DataStore, EventLog, ResumableTaskStore |
+| **Signing** | JOSE (General JWS with `Ed25519` / `EdDSA`, `secp256k1` / `ES256K`, `P-256` / `ES256`) |
+| **Encryption** | DWN encryption envelope (`A256CTR`, `X25519-HKDF-SHA256+A256KW`), HKDF-SHA-256 `modulePath` key derivation, sealed source-module role audiences, and wrapped grant keys |
+| **Interfaces** | `Records` (`Write`/`Read`/`Query`/`Subscribe`/`Delete`/`Count`), `Modules` (`Configure`/`Query`), `Messages` (`Read`/`Query`/`Subscribe`) |
+| **Authorization** | Owner, delegate, permission grant, module rules, and encryption control rules |
+| **Message Processing** | JSON Schema (Draft 2020-12) validation, parse, referential integrity, authenticate, authorize, handle |
+| **Storage** | `MessageStore` with durable replication feed and XOR fingerprints, `DataStore`, `EventLog`, `ResumableTaskStore` |
 
 
-## Protocols
+## Modules
 
-[[ref:Protocols]] are declarative rule sets that describe how DWNs handle specific types and structures of data. Through [Protocol Definitions](#protocol-definitions) a DWN Owner defines the types, hierarchy, access control, size constraints, encryption requirements, and tag schemas.
+[[ref:Modules]] are declarative rule sets that describe how DWNs handle specific types and structures of data. Through [Module Definitions](#module-definitions), a DWN owner defines data types, hierarchy, cross-module composition dependencies, access control, size constraints, read-time visibility limits, encryption policy, and tag schemas.
 
 This promotes interoperability between users and apps, avoiding bespoke implementation details often needed within traditional application development.
 
 <tab-panels selected-index="0">
 <nav>
-  <button type="button">Simple Protocol</button>
-  <button type="button">Protocol With Roles</button>
-  <button type="button">Protocol With Tags</button>
-  <button type="button">Encryption-Required Protocol</button>
+  <button type="button">Simple Module</button>
+  <button type="button">Module With Roles</button>
+  <button type="button">Module With Tags</button>
+  <button type="button">Encryption-Required Module</button>
   <button type="button">Collaborative Document (Squash)</button>
+  <button type="button">Composed Extension Module</button>
 </nav>
 
 <section>
@@ -241,11 +279,11 @@ In this example, a DWN owner can write images and metadata to their own DWN:
 1. Images can be `image/png`, `image/jpeg` or `image/gif`, max `500MB`.
 2. Image Metadata must be a child of an Image, max `100KB`.
 
-::: example Simple Protocol - Image Storage
+::: example Simple Module - Image Storage
 
 ```json
 {
-  "protocol": "https://example.com/protocol/image-storage",
+  "module": "https://example.com/modules/image-storage",
   "published": true,
   "types": {
     "image": {
@@ -267,20 +305,21 @@ In this example, a DWN owner can write images and metadata to their own DWN:
   }
 }
 ```
+:::
 </section>
 
 <section>
 
-Extends the Image Storage protocol with roles for collaborative access:
-1. Viewers can `read` and `query` images and metadata.
-2. Writers can `create` images and `update`/`delete` their own.
+Extends the Image Storage module with roles for collaborative access:
+1. Viewers can `read` images and metadata (covering read, query, subscribe, and count).
+2. Writers can `create` images and `update`/`delete` their own images (note that `update`/`delete` rules must also grant `create`).
 3. The author of an image can manage its metadata.
 
-::: example Protocol With Roles - Image Sharing
+::: example Module With Roles - Image Sharing
 
 ```json
 {
-  "protocol": "https://example.com/protocol/image-sharing",
+  "module": "https://example.com/modules/image-sharing",
   "published": true,
   "types": {
     "image": {
@@ -305,8 +344,7 @@ Extends the Image Storage protocol with roles for collaborative access:
       "$size": { "max": 500000000 },
       "$actions": [
         { "role": "viewer", "can": ["read"] },
-        { "role": "writer", "can": ["create"] },
-        { "who": "author", "of": "image", "can": ["update", "delete"] }
+        { "role": "writer", "can": ["create", "update", "delete"] }
       ],
       "metadata": {
         "$size": { "max": 100000 },
@@ -319,17 +357,18 @@ Extends the Image Storage protocol with roles for collaborative access:
   }
 }
 ```
+:::
 </section>
 
 <section>
 
 Demonstrates `$tags` for enforcing structured metadata on records:
 
-::: example Protocol With Tags - Task Management
+::: example Module With Tags - Task Management
 
 ```json
 {
-  "protocol": "https://example.com/protocol/tasks",
+  "module": "https://example.com/modules/tasks",
   "published": true,
   "types": {
     "task": {
@@ -353,27 +392,27 @@ Demonstrates `$tags` for enforcing structured metadata on records:
         }
       },
       "$actions": [
-        { "who": "anyone", "can": ["create"] },
-        { "who": "author", "of": "task", "can": ["update", "delete"] }
+        { "who": "anyone", "can": ["create", "update", "delete"] }
       ]
     }
   }
 }
 ```
+:::
 </section>
 
 <section>
 
-Demonstrates `encryptionRequired` on a protocol type to enforce record-level encryption:
+Demonstrates `encryptionRequired` on a module type to enforce record-level encryption with `$keyAgreement` on the module root, encrypted paths, and roles granted `read`:
 
-::: example Encryption-Required Protocol - Secure Messaging
+::: example Encryption-Required Module - Secure Messaging
 
 ```json
 {
-  "protocol": "https://example.com/protocol/secure-chat",
+  "module": "https://example.com/modules/secure-chat",
   "published": true,
   "$keyAgreement": {
-    "publicKeyJwk": { "kty": "OKP", "crv": "X25519", "x": "<derived-protocol-public-key>" }
+    "publicKeyJwk": { "kty": "OKP", "crv": "X25519", "x": "hSDwCYkwp1R0i33ctD73Wg2_Og0mOBr066SpjqqbTmo" }
   },
   "types": {
     "thread": {
@@ -396,7 +435,7 @@ Demonstrates `encryptionRequired` on a protocol type to enforce record-level enc
       "participant": {
         "$role": true,
         "$keyAgreement": {
-          "publicKeyJwk": { "kty": "OKP", "crv": "X25519", "x": "<derived-role-path-public-key>" }
+          "publicKeyJwk": { "kty": "OKP", "crv": "X25519", "x": "3p7bfXt9wbTTW2HC7OQ1Nz-DQ8hbeGdNrfx-FG-IK08" }
         },
         "$actions": [
           { "who": "author", "of": "thread", "can": ["create", "delete"] }
@@ -404,7 +443,7 @@ Demonstrates `encryptionRequired` on a protocol type to enforce record-level enc
       },
       "message": {
         "$keyAgreement": {
-          "publicKeyJwk": { "kty": "OKP", "crv": "X25519", "x": "<derived-message-path-public-key>" }
+          "publicKeyJwk": { "kty": "OKP", "crv": "X25519", "x": "m3HsJL1iLplza9_c3fM4c3B8Q4u8m1p4yQ6wR9vL2nM" }
         },
         "$actions": [
           { "role": "thread/participant", "can": ["create", "read"] }
@@ -414,17 +453,18 @@ Demonstrates `encryptionRequired` on a protocol type to enforce record-level enc
   }
 }
 ```
+:::
 </section>
 
 <section>
 
-Demonstrates `$squash` and `$immutable` for a collaborative document editing protocol. Multiple collaborators write immutable patch records (using JSON Merge Patch or CRDT binary updates). A designated editor role can periodically squash all patches into a consolidated snapshot, reclaiming storage and providing a clean base state.
+Demonstrates `$squash`, `$immutable`, and `$recordLimit` for a collaborative document editing module. Multiple collaborators write immutable patch records. A designated editor role explicitly holds `squash` authority to compact older patches into a consolidated snapshot.
 
 ::: example Collaborative Document (Squash) - Multi-Party Editing
 
 ```json
 {
-  "protocol": "https://example.com/protocol/collab-doc",
+  "module": "https://example.com/modules/collab-doc",
   "published": true,
   "types": {
     "document": {
@@ -449,8 +489,7 @@ Demonstrates `$squash` and `$immutable` for a collaborative document editing pro
   "structure": {
     "document": {
       "$actions": [
-        { "who": "anyone", "can": ["create"] },
-        { "who": "author", "of": "document", "can": ["update", "delete"] }
+        { "who": "anyone", "can": ["create", "update", "delete"] }
       ],
       "collaborator": {
         "$role": true,
@@ -467,7 +506,7 @@ Demonstrates `$squash` and `$immutable` for a collaborative document editing pro
       "patch": {
         "$immutable": true,
         "$squash": true,
-        "$recordLimit": { "max": 1000, "strategy": "reject" },
+        "$recordLimit": { "max": 1000 },
         "$actions": [
           { "role": "document/collaborator", "can": ["create", "read"] },
           { "role": "document/editor", "can": ["create", "read", "squash"] }
@@ -477,14 +516,56 @@ Demonstrates `$squash` and `$immutable` for a collaborative document editing pro
   }
 }
 ```
+:::
 
-In this protocol:
-1. Anyone can create a document. The document author manages collaborator and editor roles.
-2. Collaborators write immutable patch records (JSON Merge Patch, Automerge, Loro, or plain JSON).
-3. Editors can squash — creating a snapshot record that atomically deletes all older patches.
-4. A `$recordLimit` of 1000 with `"reject"` strategy forces a squash before the patch count grows unbounded.
+In this module:
+1. Anyone can create a document and update or delete their own document. The document author manages collaborator and editor roles.
+2. Collaborators write immutable patch records.
+3. Editors explicitly hold the `squash` action and can create a snapshot record that atomically purges all older patches.
+4. `$recordLimit: { "max": 1000 }` caps the read-time visible window at 1000 patches per document, ordered deterministically by `(dateCreated ASC, recordId ASC)`.
 5. After a squash, queries return the snapshot plus any post-snapshot patches — everything needed to reconstruct current state.
 6. The DWN never interprets patch or snapshot content — merge logic is entirely application-level.
+
+</section>
+
+<section>
+
+Demonstrates module composition using `uses` and root-level `$ref` attachment to extend an existing notes module with encrypted discussion comments:
+
+::: example Composed Extension Module - Note Discussion
+
+```json
+{
+  "module": "https://example.com/modules/notes/discussion/v1",
+  "published": true,
+  "uses": {
+    "core": "https://example.com/modules/notes/core/v1"
+  },
+  "$keyAgreement": {
+    "publicKeyJwk": { "kty": "OKP", "crv": "X25519", "x": "hSDwCYkwp1R0i33ctD73Wg2_Og0mOBr066SpjqqbTmo" }
+  },
+  "types": {
+    "comment": {
+      "dataFormats": ["application/json"],
+      "encryptionRequired": true
+    }
+  },
+  "structure": {
+    "note": {
+      "$ref": "core:notebook/note",
+      "comment": {
+        "$keyAgreement": {
+          "publicKeyJwk": { "kty": "OKP", "crv": "X25519", "x": "3p7bfXt9wbTTW2HC7OQ1Nz-DQ8hbeGdNrfx-FG-IK08" }
+        },
+        "$actions": [
+          { "role": "core:notebook/editor", "can": ["create", "read", "update", "delete"] }
+        ]
+      }
+    }
+  }
+}
+```
+:::
 
 </section>
 </tab-panels>
@@ -500,97 +581,46 @@ The following DID Document Service Endpoint entry ****MUST**** be present in the
 
 ```json
 {
-  "id": "did:example:alice",
-  "service": [{
-    "id": "#dwn",
-    "type": "DecentralizedWebNode",
-    "serviceEndpoint": [
-      "https://dwn.example.com",
-      { "url": "https://relay.example.com", "dataRetention": "cache" }
-    ]
-  }]
+  "id": "did:example:alice#dwn",
+  "type": "DecentralizedWebNode",
+  "serviceEndpoint": [
+    "https://dwn.example.com",
+    "https://dwn-backup.example.com"
+  ]
 }
 ```
 
-- The service entry ****MUST**** have an `id` property with a fragment value of `#dwn`.
 - The service entry ****MUST**** have a `type` property set to `DecentralizedWebNode`.
-- The service entry ****MUST**** have a `serviceEndpoint` property set to one of the following:
-  - A `string` value — either a URL for the DWN, or a DID URI that resolves to a DID Document containing its own DWN service entry (see [DID-as-Service-Endpoint](#did-as-service-endpoint)).
-  - A map (JSON object) with a `url` property containing a URL, and an optional `dataRetention` property. See [Endpoint Entry Properties](#endpoint-entry-properties).
-  - An array of `string` values and/or maps as described above. Multiple endpoints indicate nodes that sync to the same state.
-- Encryption and signing keys are resolved from the DID document's verification methods, not from the service endpoint entry.
-
-
-
-#### Endpoint Entry Properties {#endpoint-entry-properties}
-
-When a `serviceEndpoint` entry is a map, the following properties are defined:
-
-| Property | Type | Required | Description |
-|----------|------|----------|-------------|
-| `url` | `string` | Yes | The network URL (or DID URI) of the DWN endpoint. |
-| `dataRetention` | `string` | No | `"cache"` when the node operates as a best-effort relay/cache. |
-
-When `dataRetention` is absent, or when the entry is a bare `string`, the endpoint is implicitly a full node — it retains all messages and their associated record data indefinitely (subject to normal protocol-level constraints such as `$recordLimit`).
-
-A `"cache"` endpoint is a best-effort relay. It ****SHOULD**** accept incoming messages, ****SHOULD**** attempt to forward them to the tenant's full endpoints, and ****MAY**** manage its record data retention at its own discretion. A `"cache"` endpoint makes no guarantee of data durability.
-
-A bare string `"https://dwn.example.com"` is equivalent to `{ "url": "https://dwn.example.com" }` — existing DID documents with string-only endpoints remain valid with unchanged semantics.
+- When publishing a service entry, implementations ****SHOULD**** set `id` to `<did>#dwn`. When resolving, implementations ****MUST**** accept `id` values of `<did>#dwn`, `#dwn`, or `dwn`.
+- The service entry ****MUST**** have a `serviceEndpoint` property set to a single URL `string` or a non-empty array of URL `string` values. Multiple endpoints indicate nodes that synchronize to the same state.
+- Each endpoint URL ****MUST**** use the `http:` or `https:` scheme and ****MUST NOT**** contain query parameters (`?`) or a fragment (`#`). Trailing `/` characters are stripped during normalization, and duplicate normalized URLs are deduplicated.
+- Encryption and signing keys are resolved from the DID document's verification methods and installed `ModulesConfigure` `$keyAgreement` declarations, not from the service endpoint entry.
 
 ::: note
-This specification does not prescribe a transport protocol. The `serviceEndpoint` URLs identify the network location of a DWN; the transport layer (HTTP, WebSocket, or other) is defined by a separate transport specification. Production deployments ****SHOULD**** use encrypted transport (e.g., HTTPS, WSS).
+Some server-side forwarding components (`DeliveryService`) also tolerate endpoint map entries of the form `{ "url": "<endpoint-url>", "dataRetention"?: "full" | "cache" }` in `serviceEndpoint` arrays to prioritize non-cache endpoints during forwarding. However, canonical client DID endpoint resolution (`@enbox/dids`) requires string URLs and rejects non-string endpoint entries as `service-malformed`. Recursive DID-as-service-endpoint resolution is not implemented in this version.
 :::
 
-### DID-as-Service-Endpoint {#did-as-service-endpoint}
-
-A `serviceEndpoint` value ****MAY**** be a DID URI instead of a URL. This enables scenarios where multiple DIDs share a common DWN infrastructure without duplicating endpoint configuration — for example, an organization DID whose members' DID documents each point to the organization's DID for DWN resolution.
-
-When a client encounters a DID URI as a `serviceEndpoint` value, it ****MUST**** resolve that DID, locate its `#dwn` service entry, and use the resolved endpoint URLs. This process ****MAY**** recurse if the resolved DID's service endpoint is itself a DID URI.
-
-To prevent infinite loops or excessive resolution chains, implementations ****MUST**** enforce a maximum resolution depth of **3**. If the depth limit is exceeded without finding a concrete URL, the endpoint ****MUST**** be treated as unresolvable and skipped.
-
-```
-DID A  →  serviceEndpoint: "did:dht:orgB"    (depth 1)
-DID B  →  serviceEndpoint: "https://dwn.org"  (depth 2, resolved)
-```
+::: note
+This specification does not prescribe a transport protocol. The `serviceEndpoint` URLs identify the network location of a DWN; the transport layer (HTTP, WebSocket, or local loopback) is defined by the companion DWN Transport Protocol specification. Production deployments ****SHOULD**** use encrypted transport (`https:` / `wss:`).
+:::
 
 ### Multiple Endpoints
 
-When a DID document contains multiple [[ref:Service Endpoint]] URLs (after resolving any DID URIs), a client ****SHOULD**** implement failover by attempting alternative endpoints when a request fails.
-
-Endpoints with no `dataRetention` property (including bare string entries) are full nodes and ****SHOULD**** be treated as equivalent replicas. The client ****MAY**** select any full endpoint for a given request.
-
-Endpoints with `"dataRetention": "cache"` are best-effort relays. A client ****MAY**** send write operations to any endpoint (including cache endpoints). For read operations, clients ****SHOULD**** prefer full endpoints when available, as cache endpoints may not retain all record data.
+When a DID document contains multiple [[ref:Service Endpoint]] URLs, clients ****SHOULD**** implement failover by attempting alternative endpoints when a request fails. Sync agents maintain independent replication links per `(tenant DID, remote endpoint, projection ID, authorization epoch)`.
 
 #### Forwarding to Peer Endpoints {#forwarding-to-peer-endpoints}
 
-When a DWN server successfully processes a `RecordsWrite` or `RecordsDelete` message for a [[ref:Tenant]], it ****MAY**** forward that message to the tenant's other DWN service endpoints as discovered from the tenant's DID document. This enables provider-level replication without requiring the tenant's agent to mediate synchronization between endpoints.
+When a DWN server successfully processes (`202 Accepted`) a `RecordsWrite` or `RecordsDelete` message for a [[ref:Tenant]], it ****MAY**** (when forwarding is enabled) forward that message to the tenant's other DWN service endpoints discovered from the tenant's DID document. This enables provider-level replication without requiring the tenant's agent to mediate synchronization between endpoints.
 
 When forwarding:
-- The server ****MUST**** send the original signed message (including the author's signature) unmodified. The receiving endpoint validates the message using the original author's authorization — the forwarding server does not re-sign the message.
-- The server ****SHOULD**** resolve the tenant's DWN service endpoints by performing DID resolution and cache the result with an appropriate TTL.
+- The server ****MUST**** send the original signed message (including the author's signature) unmodified via `dwn.processMessage`. For data-bearing `RecordsWrite` messages (`dataSize > 0`), the server reads and attaches the stored record data stream. The receiving endpoint validates the message using the original author's authorization — the forwarding server does not re-sign the message.
+- The server ****SHOULD**** resolve the tenant's DWN service endpoints via DID resolution and cache the result with a configurable TTL (default 300 seconds), excluding its own base URL.
 - The server ****SHOULD**** treat a `409` (conflict) response from a peer endpoint as success (the peer already has the message).
-- The server ****SHOULD**** implement retry with exponential backoff for transient failures.
-- Because the forwarded message is indistinguishable from a direct client submission (it carries the original author's signature with no transport-level provenance), a receiving endpoint that also supports forwarding may attempt to forward the same message back to the original sender. This is harmless — the `409` (conflict) response terminates the cycle in a single round trip. Implementations ****SHOULD**** track recently forwarded `messageCid` values (e.g., via a short-lived cache) to avoid unnecessary outbound requests, but ****MUST NOT**** rely on this as a correctness mechanism.
+- The server ****SHOULD**** implement bounded retry with backoff for transient failures.
+- Implementations ****SHOULD**** track recently forwarded messages (e.g., via a short-lived deduplication cache) to avoid unnecessary outbound requests, but ****MUST NOT**** rely on this as a correctness mechanism.
 
 ::: note
-Forwarding is a provider-level optimization. It complements but does not replace durable feed synchronization — `MessagesQuery`, `MessagesRead`, `MessagesSubscribe`, and replicated message application remain the authoritative mechanism for achieving convergence between a tenant's DWN endpoints.
-:::
-
-#### Read Proxying {#read-proxying}
-
-A DWN that holds a message envelope but does not have the corresponding record data locally available ****MAY**** transparently proxy the read request to a peer endpoint.
-
-When a DWN receives a `RecordsRead` for a record whose message exists locally but whose data is not available:
-
-1. The node ****SHOULD**** identify at least one peer endpoint for the tenant from the DID document's `#dwn` service entry, preferring full endpoints (those without `"dataRetention": "cache"`).
-2. The node ****SHOULD**** issue a `RecordsRead` to the peer endpoint, forwarding the original authorization or using its own delegated authorization.
-3. If the peer returns the data, the node ****SHOULD**** return it to the original requester as if it were a local read.
-4. The node ****MAY**** cache the returned data locally for future requests.
-5. If no peer endpoint is reachable or no peer holds the data, the node ****SHOULD**** return a `410` status with the `recordsWrite` message in the response entry, as defined in the `RecordsRead` response section.
-
-::: note
-Read proxying is transparent to the requesting party. The requester sees a normal `RecordsRead` response regardless of whether the data was served from local storage, fetched from IPFS, or proxied from a peer DWN endpoint. The proxying behavior is an implementation detail of the responding node.
+Forwarding is a provider-level optimization. It complements but does not replace durable feed synchronization — `MessagesQuery`, `MessagesRead`, `MessagesSubscribe`, and replicated message application remain the authoritative mechanism for achieving convergence between a tenant's DWN endpoints. Transparent server-side read proxying to peer endpoints is not implemented in this version; when local data for a stored `RecordsWrite` is unavailable, `RecordsRead` returns status `410` with the `recordsWrite` envelope so the client can retry another endpoint.
 :::
 
 ### Identities Without Service Endpoints {#identities-without-service-endpoints}
@@ -601,12 +631,12 @@ Not all DIDs require a DWN service endpoint. DID methods that produce self-conta
 - **Local-only identities**: A DID used only with a local DWN instance (not replicated to any remote node) does not require a publicly discoverable service endpoint. The application provides the DWN connection directly rather than resolving it from the DID document.
 - **Signing-only identities**: A DID used only for attestation or signature verification does not interact with a DWN at all.
 
-When a client attempts to resolve DWN endpoints for a DID that has no `#dwn` service entry, it ****MUST NOT**** treat this as an error. The client ****SHOULD**** return an empty set of endpoints, allowing the caller to decide whether the absence is expected (e.g., delegate identity) or an error (e.g., attempting to send a message to a remote DWN).
+When canonical endpoint resolution inspects a DID document that has no `DecentralizedWebNode` service entry, it reports a structured `service-missing` status rather than treating the DID itself as invalid, allowing the caller to decide whether the absence is expected (e.g., delegate identity) or an error (e.g., attempting to send a message to a remote DWN).
 
 
 ## Messages
 
-All [[ref:Decentralized Web Node]] operations are performed by processing individual messages. Each message is a JSON object containing a descriptor, optional authorization, and optional data. Messages are processed one at a time via `processMessage(tenant, message, options?)`.
+All [[ref:Decentralized Web Node]] operations are performed by processing individual messages. Each message is a JSON object containing a descriptor, optional authorization, and optional data. Messages are processed one at a time via `processMessage(tenant, message, options?)`, or admitted via `applyReplicatedMessage(tenant, message, options?)` during sync.
 
 All CIDs referenced in this specification are [Version 1 CIDs](https://docs.ipfs.io/concepts/content-addressing/#identifier-formats) using the [DAG-CBOR](https://github.com/ipld/specs/blob/master/block-layer/codecs/dag-cbor.md) codec and SHA-256 multihash, unless otherwise specified.
 
@@ -625,28 +655,36 @@ All CIDs referenced in this specification are [Version 1 CIDs](https://docs.ipfs
 ```
 
 - Message objects ****MUST**** contain a `descriptor` property, and its value ****MUST**** be a JSON object composed as follows:
-  - The object ****MUST**** contain an `interface` property, and its value ****MUST**** be one of: `Records`, `Protocols`, or `Messages`.
+  - The object ****MUST**** contain an `interface` property, and its value ****MUST**** be one of: `Records`, `Modules`, or `Messages`.
   - The object ****MUST**** contain a `method` property, and its value ****MUST**** be one of: `Configure`, `Count`, `Delete`, `Query`, `Read`, `Subscribe`, or `Write`.
-  - The object ****MUST**** contain a `messageTimestamp` property, and its value ****MUST**** be an [[spec:rfc3339]] ISO 8601 timestamp representing when the message was created.
+  - The object ****MUST**** contain a `messageTimestamp` property, and its value ****MUST**** be a UTC ISO 8601 timestamp with exact 6-digit microsecond precision (`YYYY-MM-DDTHH:MM:SS.ffffffZ`, conformant to [[spec:RFC3339]] in UTC `Z` form; leap second `23:59:60` is permitted). Timestamps with non-UTC offsets or other fractional-second lengths ****MUST**** be rejected.
+  - Module URIs (`module`) and schema URIs (`schema`) ****MUST**** be normalized URLs (query strings, fragments, and all trailing `/` characters stripped; scheme `http://` prepended if omitted during construction). Unnormalized `module` or `schema` URIs in incoming messages ****MUST**** be rejected with status `400`.
   - Individual interface methods define additional properties in the [Interfaces](#interfaces) section.
 
-- Message objects ****MAY**** contain an `authorization` property. If present, its value ****MUST**** be an [Authorization Model](#message-authorization) object. Messages that require authorization (writes, deletes, configures, etc.) ****MUST**** include this property. Some read and query operations on published records may omit it.
+- Message objects ****MAY**** contain an `authorization` property. If present, its value ****MUST**** be an [Authorization Model](#message-authorization) object. Messages that require authorization (writes, deletes, configures, etc.) ****MUST**** include this property. Some read, query, count, and subscribe operations on published records or published modules may omit it.
 
-- Message objects ****MAY**** contain an `encodedData` property in **responses** (e.g., `RecordsQuery`, `RecordsSubscribe`). If present, its value ****MUST**** be a `base64url` encoded string of the record's data. This property is a read-side optimization: when the data payload is **30,000 bytes or fewer**, the server ****MAY**** include the data inline via `encodedData` in query and subscribe results rather than requiring a separate `RecordsRead`. The `encodedData` property is ****NOT**** a valid field in write requests — when writing records, data ****MUST**** always be provided via the data stream (HTTP body) regardless of size.
+- Message objects ****MAY**** contain an `encodedData` property in **responses** (e.g., `RecordsQuery`, `RecordsSubscribe`, `MessagesQuery`, `MessagesSubscribe`, or embedded `authorDelegatedGrant`/`ownerDelegatedGrant` messages). If present, its value ****MUST**** be a `base64url` encoded string of the record's data. This property is a read-side and embedded-grant optimization: when the data payload is **30,000 bytes or fewer** (`maxDataSizeAllowedToBeEncoded = 30_000`), the DWN ****MAY**** store and return the data inline via `encodedData` rather than requiring a separate `RecordsRead`. The `encodedData` property is ****NOT**** a valid field in wire `RecordsWrite` requests (`records-write.json` enforces `unevaluatedProperties: false`) — when writing records, data ****MUST**** be provided via the data stream (or `params.encodedData` on replicated apply over WebSocket).
+
+- **Message CID computation**: The `messageCid` of any DWN message is the DAG-CBOR SHA-256 Version 1 CID of a shallow copy of the message with the `encodedData` property unconditionally deleted (including when `encodedData` is the empty string `""` for a 0-byte payload).
+
+- **Implementation Constants**:
+  - `maxRecordNestingDepth = 10` — maximum physical record nesting depth and `contextId` segment count.
+  - `maxDataSizeAllowedToBeEncoded = 30_000` — maximum record byte size eligible for inline `encodedData` and encryption-control payloads.
+  - `maxRecordLimit = 1000` — maximum allowed value of `$recordLimit.max`.
 
 ::: note
-The data CID (`dataCid`) in the descriptor is computed using DAG-PB (UnixFS) encoding.
+The data CID (`dataCid`) in the descriptor is computed using DAG-PB (UnixFS) Version 1 encoding.
 :::
 
 ::: note
-Since record data is content-addressed using IPFS-compatible CIDs (DAG-PB/UnixFS), nodes ****MAY**** resolve record data from any source that can provide content matching the `dataCid`, including IPFS, BitTorrent, or other content-addressed networks. The authenticity of the data is verified by recomputing the CID from the received content and comparing it to the `dataCid` in the signed message descriptor.
+Since record data is content-addressed using IPFS-compatible CIDs (DAG-PB/UnixFS), nodes ****MAY**** resolve record data from any source that can provide content matching the `dataCid`. The authenticity of the data is verified by recomputing the CID from the received content and comparing it to the `dataCid` in the signed message descriptor.
 :::
 
 ### Record ID Generation {#recordid-generation}
 
 The [[ref:Record ID]] for a logical record is deterministically generated from the initial `RecordsWrite` message as follows:
 
-1. Construct a JSON object containing all properties of the initial write's `descriptor` plus an `author` property set to the DID of the message author.
+1. Construct a JSON object containing all properties of the initial write's `descriptor` plus an `author` property set to the logical DID of the message [[ref:Author]].
 2. [DAG-CBOR](https://github.com/ipld/specs/blob/master/block-layer/codecs/dag-cbor.md) encode the composed object.
 3. Generate a [Version 1 CID](https://docs.ipfs.io/concepts/content-addressing/#identifier-formats) from the DAG-CBOR encoded object using SHA-256.
 4. The stringified CID is the Record ID.
@@ -657,27 +695,27 @@ A message is the [[ref:Initial Write]] for a record when its [[ref:Entry ID]] eq
 
 The following table lists all supported interface-method combinations:
 
-| Interface   | Method      | Description |
-|-------------|-------------|-------------|
-| `Records`   | `Write`     | Create or update a record |
-| `Records`   | `Read`      | Read a single record by filter |
-| `Records`   | `Query`     | Query for records matching filters |
-| `Records`   | `Subscribe` | Subscribe to real-time record events |
-| `Records`   | `Delete`    | Delete a record (tombstone) |
-| `Records`   | `Count`     | Count records matching filters |
-| `Protocols` | `Configure` | Install or update a protocol definition |
-| `Protocols` | `Query`     | Query installed protocols |
-| `Messages`  | `Read`      | Read any message by its CID |
-| `Messages`  | `Query`     | Page through the durable message feed |
-| `Messages`  | `Subscribe` | Subscribe to all message events |
+| Interface  | Method      | Description |
+|------------|-------------|-------------|
+| `Records`  | `Write`     | Create or update a record |
+| `Records`  | `Read`      | Read a single record by filter (or top-1 by `dateSort`) |
+| `Records`  | `Query`     | Query for records matching filters |
+| `Records`  | `Subscribe` | Subscribe to real-time record events |
+| `Records`  | `Delete`    | Delete a record (tombstone, with optional cascading prune) |
+| `Records`  | `Count`     | Count records matching filters |
+| `Modules`  | `Configure` | Install or update a module definition |
+| `Modules`  | `Query`     | Query installed modules |
+| `Messages` | `Read`      | Read any message by its CID |
+| `Messages` | `Query`     | Page through the durable message feed |
+| `Messages` | `Subscribe` | Subscribe to message-feed events |
 
 ### Message Authorization
 
-Messages that require authorization ****MUST**** include an `authorization` property. The authorization model supports multiple layers of signing to handle owner signatures, delegated grants, and standard author signatures.
+Messages that require authorization ****MUST**** include an `authorization` property. The authorization model supports multiple layers of signing to handle author signatures, owner retention signatures, and delegated grants.
 
 #### Authorization Model
 
-The `authorization` property, when present, ****MUST**** be an object composed as follows:
+The `authorization` property, when present, ****MUST**** conform to the interface method's authorization schema (`authorization.json`, `authorization-delegated-grant.json`, or `authorization-owner.json` for `RecordsWrite`):
 
 ```json
 {
@@ -696,65 +734,72 @@ The `authorization` property, when present, ****MUST**** be an object composed a
 }
 ```
 
-- The object ****MUST**** contain a `signature` property, and its value ****MUST**** be a [[spec:rfc7515]] General JSON Web Signature (JWS). This is the [[ref:Author]]'s signature.
-- The object ****MAY**** contain an `ownerSignature` property. If present, its value ****MUST**** be a General JWS signed by the DWN [[ref:Tenant]]. This is used when the owner co-signs a record for retention in their DWN (e.g., storing a record authored by another DID).
-- The object ****MAY**** contain an `authorDelegatedGrant` property. If present, its value ****MUST**** be a complete `RecordsWrite` message representing the [[ref:Delegated Grant]] being invoked. When present, the [[ref:Author]] is extracted from the grantor of the delegated grant, not from the direct signer.
-- The object ****MAY**** contain an `ownerDelegatedGrant` property. If present, its value ****MUST**** be a complete `RecordsWrite` message representing a delegated grant for owner-level operations.
+- `signature` — A [[spec:RFC7515]] General JSON Web Signature (JWS). This is the direct signer's signature.
+- `authorDelegatedGrant` — ****MAY**** be present on `Records*`, `ModulesConfigure`, `MessagesQuery`, and `MessagesSubscribe` messages (`authorization-delegated-grant.json` / `authorization-owner.json`). If present, its value ****MUST**** be a complete data-encoded `RecordsWrite` message (`records-write-data-encoded.json`) representing the [[ref:Delegated Grant]] (`delegated: true`) whose `recipient` equals the direct signer. When present, the logical [[ref:Author]] is extracted from the grantor (`signer`) of `authorDelegatedGrant`, while the [[ref:Requester]] is the direct signer (delegate).
+- `ownerSignature` — ****MAY**** be present on `RecordsWrite` messages only (`authorization-owner.json`; requires `signature` to also be present). If present, its value ****MUST**** be a General JWS signed by the DWN [[ref:Tenant]] (or an owner delegate) proving owner retention/consent for a record authored by another DID.
+- `ownerDelegatedGrant` — ****MAY**** be present on `RecordsWrite` messages only (`authorization-owner.json`). If present, its value ****MUST**** be a complete data-encoded `RecordsWrite` message representing a [[ref:Delegated Grant]] whose `recipient` equals the signer of `ownerSignature`; the logical owner is extracted from the grantor of `ownerDelegatedGrant`.
 
 #### JWS Signature Structure
 
-Each JWS (General JSON Web Signature) in the authorization model ****MUST**** conform to [[spec:rfc7515]] and be composed as follows:
+Each JWS (General JSON Web Signature) in the authorization model ****MUST**** conform to [[spec:RFC7515]] and be composed as follows:
 
-- The JWS ****MUST**** include a `protected` header containing:
-  - An `alg` property with the signing algorithm (e.g., `EdDSA`, `ES256K`, `ES256`).
-  - A `kid` property with a [DID URL](https://w3c.github.io/did-core/#example-a-unique-verification-method-in-a-did-document) identifying the verification key.
-- The JWS ****MUST**** include a `payload` property with a base64url-encoded JSON object (the Signature Payload).
+- The JWS `signatures` array ****MUST**** contain **exactly one** signature entry (`signatures.length === 1`). Multiple signatures in a single authorization JWS are rejected.
+- The entry's `protected` header ****MUST**** be a base64url-encoded JSON object containing:
+  - `alg` — the signing algorithm (`EdDSA` for `Ed25519`, `ES256K` for `secp256k1`, or `ES256` for `P-256`).
+  - `kid` — a [DID URL](https://w3c.github.io/did-core/#example-a-unique-verification-method-in-a-did-document) identifying a verification method in the signer's DID document whose `type` is `"JsonWebKey"` or `"JsonWebKey2020"` (`jwk-verification-method.json`).
+- The JWS `payload` ****MUST**** be a base64url-encoded plain JSON object (the Signature Payload).
 
 #### Signature Payload
 
-The signature payload is a JSON object that binds the authorization to the message descriptor and optionally references grants, delegation, and roles:
+The signature payload binds the authorization signature to the message descriptor and optionally references grants, delegation, and roles. Two schemas are defined: `generic-signature-payload.json` (used for all non-`RecordsWrite` signatures and for `RecordsWrite.authorization.ownerSignature`) and `records-write-signature-payload.json` (used for `RecordsWrite.authorization.signature`).
 
-- The object ****MUST**** contain a `descriptorCid` property — the stringified CID of the DAG-CBOR encoded `descriptor` object.
-- The object ****MAY**** contain a `permissionGrantId` property — the [[ref:Permission Grant]] `recordId` being invoked by a direct Records or Protocols operation.
-- The object ****MAY**** contain a `permissionGrantIds` property — a non-empty array of [[ref:Permission Grant]] `recordId` values being invoked by a Messages operation.
-- The object ****MAY**** contain a `delegatedGrantId` property — the `recordId` of the [[ref:Delegated Grant]] being used.
-- The object ****MAY**** contain a `protocolRole` property — the [[ref:Protocol Path]] of the [[ref:Role]] being invoked for protocol-based authorization.
+**Generic Signature Payload properties:**
 
-The author signature payload ****MUST NOT**** contain both `permissionGrantId` and `permissionGrantIds`. Records and Protocols operations that invoke a direct grant ****MUST**** use `permissionGrantId`. Messages operations that invoke permission grants ****MUST**** use `permissionGrantIds`, including the single-grant case. `permissionGrantIds` values ****MUST**** be unique and sorted in ascending lexicographic order.
+- `descriptorCid` — ****MUST**** be present. The stringified CID of the DAG-CBOR encoded `descriptor` object.
+- `permissionGrantId` — ****MAY**** be present. The [[ref:Permission Grant]] `recordId` being invoked by a direct `Records` or `Modules` operation.
+- `permissionGrantIds` — ****MAY**** be present (on `generic-signature-payload.json` for `Messages` operations). A non-empty array of unique [[ref:Permission Grant]] `recordId` values sorted in ascending lexicographic order.
+- `delegatedGrantId` — ****MAY**** be present. The **message CID** (`Message.getCid(delegatedGrant)`) of the embedded `authorDelegatedGrant` or `ownerDelegatedGrant`. `delegatedGrantId` and the corresponding embedded delegated grant ****MUST**** be mutually present or mutually absent. (Implementation note: `ModulesConfigure.create` populates `delegatedGrantId`, whereas `ModulesConfigure.parse` does not currently invoke `validateDelegatedGrantReferentialIntegrity`, unlike `Records*`, `MessagesQuery`, and `MessagesSubscribe`.)
+- `moduleRole` — ****MAY**** be present. The [[ref:Module Path]] (or `alias:path` for a composed module role) of the [[ref:Role]] being invoked for module-based authorization.
 
-The descriptor and author signature payload grant invocation fields ****MUST**** match exactly. An owner signature on a `RecordsWrite` only proves owner retention/consent and does not repeat the author's grant invocation fields.
+The author signature payload ****MUST NOT**** contain both `permissionGrantId` and `permissionGrantIds`. `Records` and `Modules` operations that invoke a direct grant ****MUST**** use `permissionGrantId`. `Messages` operations that invoke permission grants ****MUST**** use `permissionGrantIds`, including the single-grant case. `permissionGrantIds` values ****MUST**** be unique and sorted in ascending lexicographic order.
 
-For `RecordsWrite` messages, the signature payload ****MUST**** additionally contain:
-- A `recordId` property — the [[ref:Record ID]] of the record.
-- A `contextId` property — the [[ref:Context ID]] of the record.
-- An `attestationCid` property (if the message includes an attestation).
-- An `encryptionCid` property (if the message includes encryption).
+The descriptor and author signature payload grant invocation fields ****MUST**** match identically.
 
-For encrypted `RecordsWrite` messages, the `encryptionCid` ****MUST**** be the stringified CID of the DAG-CBOR encoded top-level `encryption` property. The author signature and, if present, the `ownerSignature` ****MUST**** carry the matching `encryptionCid`. Implementations ****MUST**** reject an encrypted `RecordsWrite` if a required `encryptionCid` is absent or does not match the message's `encryption` property.
+**`RecordsWrite` Author Signature Payload (`records-write-signature-payload.json`):**
 
-#### Authorization Priority Cascade
+In addition to `descriptorCid`, `permissionGrantId`, `delegatedGrantId`, and `moduleRole`, the author signature payload on a `RecordsWrite` ****MUST**** contain:
+- `recordId` — the [[ref:Record ID]] of the record.
+- `contextId` — the [[ref:Context ID]] of the record (maximum 600 characters).
+- `attestationCid` — ****MAY**** be present; when present, ****MUST**** equal the DAG-CBOR CID of the message's `attestation` property.
+- `encryptionCid` — ****MUST**** be present if and only if the message includes a top-level `encryption` property, and ****MUST**** equal the DAG-CBOR CID of `message.encryption`.
 
-When processing a message, the implementation ****MUST**** evaluate authorization in the following priority order. The first matching condition grants authorization:
+By contrast, `ownerSignature` on a `RecordsWrite` uses `generic-signature-payload.json`: it carries `descriptorCid` and optional `delegatedGrantId` only (it does not repeat `recordId`, `contextId`, `attestationCid`, `encryptionCid`, `permissionGrantId`, or `moduleRole`).
 
-1. **Owner Signature** — If the message includes an `ownerSignature` and the signer matches the [[ref:Tenant]], the message is authorized.
-2. **Owner Delegate** — If the message includes an `ownerDelegatedGrant`, validate the delegated grant and authorize if valid.
-3. **Author is Tenant** — If the [[ref:Author]] of the message matches the [[ref:Tenant]] DID, the message is authorized.
-4. **Permission Grant** — If the message invokes one or more permission grants, validate the referenced [[ref:Permission Grant]] records (check grantor/grantee, active date range, revocation status, scope match). A plural grant invocation is all-or-nothing: every referenced grant must be valid.
-5. **Protocol Authorization** — Check the record's protocol `$actions` rules for matching `who`/`role` authorization.
-6. **Deny** — If none of the above conditions are met, the message ****MUST**** be rejected with status `401`.
+#### Authorization Evaluation
+
+Message authorization follows a layered model rather than a single flat bypass:
+
+1. **Authentication**: Verify all present JWS signatures (`authorization.signature`, `ownerSignature`, embedded `authorDelegatedGrant` and `ownerDelegatedGrant` signatures, and `attestation`).
+2. **Delegation verification (when present)**: Embedded `authorDelegatedGrant` and `ownerDelegatedGrant` messages do **not** bypass target authorization by themselves. Instead, the DWN validates each embedded grant (signature, `delegated: true`, grantor/grantee binding, active window, revocation status, scope, and conditions) to establish that the direct signer is authorized to act as the logical [[ref:Author]] or owner.
+3. **Encryption Control gate (when applicable)**: Writes and reads targeting reserved encryption control paths (`$encryption/audience`, `$encryption/delivery`) are evaluated by the [Encryption Control](#encryption-control) authorization rules rather than ordinary module `$actions`.
+4. **Target authorization**: Evaluated on the authenticated logical identity:
+   - **Owner retention (`RecordsWrite` only)**: If `ownerSignature` is present, its logical owner ****MUST**** match the [[ref:Tenant]]; if so, the write is authorized (after any `authorDelegatedGrant` / `ownerDelegatedGrant` checks pass).
+   - **Author is Tenant**: If the logical [[ref:Author]] matches the [[ref:Tenant]] DID, the operation is authorized (except when `RecordsRead` sets `includeReplicationSupport: true`, which still requires role resolution).
+   - **Permission Grant**: If `permissionGrantId` or `permissionGrantIds` is present, validate every referenced [[ref:Permission Grant]] against the tenant (grantor), author (grantee), message timestamp, revocation status, scope, and conditions. Plural `permissionGrantIds` sets are all-or-nothing.
+   - **Module / Role Authorization**: Evaluate the governing module definition's `$actions` rules for matching `who`/`role` authorization (and, for `RecordsRead` / `RecordsQuery` / `RecordsCount` / `RecordsSubscribe`, published/author/recipient visibility rules as defined in each interface method).
+   - **Deny**: If no condition grants authorization, reject with status `401`.
 
 ::: note
-Some operations allow anonymous access without authorization. `RecordsRead` and `RecordsQuery` for published records, and `ProtocolsQuery` for published protocols, do not require an `authorization` property.
+Anonymous access without `authorization` is permitted for `RecordsRead`, `RecordsQuery`, `RecordsCount`, and `RecordsSubscribe` targeting published records, and for `ModulesQuery` targeting published modules (`published: true`).
 :::
 
 #### Attestation
 
-Attestation is an optional feature available only on `RecordsWrite` messages that provides third-party signatures on the content, separate from the author's authorization signature.
+Attestation is an optional feature available only on `RecordsWrite` messages that provides a third-party signature endorsing the record descriptor, separate from the author's authorization signature.
 
-- If present, the `attestation` property ****MUST**** be a [[spec:rfc7515]] General JWS.
-- The attestation payload is the `descriptorCid` of the message.
-- Attestation does not grant authorization — it is a content endorsement.
-- Multiple attestation signatures are supported via the JWS `signatures` array.
+- If present, the `attestation` property ****MUST**** be a [[spec:RFC7515]] General JWS containing **exactly one** signature entry (`signatures.length === 1`).
+- The attestation payload ****MUST**** be a JSON object containing strictly `{ "descriptorCid": "<cid>" }` matching the message's `descriptorCid` (no additional properties are permitted).
+- Attestation does not grant authorization — it is a content endorsement. The signer DID is indexed as `attester` for `RecordsFilter.attester` queries.
 
 ### Response Objects
 
@@ -762,51 +807,94 @@ Each message processed by a [[ref:Decentralized Web Node]] produces a single res
 
 Every response object ****MUST**** contain a `status` property composed as follows:
 
-- The `status` object ****MUST**** have a `code` property — an integer set to the appropriate [HTTP Status Code](https://developer.mozilla.org/en-US/docs/Web/HTTP/Status).
-- The `status` object ****MUST**** have a `detail` property — a string describing a terse summary of the status.
+```json
+{
+  "status": {
+    "code": 409,
+    "detail": "ModuleAuthorizationSquashBackstop: ...",
+    "errorCode": "ModuleAuthorizationSquashBackstop",
+    "info": {
+      "squashFloorTimestamp": "2026-06-01T00:00:00.000000Z"
+    }
+  }
+}
+```
+
+- `code` — ****MUST**** be an integer HTTP Status Code.
+- `detail` — ****MUST**** be a human-readable summary string.
+- `errorCode` — ****MAY**** be present on error responses. A machine-readable `DwnErrorCode` string identifying the exact failure condition (populated whenever an error originates from a `DwnError`; omitted on synthesized status replies).
+- `info` — ****MAY**** be present alongside `errorCode`. A flat key-value map (`Record<string, string | number | boolean>`) carrying structured machine-readable error metadata — for example:
+  - On `GeneralJwsVerifierGetPublicKeyNotFound`: `publicKeyFailure` (`"didResolution"` or `"verificationMethodNotFound"`), plus optional `didResolutionError` and `errorCause`.
+  - On `ModuleAuthorizationSquashBackstop`: `squashFloorTimestamp` (the `messageTimestamp` of the governing squash record).
 
 #### Reply Types
 
 Different interface methods return different response shapes. All share the `status` property.
 
-**Generic Reply** — Used for writes, deletes, and configures:
+**Generic Reply** — Used for `RecordsWrite`, `RecordsDelete`, and `ModulesConfigure`:
 ```json
 {
-  "status": { "code": 202, "detail": "Accepted" }
+  "status": { "code": 202, "detail": "Accepted" },
+  "position": {
+    "streamId": "<stream-id>",
+    "epoch": "<stream-epoch>",
+    "position": "42",
+    "messageCid": "bafy..."
+  }
 }
 ```
+- `position` — ****MAY**** be present on successful mutating replies (`202`, `204`). The [[ref:Progress Token]] assigned by the durable replication feed to the committed message.
 
-**Query Reply** — Used for `RecordsQuery` and `ProtocolsQuery`:
+**Query Reply** — Used for `RecordsQuery` and `ModulesQuery`:
 ```json
 {
   "status": { "code": 200, "detail": "OK" },
   "entries": [ ... ],
-  "cursor": { ... }
+  "cursor": { "messageCid": "bafy...", "value": "..." }
 }
 ```
-- The `entries` property contains the matching message entries. If no results are found, `entries` ****MUST**** be an empty array.
-- The `cursor` property, if present, provides a pagination cursor for fetching the next page.
+- `entries` — matching message entries. Empty array when no results match.
+- `cursor` — optional `PaginationCursor` (`{ messageCid, value }`) on `RecordsQuery` for fetching the next page.
 
 **Read Reply** — Used for `RecordsRead`:
 
-For a live record:
+For a live record (`200`):
 ```json
 {
   "status": { "code": 200, "detail": "OK" },
   "entry": {
     "recordsWrite": { ... },
+    "initialWrite": { ... },
     "data": "<ReadableStream>"
-  }
+  },
+  "roleRecordId": "bafy...",
+  "support": [ ... ]
 }
 ```
+- `entry.initialWrite` is included whenever `recordsWrite` is an update (not the initial write), with `encodedData` omitted.
+- `entry.data` is omitted when `includeReplicationSupport: true` is requested.
+- `roleRecordId` is included when a `moduleRole` resolved to an active role record.
+- `support` is included when `includeReplicationSupport: true` is requested (see [RecordsRead Replication Support](#recordsread-replication-support)).
 
-For a deleted record:
+For a deleted record (`404`):
 ```json
 {
   "status": { "code": 404, "detail": "Not Found" },
   "entry": {
     "recordsDelete": { ... },
     "initialWrite": { ... }
+  },
+  "roleRecordId": "bafy...",
+  "support": [ ... ]
+}
+```
+
+For unavailable local data (`410`):
+```json
+{
+  "status": { "code": 410, "detail": "Record data not available" },
+  "entry": {
+    "recordsWrite": { ... }
   }
 }
 ```
@@ -822,7 +910,7 @@ For a deleted record:
   }
 }
 ```
-- The `data` property is only present if the message is a `RecordsWrite`.
+- `data` is present only when the message is a `RecordsWrite` with available data and the request is not restricted to `metadataOnly` (subtree `Messages/Read` grants omit `data`).
 
 **Messages Query Reply** — Used for `MessagesQuery`:
 ```json
@@ -832,8 +920,9 @@ For a deleted record:
     "seq": "42",
     "messageCid": "bafy...",
     "isLatestBaseState": true,
-    "protocol": "https://example.com/protocol",
+    "module": "https://example.com/modules/chat",
     "message": { ... },
+    "initialWrite": { ... },
     "encodedData": "<base64url>"
   }],
   "cursor": {
@@ -843,11 +932,16 @@ For a deleted record:
     "messageCid": "bafy..."
   },
   "drained": true,
-  "fingerprint": "<64-char hex>"
+  "fingerprint": "<64-char hex>",
+  "roleRecordId": "bafy..."
 }
 ```
-- `message` and `encodedData` are omitted when `cidsOnly` is `true`.
-- `fingerprint` is present only for canonical replication-feed scopes (the full tenant feed or a protocol-root feed).
+- `message`, `initialWrite`, and `encodedData` are omitted when `cidsOnly` is `true`.
+- `initialWrite` is populated on `RecordsDelete` entries for role-authorized `MessagesQuery` feeds (with `encodedData` detached).
+- `encodedData` is omitted for `metadataOnly` subtree grants.
+- `fingerprint` is present only for canonical replication-feed scopes (the full tenant feed or a non-core module-root feed).
+- `roleRecordId` is present when authorized via `moduleRole`.
+- On a progress-token gap (`410`), the reply includes `error: { code: "ProgressGap", requested, oldestAvailable, latestAvailable, reason }`.
 
 **Subscribe Reply** — Used for `RecordsSubscribe` and `MessagesSubscribe`:
 ```json
@@ -856,10 +950,20 @@ For a deleted record:
   "subscription": {
     "id": "<subscription-id>",
     "close": "<function>"
-  }
+  },
+  "head": {
+    "streamId": "<stream-id>",
+    "epoch": "<stream-epoch>",
+    "position": "42",
+    "messageCid": "bafy..."
+  },
+  "fingerprint": "<64-char hex>"
 }
 ```
-For `RecordsSubscribe` in snapshot mode (no cursor), the reply also includes `entries` and an optional pagination `cursor`. Events delivered through the subscription callback use a discriminated union format with `type` (`"event"`, `"eose"`, or a terminal `"error"` where specified) — see the individual interface sections for details.
+- For `RecordsSubscribe` in snapshot mode (no cursor), the reply includes `entries` and an optional pagination `cursor` (`head`, `fingerprint`, and `roleRecordId` are not returned on `RecordsSubscribe`).
+- For `MessagesSubscribe`, owner and delegate subscriptions attach `head` (the replication log head captured after subscription activation, or empty-log anchor `{ streamId, epoch, position: "0" }`) and optional `fingerprint` when the filters form a canonical fingerprint scope; role-authorized `MessagesSubscribe` replies omit `head`/`fingerprint` and include `roleRecordId`.
+- On a progress-token gap (`410`), the reply includes `error: { code: "ProgressGap", requested, oldestAvailable, latestAvailable, reason }`.
+- Events delivered through the subscription callback use a 3-way discriminated union with `type` (`"event"`, `"eose"`, or terminal `"error"`).
 
 **Count Reply** — Used for `RecordsCount`:
 ```json
@@ -869,7 +973,7 @@ For `RecordsSubscribe` in snapshot mode (no cursor), the reply also includes `en
 }
 ```
 
-**Replicated Apply Result** — Returned by the server-side replication apply endpoint used by sync agents:
+**Replicated Apply Result** — Returned by `Dwn.applyReplicatedMessage` and the `dwn.applyReplicatedMessage` JSON-RPC endpoint:
 ```json
 {
   "result": {
@@ -883,48 +987,44 @@ For `RecordsSubscribe` in snapshot mode (no cursor), the reply also includes `en
   }
 }
 ```
-- `kind` is one of `Applied`, `Duplicate`, `Superseded`, `Incomplete`, `Invalid`, or `Deferred`.
-- `Incomplete` results include structured dependency references that a sync agent can fetch and retry.
+- `kind` is one of `Applied` (with optional `ancestryOnly: true` and `position`), `Duplicate` (with optional `materialized: true`), `Superseded` (with optional `currentWriteMaterialized: true`), `Incomplete` (with `missing: DependencyRef[]`), `Invalid` (with `reason`), or `Deferred` (with `reason`: `"record-data-unavailable" | "resolver-unavailable" | "storage" | "tenant-inactive"`).
 
 #### Status Codes
 
 | Code | Meaning | Used By |
 |------|---------|---------|
 | **200** | OK — successful read, query, subscribe, or count | Read, Query, Subscribe, Count |
-| **202** | Accepted — message stored successfully | Write, Delete, Configure |
-| **204** | No Content — initial write accepted without data stream | Write (initial write with no data) |
-| **400** | Bad Request — malformed or invalid message | All |
-| **401** | Unauthorized — failed authorization | All |
-| **404** | Not Found — record or message not found | Read, Delete |
-| **409** | Conflict — incoming message is not the newest | Write, Delete |
-| **410** | Gone — provided progress token is no longer replayable (e.g., retention gap, stream epoch mismatch) | MessagesQuery, Subscribe |
-| **501** | Not Implemented — interface method or required feature (e.g., replication feed or EventLog) not available | MessagesQuery, Subscribe |
+| **202** | Accepted — message stored (or ancestry-only initial write data completed) | Write, Delete, Configure |
+| **204** | No Content — initial write accepted without data stream (ancestry-only) | Write (initial write without data) |
+| **400** | Bad Request — malformed, schema-invalid, or referentially invalid message | All |
+| **401** | Unauthorized — failed authentication, authorization, or inactive tenant | All |
+| **404** | Not Found — record, occupant, or message not found (or deleted record on `RecordsRead`) | Read, Delete |
+| **409** | Conflict — duplicate CID, older/losing write or delete, or squash backstop | Write, Delete, Configure |
+| **410** | Gone — record data unavailable locally (`RecordsRead`) or provided progress token no longer replayable (`ProgressGap`) | RecordsRead, MessagesQuery, MessagesSubscribe, RecordsSubscribe |
+| **500** | Internal Server Error — unexpected storage or state consistency failure (e.g., missing initial write for stored update) | All |
+| **501** | Not Implemented — EventLog not configured for subscriptions | RecordsSubscribe, MessagesSubscribe |
 
 ## Interfaces
 
 ### Records
 
-To maximize decentralized app and service interoperability, the Records interface of Decentralized Web Nodes 
-provides a mechanism to store data governed by shared protocols. By storing data in accordance with a 
-protocol definition — which specifies schemas, access control rules, encryption requirements, and 
-hierarchical structure — apps and services can leverage the same datasets across one another, enabling 
-a cohesive, cross-platform, cross-device, cross-app experience for users. All records ****MUST**** belong 
-to a protocol.
+To maximize decentralized app and service interoperability, the Records interface of Decentralized Web Nodes provides a mechanism to store data governed by shared [[ref:Modules]]. By storing data in accordance with a module definition — which specifies schemas, access control rules, encryption policy, visibility limits, and hierarchical structure — apps and services can leverage the same datasets across one another, enabling a cohesive, cross-platform, cross-device, cross-app experience for users. All records ****MUST**** belong to a module.
 
 #### `RecordsRead`
 
-`RecordsRead` messages read a single record from a [[ref:Decentralized Web Node]] using a filter object (the same filter format as `RecordsQuery`).
+`RecordsRead` messages read a single record from a [[ref:Decentralized Web Node]] using a filter object (the same `RecordsFilter` format as `RecordsQuery`).
 
 ##### Descriptor
 
 - The message object ****MUST**** contain a `descriptor` property composed as follows:
   - `interface` — ****MUST**** be `"Records"`.
   - `method` — ****MUST**** be `"Read"`.
-  - `messageTimestamp` — ****MUST**** be an [[spec:rfc3339]] timestamp.
-  - `filter` — ****MUST**** be a `RecordsFilter` object (see [RecordsQuery Filters](#recordsquery)). Typically filtered by `recordId`.
-  - `dateSort` — ****MAY**** be present. When specified, `RecordsRead` behaves as a "top-1 query" — the implementation returns the single record that would appear first given the sort order. Valid values are the same as [RecordsQuery Date Sort](#date-sort): `CreatedAscending`, `CreatedDescending`, `PublishedAscending`, `PublishedDescending`, `UpdatedAscending`, `UpdatedDescending`.
+  - `messageTimestamp` — ****MUST**** be an ISO 8601 microsecond UTC timestamp.
+  - `filter` — ****MUST**** be a `RecordsFilter` object (see [RecordsFilter](#recordsfilter)). Point reads filter by `recordId`; broad reads omit `recordId`.
+  - `dateSort` — ****MAY**** be present. Controls the ordering when selecting the single top-1 matching record. Valid camelCase values are the same as [RecordsQuery Date Sort](#date-sort): `createdAscending`, `createdDescending`, `publishedAscending`, `publishedDescending`, `updatedAscending`, `updatedDescending`. When omitted on `RecordsRead`, results default to **`updatedDescending`** (`messageTimestamp` descending — most recently updated first). Combining `filter.published: false` with `publishedAscending` or `publishedDescending` is rejected with status `400`.
   - `permissionGrantId` — ****MAY**** be present.
-- The message ****MAY**** contain an `authorization` property. Published records can be read anonymously without authorization.
+  - `includeReplicationSupport` — ****MAY**** be present (`boolean`). When `true`, returns a bounded dependency-closure support bundle for role-authorized foreign-context replication instead of the record's payload data stream (see [RecordsRead Replication Support](#recordsread-replication-support)).
+- The message ****MAY**** contain an `authorization` property (`authorization-delegated-grant.json`). Published records can be read anonymously without authorization.
 
 ::: example RecordsRead - Read by Record ID
 ```json
@@ -941,6 +1041,17 @@ to a protocol.
 ```
 :::
 
+##### Point Reads vs. Broad Reads
+
+`RecordsRead` distinguishes **point reads** (`filter.recordId` is present) from **broad reads** (`filter.recordId` is omitted):
+
+- **Point read**: Evaluates the single latest base-state message for `recordId`. If the record is excluded by `$recordLimit` occupancy, returns `404`. If authorization fails, returns `401`.
+- **Broad read**: Pages through latest base-state candidates in `dateSort` order (25 candidates per page) and selects the **first** candidate that is both a visible `$recordLimit` occupant and authorized for the requester:
+  - Candidates failing `$recordLimit` occupancy are skipped.
+  - Candidates failing with an explicit authorization-denial `DwnErrorCode` (encryption-control denial, grant denial, or module-authorization denial) are skipped so the search continues to the next readable candidate across pages.
+  - Non-denial errors (e.g., corrupted message, missing module definition, or storage failure) fail closed and are returned immediately rather than skipped.
+  - If no readable candidate matches, returns `404 Not Found` (never `401`).
+
 ##### Response
 
 **Live record** (status `200`):
@@ -949,10 +1060,15 @@ to a protocol.
   "status": { "code": 200, "detail": "OK" },
   "entry": {
     "recordsWrite": { ... },
+    "initialWrite": { ... },
     "data": "<ReadableStream>"
-  }
+  },
+  "roleRecordId": "bafy..."
 }
 ```
+- `entry.initialWrite` is included whenever `recordsWrite` is an update (not the initial write), with `encodedData` removed. If a live update's initial write is unexpectedly missing from storage, returns status `500` (`RecordsWriteGetInitialWriteNotFound`).
+- `entry.data` is decoded from inline `encodedData` (removing `encodedData` from `entry.recordsWrite`) or streamed from the `DataStore`. It is omitted when `includeReplicationSupport: true`.
+- `roleRecordId` is included when a `moduleRole` resolved to an active role record.
 
 **Deleted record** (status `404`):
 ```json
@@ -961,9 +1077,11 @@ to a protocol.
   "entry": {
     "recordsDelete": { ... },
     "initialWrite": { ... }
-  }
+  },
+  "roleRecordId": "bafy..."
 }
 ```
+Authorization for a deleted record evaluates the record's mutable visibility state (`published`) from the newest retained pre-delete write (falling back to `initialWrite`). If a deleted record's `initialWrite` is missing from storage, returns status `400` (`RecordsReadInitialWriteNotFound`). When `includeReplicationSupport !== true`, any stored inline `encodedData` on `entry.initialWrite` is left as stored; when `includeReplicationSupport === true`, `encodedData` is detached from `entry.initialWrite`.
 
 **Record not found** (status `404`):
 ```json
@@ -981,39 +1099,53 @@ to a protocol.
   }
 }
 ```
+Returned when the `RecordsWrite` message exists in the `MessageStore` without inline `encodedData` and the corresponding bytes are not present in the `DataStore`. The response includes `recordsWrite` so the requester knows the record exists and can attempt retrieval from an alternative endpoint.
 
-Returned when the message envelope exists in the [[ref:Message Store]] but the associated record data is not available locally and could not be retrieved from a peer endpoint. This can occur when a storage-constrained node has evicted the record data or when read proxying to peer endpoints fails. The response includes the `recordsWrite` message so the requester knows the record exists and can attempt to retrieve the data from an alternative endpoint.
+##### RecordsRead Replication Support {#recordsread-replication-support}
+
+When `descriptor.includeReplicationSupport` is `true`, `RecordsRead` returns a bounded dependency-closure bundle alongside the matched record (live or deleted) so a foreign participant syncing a shared context can admit the record locally:
+
+- Requires an authenticated context-scoped `moduleRole` invocation resolving to a concrete active role assignment (`roleRecordId` and non-empty `contextIdPrefix`), even if the requester is the tenant or the record is published. Otherwise the DWN ****MUST**** reject the request with status `400` (`RecordsReadReplicationSupportUnsupported`).
+- On live records, `entry.data` is omitted and `encodedData` is detached from `entry.recordsWrite`; on deleted records, `encodedData` is detached from `entry.initialWrite`.
+- Returns `roleRecordId` and `support: RecordsReadReplicationSupportEntry[]`, where each entry is `{ isLatestBaseState: boolean, message: GenericMessage, encodedData?: string }`:
+  1. Governing and active `ModulesConfigure` closure (up to 64 configs, including transitive `uses` dependencies, excluding built-in core modules).
+  2. Physical ancestor chain initial writes (excluding the target record itself, `isLatestBaseState: false`, dataless).
+  3. The active role assignment record (`isLatestBaseState: true`, with inline `encodedData`) plus its initial write if updated (`isLatestBaseState: false`, dataless).
+  4. Author-role initial writes required to replay any role-authored messages in `[target, ...ancestors, delete?]` (`isLatestBaseState: false`, dataless).
+  5. Current and envelope-referenced `$encryption/audience` records (up to 16 per kind, with inline `encodedData`) and the requester's matching `$encryption/delivery` record for live reads.
 
 ##### Authorization
 
-Authorization is evaluated in the following cascade:
-1. Author is [[ref:Tenant]] — allowed.
-2. Record is published — allowed without authorization.
-3. Author is the `recipient` of the record — allowed.
-4. Author is the original author of the record — allowed.
-5. [[ref:Permission Grant]] — validate grant scope.
-6. Protocol authorization — check protocol `$actions` rules.
-7. Deny with status `401`.
+Authorization is evaluated in the following order:
+1. **Encryption Control**: If the matched record is at `$encryption/audience` or `$encryption/delivery`, evaluate [Encryption Control Read Visibility](#encryption-control-read-visibility).
+2. **Author Delegate**: If `authorDelegatedGrant` is present, validate the delegated `Records.Read` grant against the concrete matched target record (grantor = logical author, grantee = direct signer, active window, unrevoked, scope covers target's `module`/`modulePath`/`contextId`).
+3. **Short-circuit (when `includeReplicationSupport !== true`)**: If `author === tenant` or `descriptor.published === true` — allowed.
+4. **Invoked `moduleRole`**: If `signaturePayload.moduleRole` is present, evaluate module role authorization (returning `roleRecordId`).
+5. **Tenant / Published**: If `author === tenant` or `descriptor.published === true` — allowed.
+6. **Recipient or Author**: If `author === descriptor.recipient` or `author === matchedRecordsWrite.author` — allowed.
+7. **Direct Permission Grant**: If `permissionGrantId` is present, validate the `Records.Read` grant against the tenant, author, and target record.
+8. **Module Authorization**: Check the governing module's `$actions` rules for `read`.
+9. **Deny** with status `401` (or skip candidate on broad reads).
 
 #### `RecordsQuery`
 
-`RecordsQuery` messages query for records matching specified filters, with support for sorting and pagination.
+`RecordsQuery` messages query for live records matching specified filters, with support for sorting, pagination, `$recordLimit` occupancy projection, and `$encryption/audience` current-audience projection.
 
 ##### Descriptor
 
 - The message object ****MUST**** contain a `descriptor` property composed as follows:
   - `interface` — ****MUST**** be `"Records"`.
   - `method` — ****MUST**** be `"Query"`.
-  - `messageTimestamp` — ****MUST**** be an [[spec:rfc3339]] timestamp.
+  - `messageTimestamp` — ****MUST**** be an ISO 8601 microsecond UTC timestamp.
   - `filter` — ****MUST**** be a `RecordsFilter` object (see below).
-  - `dateSort` — ****MAY**** be present (see below).
-  - `pagination` — ****MAY**** be present (see below).
+  - `dateSort` — ****MAY**** be present (see [Date Sort](#date-sort)).
+  - `pagination` — ****MAY**** be present (see [Pagination](#pagination)).
   - `permissionGrantId` — ****MAY**** be present.
-- The message ****MAY**** contain an `authorization` property. Anonymous queries for published records are permitted.
+- The message ****MAY**** contain an `authorization` property (`authorization-delegated-grant.json`). Anonymous queries for published records are permitted.
 
-##### RecordsFilter
+##### RecordsFilter {#recordsfilter}
 
-The `filter` object ****MUST**** contain at least one property. It ****MAY**** contain any combination of the following:
+The `filter` object (`records-filter.json`) ****MUST**** contain at least one property (`minProperties: 1`, `additionalProperties: false`). It ****MAY**** contain any combination of the following:
 
 | Property | Type | Description |
 |----------|------|-------------|
@@ -1021,50 +1153,52 @@ The `filter` object ****MUST**** contain at least one property. It ****MAY**** c
 | `author` | `string` or `string[]` | Filter by author DID(s). An array matches any of the listed DIDs. |
 | `attester` | `string` | Exact match on attester DID |
 | `recipient` | `string` or `string[]` | Filter by recipient DID(s). An array matches any of the listed DIDs. |
-| `protocol` | `string` | Exact match on protocol URI (normalized) |
-| `protocolPath` | `string` | Exact match on protocol path |
-| `contextId` | `string` | **Prefix match** on context ID — returns all records whose context ID starts with this value, enabling queries across an entire context hierarchy |
+| `module` | `string` | Exact match on module URI (normalized) |
+| `modulePath` | `string` | Exact match on module path |
+| `contextId` | `string` | **Segment-safe subtree match** on context ID (`maxLength: 600`, `^[a-zA-Z0-9]+(\/[a-zA-Z0-9]+)*$`, max 10 segments). Matches `candidate === contextId` or `candidate.startsWith(contextId + "/")`. |
 | `schema` | `string` | Exact match on schema URI (normalized) |
-| `parentId` | `string` | Exact match on parent record ID |
+| `parentId` | `string` or `string[]` | Exact match on parent record ID, or array of unique non-empty parent record IDs (`minItems: 1`). |
 | `dataFormat` | `string` | Exact match on IANA media type |
 | `dataCid` | `string` | Exact match on data CID |
 | `published` | `boolean` | Filter by publication state |
-| `tags` | `object` | Filter by tag values (see below) |
-| `dataSize` | `RangeFilter` | Filter by data size in bytes |
-| `dateCreated` | `RangeFilter` | Filter by record creation date range |
-| `datePublished` | `RangeFilter` | Filter by publication date range |
-| `dateUpdated` | `RangeFilter` | Filter by last update date range (maps to `messageTimestamp` internally) |
+| `tags` | `object` | Filter by tag values (`minProperties: 1`, see below) |
+| `dataSize` | `NumberRangeFilter` | Filter by data size in bytes (`gt`, `gte`, `lt`, `lte`; `gt`↔`gte` and `lt`↔`lte` mutually exclusive) |
+| `dateCreated` | `RangeCriterion` | Filter by record creation date range (`{ from?, to? }`) |
+| `datePublished` | `RangeCriterion` | Filter by publication date range (`{ from?, to? }`; forbids `published: false`) |
+| `dateUpdated` | `RangeCriterion` | Filter by last update date range (`{ from?, to? }`; maps to `messageTimestamp`) |
 
-**Range Filters** use an object with `gt`, `gte`, `lt`, `lte` properties (greater-than, greater-than-or-equal, less-than, less-than-or-equal).
+**Date Range Criteria (`RangeCriterion`)** use `{ from?: date-time, to?: date-time }` (`minProperties: 1`, `additionalProperties: false`), where `from` is **inclusive** (`>=`) and `to` is **exclusive** (`<`).
 
-**Tag Filters** support:
-- Exact match: `{ "tags": { "category": "news" } }` (string, number, or boolean values)
+**Numeric and String Range Filters** (`number-range-filter.json` / `string-range-filter.json`) use `{ gt?, gte?, lt?, lte? }` (`minProperties: 1`, `additionalProperties: false`, `gt` and `gte` mutually exclusive, `lt` and `lte` mutually exclusive).
+
+**Tag Filters** (`tags` property) support:
+- Exact match: `{ "tags": { "category": "news" } }` (string, number, or boolean)
 - Prefix match: `{ "tags": { "category": { "startsWith": "ne" } } }`
-- Range: `{ "tags": { "priority": { "gte": 1, "lte": 5 } } }`
+- Range match: `{ "tags": { "priority": { "gte": 1, "lte": 5 } } }` (`NumberRangeFilter` or `StringRangeFilter`)
 
-###### Filter Semantics
+###### Filter Semantics and Validation
 
-The following implicit behaviors apply when evaluating filters:
+- **`datePublished` implies `published: true`**: Specifying `datePublished` forces `published: true`; combining `datePublished` with `published: false` is rejected by JSON Schema (`400`).
+- **`contextId` is segment-safe**: `"abc"` matches `"abc"` and `"abc/def"` but does **not** match `"abcdef"`. Context IDs with more than 10 segments are rejected (`400`).
+- **Nested `modulePath` scope requirement**: For `RecordsQuery`, `RecordsCount`, and `RecordsSubscribe`, whenever `filter.modulePath` contains `"/"` (and is not an `$encryption/*` path), the filter ****MUST**** include either `parentId` (with `contextId` omitted) or a valid `contextId` (`<= 10` segments), or the message is rejected with status `400`. (`RecordsSubscribe` permits omitting `contextId`/`parentId` for a bounded snapshot subscription with `cursor === undefined`, `pagination.limit !== undefined`, and no nested `moduleRole`.)
+- **Role-authorized collection queries require `filter.modulePath`**: Invoking `moduleRole` on `RecordsQuery`, `RecordsCount`, or `RecordsSubscribe` without `filter.modulePath` is rejected with status `400`.
+- **`published: false` + published sort rejected**: On `RecordsRead` and `RecordsQuery`, combining `filter.published: false` with `publishedAscending` or `publishedDescending` is rejected with status `400`.
+- **Empty arrays**: If `author` or `recipient` is `[]`, the filter field is ignored as a no-op. (`parentId: []` is schema-rejected by `minItems: 1`.)
 
-- **`datePublished` implies `published: true`**: If a `datePublished` range is specified, only published records are considered, regardless of the `published` field's value.
-- **`contextId` is a prefix match**: A `contextId` filter value of `"abc"` matches records with context IDs `"abc"`, `"abc/def"`, `"abc/def/ghi"`, etc. This enables querying all records in a context hierarchy.
-- **`dateUpdated` maps to `messageTimestamp`**: The `dateUpdated` filter corresponds to the record's `messageTimestamp`, which is updated on each write.
-- **Empty arrays are no-ops**: If `author` or `recipient` is set to an empty array `[]`, the filter field is ignored (treated as if it were not present).
+##### Date Sort {#date-sort}
 
-##### Date Sort
+The `dateSort` field controls result ordering using camelCase enum values:
+- `createdAscending` / `createdDescending` — sort by `dateCreated`
+- `publishedAscending` / `publishedDescending` — sort by `datePublished` (implicitly restricts results to `published: true`)
+- `updatedAscending` / `updatedDescending` — sort by `messageTimestamp`
 
-The `dateSort` field controls result ordering. Valid values:
-- `CreatedAscending` / `CreatedDescending` — sort by `dateCreated`
-- `PublishedAscending` / `PublishedDescending` — sort by `datePublished` (implicitly restricts results to published records)
-- `UpdatedAscending` / `UpdatedDescending` — sort by `messageTimestamp`
+If `dateSort` is omitted on `RecordsQuery` or `RecordsSubscribe` (snapshot mode), results ****MUST**** be sorted by `createdAscending`. (On `RecordsRead`, omitting `dateSort` defaults to `updatedDescending`.)
 
-If `dateSort` is omitted, results ****MUST**** be sorted by `dateCreated` in ascending order.
-
-##### Pagination
+##### Pagination {#pagination}
 
 The `pagination` object supports cursor-based pagination:
-- `cursor` — ****MAY**** be present. A `PaginationCursor` from a previous query response to fetch the next page.
-- `limit` — ****MAY**** be present. An integer limiting the number of results returned.
+- `cursor` — ****MAY**** be present. A `PaginationCursor` (`{ "messageCid": "<cid>", "value": "<string-or-number>" }`, `pagination-cursor.json`) from a previous query response to fetch the next page.
+- `limit` — ****MAY**** be present. A number `>= 1` limiting the number of results returned. When omitted, all matching results are returned (no implicit default cap in `dwn-sdk-js`).
 
 ##### Response
 
@@ -1072,27 +1206,30 @@ The `pagination` object supports cursor-based pagination:
 {
   "status": { "code": 200, "detail": "OK" },
   "entries": [ ... ],
-  "cursor": { ... }
+  "cursor": {
+    "messageCid": "bafy...",
+    "value": "2024-01-15T10:30:00.000000Z"
+  }
 }
 ```
 
-- `entries` — an array of matching `RecordsWrite` messages. Only `RecordsWrite` messages are returned; deleted records are excluded (their latest base state is a `RecordsDelete`, which does not match). If no results are found, `entries` ****MUST**** be an empty array.
-- `cursor` — if present, can be passed in a subsequent query's `pagination.cursor` to fetch the next page.
-
-For records that have been updated (i.e., the returned `RecordsWrite` is not the [[ref:Initial Write]]), the response entry ****MUST**** include an `initialWrite` property containing the record's initial `RecordsWrite` message. This provides consumers with access to the record's immutable properties regardless of which write is current.
+- `entries` — an array of matching visible `RecordsWrite` messages after `$recordLimit` occupancy projection, `$encryption/audience` current-audience projection, and encryption-control visibility filtering. Deleted records are excluded. If no results match, `entries` ****MUST**** be an empty array.
+- `cursor` — if more matching entries exist beyond `pagination.limit`, contains the `PaginationCursor` for the next page.
+- For records that have been updated (the returned `RecordsWrite` is not the [[ref:Initial Write]]), the entry ****MUST**** include an `initialWrite` property containing the record's initial `RecordsWrite` message (with `encodedData` omitted).
 
 ##### Authorization
 
-- **Anonymous queries** (no `authorization`): ****MUST**** return only published records.
-- **Owner queries** (author is [[ref:Tenant]]): ****MUST**** return all matching records with no visibility restrictions.
-- **Non-owner queries**: results ****MUST**** be dynamically filtered to include only records the requester is authorized to see. The DWN constructs a union of the following visibility categories:
-  1. **Published records** — always included (unless the filter explicitly sets `published: false`).
-  2. **Authored by requester** — unpublished records where the record's `author` matches the requester's DID.
-  3. **Addressed to requester** — unpublished records where the record's `recipient` matches the requester's DID.
-  4. **Protocol-authorized** — if the requester invokes a `protocolRole`, unpublished records at the authorized protocol path.
-- **Protocol role-based queries**: the `protocolRole` in the authorization payload triggers protocol authorization, which validates the role before granting visibility to the protocol path's records. Queries that do not invoke a `protocolRole` do not trigger protocol authorization — visibility is limited to the three categories above (published, authored, addressed).
+- **Anonymous queries** (no `authorization`): allowed only when the filter permits published records (`filter.published !== false`); ****MUST**** return only published records (and never `$encryption/*` control records).
+- **Author Delegate**: If `authorDelegatedGrant` is present, validates the `Records.Read` delegated grant against the filter scope (or via `EncryptionControl.authorizeControlReadRequest` when targeting only `$encryption/*`).
+- **Owner queries** (author is [[ref:Tenant]]): returns all matching visible records (subject to `$recordLimit` occupancy and `$encryption/audience` projection).
+- **Non-owner queries**: results ****MUST**** be dynamically restricted to the union of visibility categories authorized for the requester:
+  1. **Published records** — included unless `filter.published === false`.
+  2. **Exact `$encryption/audience` lookup** — when the filter targets the exact audience tuple `(module, modulePath: "$encryption/audience", tags: { module, rolePath, contextId, [keyId] })` (`EncryptionControl.isExactAudienceFilter`, authenticated callers only; `filter.recordId` alone does not unlock unpublished records on `RecordsQuery`/`RecordsCount`/`RecordsSubscribe` and applies only to `RecordsRead`).
+  3. **Authored by requester** — unpublished records authored by the requester.
+  4. **Addressed to requester** — unpublished records where `recipient` matches the requester.
+  5. **Module-role or direct-grant authorized** — unpublished records matching the validated `moduleRole` (`read` action) or `permissionGrantId` (`Records.Read` scope).
 
-::: example RecordsQuery - Query by protocol and path with pagination
+::: example RecordsQuery - Query by module and path with pagination
 ```json
 {
   "descriptor": {
@@ -1100,10 +1237,10 @@ For records that have been updated (i.e., the returned `RecordsWrite` is not the
     "method": "Query",
     "messageTimestamp": "2024-01-15T10:30:00.000000Z",
     "filter": {
-      "protocol": "https://example.com/protocol/social",
-      "protocolPath": "thread"
+      "module": "https://example.com/modules/social",
+      "modulePath": "thread"
     },
-    "dateSort": "CreatedDescending",
+    "dateSort": "createdDescending",
     "pagination": { "limit": 25 }
   },
   "authorization": { ... }
@@ -1124,8 +1261,8 @@ For records that have been updated (i.e., the returned `RecordsWrite` is not the
   "descriptor": {
     "interface": "Records",
     "method": "Write",
-    "protocol": "https://example.com/protocol/social",
-    "protocolPath": "thread/reply",
+    "module": "https://example.com/modules/social",
+    "modulePath": "thread/reply",
     "recipient": "did:example:bob",
     "schema": "https://example.com/schemas/reply",
     "tags": { "category": "general", "priority": 1 },
@@ -1135,10 +1272,8 @@ For records that have been updated (i.e., the returned `RecordsWrite` is not the
     "dateCreated": "2024-01-15T10:30:00.000000Z",
     "messageTimestamp": "2024-01-15T10:30:00.000000Z",
     "published": false,
-    "datePublished": "2024-01-15T10:30:00.000000Z",
     "dataFormat": "application/json",
-    "permissionGrantId": "bafy...",
-    "squash": true
+    "permissionGrantId": "bafy..."
   },
   "authorization": { ... },
   "attestation": { ... },
@@ -1148,97 +1283,93 @@ For records that have been updated (i.e., the returned `RecordsWrite` is not the
 
 ##### Top-Level Properties
 
-- The message ****MUST**** contain a `recordId` property — the [[ref:Record ID]] of the logical record. For initial writes, this is generated via the [Record ID Generation Process](#recordid-generation). For updates, this ****MUST**** match the initial write's Record ID.
-- The message ****MUST**** contain a `contextId` property. See [Computed Context IDs](#computed-context-ids).
-- The message ****MUST**** contain a `descriptor` property (see below).
-- The message ****MAY**** contain an `authorization` property (see [Message Authorization](#message-authorization)).
-- The message ****MAY**** contain an `attestation` property — a General JWS for third-party attestation (see [Attestation](#attestation)).
-- The message ****MAY**** contain an `encryption` property (see [Encryption](#encryption)).
+- `recordId` — ****MUST**** be present. The [[ref:Record ID]] of the logical record. For initial writes, generated via [Record ID Generation](#recordid-generation). For updates, ****MUST**** match the initial write's `recordId`.
+- `contextId` — ****MUST**** be present. Conforms to `defs.json#/$defs/contextId` (`maxLength: 600`, `^[a-zA-Z0-9]+(\/[a-zA-Z0-9]+)*$`). See [Computed Context IDs](#computed-context-ids).
+- `descriptor` — ****MUST**** be present (see below).
+- `authorization` — ****MUST**** be present on wire `RecordsWrite` messages (`records-write.json`, `authorization-owner.json`).
+- `attestation` — ****MAY**** be present (`general-jws.json`, single signature). See [Attestation](#attestation).
+- `encryption` — ****MAY**** be present. Required iff the governing module type declares `encryptionRequired: true` (or for `$encryption/delivery` / `grantKey`), and ****FORBIDDEN**** when `encryptionRequired !== true`. See [Encryption](#encryption).
 
 ::: note
-When a `RecordsWrite` message is returned in query or subscribe results, the server ****MAY**** include an `encodedData` property containing the `base64url`-encoded record data for payloads of 30,000 bytes or fewer. This is a read-side convenience — it is not part of the write message schema.
+`records-write-unidentified.json` defines the shared base schema (`descriptor` and `contextId` required; `recordId` and `authorization` optional). `records-write.json` composes it with `required: ["recordId", "authorization"]` and `unevaluatedProperties: false`. `records-write-data-encoded.json` adds required `encodedData: string` strictly for embedded delegated grants (`authorDelegatedGrant` / `ownerDelegatedGrant`) and response/storage representations. Wire `RecordsWrite` requests ****MUST NOT**** include `encodedData`.
 :::
 
 ##### Descriptor Properties
 
 - `interface` — ****MUST**** be `"Records"`.
 - `method` — ****MUST**** be `"Write"`.
-- `messageTimestamp` — ****MUST**** be an [[spec:rfc3339]] timestamp. Used for conflict resolution between writes.
-- `dateCreated` — ****MUST**** be an [[spec:rfc3339]] timestamp set when the record is first created. This is an **immutable** property.
-- `dataFormat` — ****MUST**** be a string corresponding to a registered [IANA Media Type](https://www.iana.org/assignments/media-types/media-types.xhtml) (e.g., `application/json`, `image/png`). This is a **mutable** property.
-- `dataCid` — ****MUST**** be the stringified CID of the DAG-PB (UnixFS) encoded data. This is a **mutable** property.
-- `dataSize` — ****MUST**** be an integer representing the byte size of the data. This is a **mutable** property.
-- `protocol` — ****MUST**** be present. Its value ****MUST**** be a URI denoting the protocol the record belongs to. This is an **immutable** property.
-- `protocolPath` — ****MUST**** be present. Its value is the [[ref:Protocol Path]] (e.g., `"thread/reply"`). This is an **immutable** property.
-- `schema` — ****MAY**** be present. If present, its value ****MUST**** be a URI indicating the schema of the data. This is an **immutable** property.
-- `recipient` — ****MAY**** be present. If present, its value ****MUST**** be a DID string. This is an **immutable** property.
-- `parentId` — ****MAY**** be present. Represents the [[ref:Record ID]] of the parent record when creating a child record within a protocol hierarchy. This is derived from the parent's [[ref:Context ID]]. This is an **immutable** property.
-- `tags` — ****MAY**** be present. If present, its value ****MUST**** be an object of key-value pairs where values are strings, numbers, booleans, or arrays of strings/numbers. Tags are **mutable** and can be updated.
-- `published` — ****MAY**** be present. If `true`, the record is publicly accessible without authorization. This is a **mutable** property that can be toggled between `true` and `false` on subsequent updates, allowing records to be published and unpublished.
-- `datePublished` — ****MAY**** be present. ****MUST**** be present if `published` is `true`. An [[spec:rfc3339]] timestamp of when the record was published. This is a **mutable** property.
-- `permissionGrantId` — ****MAY**** be present. The `recordId` of the [[ref:Permission Grant]] authorizing this write.
-- `squash` — ****MAY**** be present. If present, ****MUST**** be `true`. When `true`, this record is a squash (snapshot) write. The protocol rule set at this record's `protocolPath` ****MUST**** have `$squash: true`; otherwise the message is rejected with status `400`. A squash write ****MUST**** be an [[ref:Initial Write]] (a new record, not an update). See [Squash Writes](#squash-writes) for processing semantics. This is an **immutable** property.
+- `messageTimestamp` — ****MUST**** be an ISO 8601 microsecond UTC timestamp. Used for conflict resolution and temporal module lookup. On an [[ref:Initial Write]], ****MUST**** equal `dateCreated` (`400` `RecordsWriteValidateIntegrityDateCreatedMismatch` otherwise). **Mutable**.
+- `dateCreated` — ****MUST**** be an ISO 8601 microsecond UTC timestamp set on the initial write (equal to its `messageTimestamp`). **Immutable**.
+- `dataFormat` — ****MUST**** be a string (typically an [IANA Media Type](https://www.iana.org/assignments/media-types/media-types.xhtml)). **Mutable**.
+- `dataCid` — ****MUST**** be the stringified Version 1 DAG-PB (UnixFS) CID of the stored payload (ciphertext for encrypted records). **Mutable**.
+- `dataSize` — ****MUST**** be a non-negative number representing the byte size of the stored payload. **Mutable**.
+- `module` — ****MUST**** be present. Normalized module URI. **Immutable**.
+- `modulePath` — ****MUST**** be present. Matches `^(?:[a-zA-Z]+(\/[a-zA-Z]+)*|\$encryption\/(?:audience|delivery))$`. **Immutable**.
+- `schema` — ****MAY**** be present. Normalized schema URI. **Immutable**.
+- `recipient` — ****MAY**** be present. DID string. **Immutable**.
+- `parentId` — ****MAY**** be present. Record ID of the physical parent record. **Immutable**.
+- `tags` — ****MAY**** be present. Object with `1..10` properties (`minProperties: 1`, `maxProperties: 10`); each value ****MUST**** be a `string`, `number`, `boolean`, array of `1..10` strings, or array of `1..10` numbers. **Mutable**.
+- `published` — ****MAY**** be present (`boolean`). **Mutable** — can be toggled between `true` and `false` across updates.
+- `datePublished` — ****MUST**** be present when `published` is `true`, and ****MUST NOT**** be present when `published` is `false` or omitted. **Mutable**.
+- `permissionGrantId` — ****MAY**** be present. The `recordId` of the [[ref:Permission Grant]] authorizing this write. **Immutable** across updates.
+- `squash` — ****MAY**** be present; if present, ****MUST**** be `true`. Marks a squash (snapshot) write. Requires `$squash: true` at the path and ****MUST**** be an [[ref:Initial Write]]. **Immutable**. See [Squash Writes](#squash-writes).
 
-##### Immutable vs Mutable Properties
+##### Immutable vs. Mutable Properties
 
-The following properties are **immutable** — they are set on the [[ref:Initial Write]] and ****MUST NOT**** change across updates: `protocol`, `protocolPath`, `schema`, `recipient`, `parentId`, `dateCreated`, `squash`.
+The **mutable** descriptor properties are strictly: `dataCid`, `dataSize`, `dataFormat`, `datePublished`, `published`, `messageTimestamp`, and `tags`.
 
-The following properties are **mutable** — they may change on subsequent writes: `dataCid`, `dataSize`, `dataFormat`, `datePublished`, `published`, `messageTimestamp`, `tags`.
+Every other descriptor property — including `module`, `modulePath`, `schema`, `recipient`, `parentId`, `dateCreated`, `squash`, and `permissionGrantId` — is **immutable** and ****MUST NOT**** change between the [[ref:Initial Write]] and subsequent updates (violations are rejected with status `400`).
 
-##### Record Lifecycle
+##### Record Lifecycle and Data Completion
 
-1. **Initial Write**: The first `RecordsWrite` for a record. The [[ref:Entry ID]] equals the [[ref:Record ID]].
-2. **Updates**: Subsequent `RecordsWrite` messages with the same `recordId`. Immutable properties ****MUST**** remain unchanged. The newest `messageTimestamp` wins; if timestamps are equal, the lexicographically greater CID wins.
-3. **Delete**: A `RecordsDelete` message tombstones the record. The [[ref:Initial Write]] is always retained.
-4. **Write after Delete**: A `RecordsWrite` message for a record that has been deleted ****MUST**** be rejected with status `400`. Once a record is deleted, it cannot be re-opened via a new write. A new record with a new Record ID must be created instead.
+1. **Initial Write (with data)**: First `RecordsWrite` (`entryId === recordId`, `messageTimestamp === dateCreated`) with `dataStream` provided. Stored with `isLatestBaseState: true` (inline `encodedData` if `dataSize <= 30,000`, otherwise in `DataStore`); returns `202 Accepted` with `position`.
+2. **Dataless Initial Write (ancestry-only)**: First `RecordsWrite` without `dataStream` (permitted for non-control records). Stored with `isLatestBaseState: false`; returns `204 No Content` with `position`.
+3. **Exact-CID Data Completion (`completeData`)**: Re-submitting the exact same initial-write CID with `dataStream` when it is still the sole stored message for `recordId` and has no data validates the data against `dataCid`/`dataSize`, stores the data, promotes `isLatestBaseState: true`, moves its replication feed row to a new `seq` position, and returns `202 Accepted` with the new `position`.
+4. **Updates**: Subsequent `RecordsWrite` messages with the same `recordId`. Updates without `dataStream` are allowed when `dataCid`/`dataSize` match the newest existing write and prior data is present. Immutable properties ****MUST**** remain unchanged. Newest `messageTimestamp` wins; equal timestamps break ties by lexicographically greater **message CID** (`Message.compareCid`, computed with `encodedData` stripped — so a distinct re-signed initial write, such as one adding `ownerSignature`, can replace a prior initial write if its `messageCid` is lexicographically greater and no newer update exists). Older/losing writes return `409 Conflict`.
+5. **Delete**: A `RecordsDelete` tombstones the record, retaining both `initialWrite` and the newest pre-delete write (stripped of `encodedData`, `isLatestBaseState: false`).
+6. **Write after Delete**: On `processMessage`, an incoming `RecordsWrite` is first compared against the newest existing message (including any `RecordsDelete`) by `(messageTimestamp, messageCid)`: an older or equal write returns **`409 Conflict`**, whereas a strictly newer `RecordsWrite` against a tombstoned record is rejected with status **`400`** (`RecordsWriteNotAllowedAfterDelete`). During `applyReplicatedMessage`, a valid write beaten by an existing delete is stored non-latest to preserve tombstone visibility metadata and returns `{ kind: "Superseded" }`.
 
 #### `RecordsSubscribe`
 
-`RecordsSubscribe` creates a real-time subscription to record events (writes and deletes) matching specified filters. It supports two modes:
+`RecordsSubscribe` creates a real-time subscription to record events (writes and deletes) matching specified filters. It operates in two modes:
 
-- **Snapshot mode** (default, no cursor): Atomically returns the current matching records as an initial snapshot alongside the subscription. This eliminates the race condition that would exist if clients had to query and subscribe separately — no events are missed between establishing the subscription and receiving the current state.
-- **Cursor mode** (with cursor): Replays missed events from the [[ref:EventLog]] starting after a previously persisted [[ref:Progress Token]], sends an EOSE (End-of-Stored-Events) marker, then continues with live events. This enables clients to reconnect after a disconnect without missing or re-fetching data.
+- **Snapshot mode** (no `cursor`): Atomically registers the live event listener, queries the current visible state (applying `$recordLimit` occupancy, `$encryption/audience` projection, and encryption-control visibility), and returns both the subscription and initial `entries` (plus optional pagination `cursor`). No EOSE marker is emitted.
+- **Cursor mode** (with `cursor` [[ref:Progress Token]]): Delegates to the [[ref:EventLog]] to replay stored matching events after the cursor, emit an EOSE marker, and transition seamlessly to live delivery. `dateSort` and `pagination` are ignored; no `entries` or pagination `cursor` are returned on the reply.
 
-This requires an [[ref:EventLog]] to be configured on the DWN.
+Requires an [[ref:EventLog]] to be configured; otherwise returns status `501` (`RecordsSubscribeEventLogUnimplemented`).
 
 ##### Descriptor
 
-- The message object ****MUST**** contain a `descriptor` property composed as follows:
-  - `interface` — ****MUST**** be `"Records"`.
-  - `method` — ****MUST**** be `"Subscribe"`.
-  - `messageTimestamp` — ****MUST**** be an [[spec:rfc3339]] timestamp.
-  - `filter` — ****MUST**** be present. Uses the same filter format as [RecordsQuery](#recordsquery).
-  - `dateSort` — ****MAY**** be present. Controls ordering of the initial `entries`. Same values as [RecordsQuery Date Sort](#date-sort).
-  - `pagination` — ****MAY**** be present. Controls pagination of the initial `entries`. Same format as [RecordsQuery Pagination](#pagination). Only applicable in no-cursor mode.
-  - `cursor` — ****MAY**** be present. A [[ref:Progress Token]] obtained from a prior subscription event or EventLog interaction. When present, the subscription operates in **cursor mode** (see [Processing](#processing)). When absent, the subscription operates in **snapshot mode**.
-  - `permissionGrantId` — ****MAY**** be present.
-- The message ****MAY**** contain an `authorization` property. Anonymous subscriptions for published records are permitted.
+- `interface` — ****MUST**** be `"Records"`.
+- `method` — ****MUST**** be `"Subscribe"`.
+- `messageTimestamp` — ****MUST**** be an ISO 8601 microsecond UTC timestamp.
+- `filter` — ****MUST**** be a `RecordsFilter` object. Subject to nested `modulePath` scope validation (with an exception allowing omitted `contextId`/`parentId` when `cursor === undefined`, `pagination.limit !== undefined`, and no nested `moduleRole` is invoked).
+- `dateSort` — ****MAY**** be present (snapshot mode only; defaults to `createdAscending`).
+- `pagination` — ****MAY**** be present (snapshot mode only).
+- `cursor` — ****MAY**** be present. A [[ref:Progress Token]] selecting cursor mode.
+- `permissionGrantId` — ****MAY**** be present.
+- `authorization` — ****MAY**** be present (`authorization-delegated-grant.json`). Anonymous subscriptions for published records are permitted.
 
-##### Processing
+##### Processing and `ProgressGap`
 
-`RecordsSubscribe` operates in one of two modes depending on whether `cursor` is present in the descriptor:
+In cursor mode, if the provided `cursor` token is no longer replayable (for example, `stream_mismatch`, `epoch_mismatch`, `token_too_new`, `message_mismatch`, or `token_too_old`), the DWN ****MUST**** return status `410` with:
 
-**Snapshot mode** (no `cursor`): For clients subscribing for the first time. The DWN ****MUST**** perform the following steps atomically:
-
-1. **Register the event listener** for the subscription filter. From this point, any matching events are captured.
-2. **Query the current state** using the same filter, authorization, and pagination parameters. This produces the initial snapshot.
-3. **Return both** the subscription and the initial entries in a single response.
-
-This ordering ensures that any write occurring between steps 1 and 2 is delivered via the event listener. The client may receive duplicate events for records that appear in both the initial entries and the event stream; clients ****SHOULD**** deduplicate by `messageCid`.
-
-**Cursor mode** (with `cursor`): For clients reconnecting after a disconnect. The DWN ****MUST**** delegate to the [[ref:EventLog]]:
-
-1. **Subscribe to the EventLog** with the provided cursor token and filters. The EventLog replays stored events after that position, delivers an EOSE (End-of-Stored-Events) marker, then continues with live events.
-2. **Return** the subscription. No `entries` array is included in the response — all events (catch-up and live) are delivered through the subscription callback.
-
-If the provided cursor token is no longer replayable (for example, retention truncation or stream epoch mismatch), the DWN MUST return status `410` with error code `ProgressGap` and include `requested`, `oldestAvailable`, and `latestAvailable` progress tokens.
-
-The catch-up → live transition (including buffering and deduplication of events that arrive during replay) is owned by the [[ref:EventLog]] implementation. The `dateSort` and `pagination` descriptor fields are ignored in cursor mode.
+```json
+{
+  "status": { "code": 410, "detail": "Progress token gap" },
+  "error": {
+    "code": "ProgressGap",
+    "requested": { ... },
+    "oldestAvailable": { ... },
+    "latestAvailable": { ... },
+    "reason": "epoch_mismatch"
+  }
+}
+```
 
 ##### Response
 
-**Snapshot mode** response (no `cursor` in descriptor):
-
+**Snapshot mode** (no `cursor`):
 ```json
 {
   "status": { "code": 200, "detail": "OK" },
@@ -1247,17 +1378,11 @@ The catch-up → live transition (including buffering and deduplication of event
     "close": "<function>"
   },
   "entries": [ ... ],
-  "cursor": { ... }
+  "cursor": { "messageCid": "bafy...", "value": "..." }
 }
 ```
 
-- `subscription.id` — a unique identifier for the subscription.
-- `subscription.close()` — terminates the subscription.
-- `entries` — an array of matching `RecordsWrite` messages representing the current state at subscription time. Same format as [RecordsQuery Response](#response-1). Entries for non-initial writes include an `initialWrite` property. If no records match, `entries` ****MUST**** be an empty array.
-- `cursor` — a **pagination cursor** for fetching additional pages of historical records via `RecordsQuery` with the same filter. This is distinct from the EventLog cursor on subscription events.
-
-**Cursor mode** response (with `cursor` in descriptor):
-
+**Cursor mode** (with `cursor`):
 ```json
 {
   "status": { "code": 200, "detail": "OK" },
@@ -1268,16 +1393,11 @@ The catch-up → live transition (including buffering and deduplication of event
 }
 ```
 
-No `entries` or pagination `cursor` are returned. All events — both catch-up replays and live — are delivered through the subscription callback (see [Subscription Events](#subscription-events)).
-
-If the DWN does not have an [[ref:EventLog]] configured, it ****MUST**** return status `501`.
-
 ##### Subscription Events
 
-The subscription delivers messages as a discriminated union. Each message has a `type` field:
+Subscription callbacks receive a 3-way discriminated union (`SubscriptionMessage`) serialized sequentially per subscription:
 
-**Event** (`type: "event"`): A record write or delete event.
-
+**Event** (`type: "event"`):
 ```json
 {
   "type": "event",
@@ -1287,19 +1407,23 @@ The subscription delivers messages as a discriminated union. Each message has a 
     "position": "<monotonic-position>",
     "messageCid": "<message-cid>"
   },
+  "seq": "<monotonic-position>",
+  "messageCid": "<message-cid>",
+  "isLatestBaseState": true,
+  "module": "https://example.com/modules/social",
+  "encodedData": "<optional-base64url>",
   "event": {
     "message": { ... },
     "initialWrite": { ... }
   }
 }
 ```
+- `cursor` — [[ref:Progress Token]] to persist for reconnection.
+- `seq`, `messageCid`, `isLatestBaseState`, `module`, `encodedData` — optional top-level feed metadata attached by the durable event log. Inline `encodedData` is carried at the top level and detached from `event.message` and `event.initialWrite`.
+- `event.message` — the `RecordsWrite` or `RecordsDelete` message.
+- `event.initialWrite` — the [[ref:Initial Write]] for updates and deletes.
 
-- `cursor` — a [[ref:Progress Token]]. Clients ****SHOULD**** persist this value so they can resume the subscription from this point after a disconnect by passing it as the `cursor` descriptor field in a new `RecordsSubscribe`.
-- `event.message` — the `RecordsWrite` or `RecordsDelete` message that triggered the event.
-- `event.initialWrite` — the [[ref:Initial Write]] of the record (present for updates and deletes to provide the record's immutable properties).
-
-**EOSE** (`type: "eose"`): End-of-Stored-Events marker. Only delivered when the subscription was created with a `cursor` (cursor mode). Signals that all stored events after the provided cursor have been replayed. All subsequent messages are live events.
-
+**EOSE** (`type: "eose"`): Delivered only in cursor mode after replay completes.
 ```json
 {
   "type": "eose",
@@ -1307,46 +1431,66 @@ The subscription delivers messages as a discriminated union. Each message has a 
     "streamId": "<stream-id>",
     "epoch": "<stream-epoch>",
     "position": "<monotonic-position>",
-    "messageCid": "<message-cid>"
+    "messageCid": "<optional-message-cid>"
   }
 }
 ```
+- `cursor` — the frozen high-water progress token captured at catch-up start (`bounds.latest`, or the input `cursor` if the tenant log is empty).
 
-- `cursor` — the progress token of the last replayed stored event. If no stored events matched, this echoes the input cursor token (meaning the client was already caught up).
+**Error** (`type: "error"`): Terminal subscription error; the DWN closes the subscription immediately after emitting it. Clients ****MUST NOT**** treat `cursor` on an error message as an applied checkpoint.
+```json
+{
+  "type": "error",
+  "cursor": {
+    "streamId": "<stream-id>",
+    "epoch": "<stream-epoch>",
+    "position": "<monotonic-position>",
+    "messageCid": "<optional-message-cid>"
+  },
+  "error": {
+    "code": "RecordsSubscribeDeliveryAuthorizationFailed",
+    "detail": "subscription authorization failed during delivery"
+  }
+}
+```
+Defined error codes on `RecordsSubscribe`:
+- `RecordsSubscribeDeliveryAuthorizationFailed` — terminal grant/role authority loss during delivery revalidation.
+- `RecordsSubscribeDeliveryFailed` — transient/retryable delivery revalidation failure (including `GrantAuthorizationGrantNotYetActive` or unexpected store errors).
+- `RecordsSubscribeProjectionFailed` — failure while evaluating `$recordLimit` occupancy during event delivery.
+- `ProgressGap` — progress gap encountered mid-drain after subscription open.
 
-::: note
-Unlike `RecordsQuery` which returns only `RecordsWrite` messages, the subscription event stream delivers both `RecordsWrite` and `RecordsDelete` events. This enables subscribers to maintain an accurate local view of the record state — including detecting when records are deleted.
-:::
+##### Delivery-Time Authority Revalidation and Projection
 
-::: note
-Subscriptions created without a `cursor` (snapshot mode) never receive an EOSE marker — all messages delivered through the callback are live events.
-:::
+Open-time authorization validates grants and module rules against the signed `messageTimestamp`. Before delivering **each** `event` message, the DWN ****MUST**** run a delivery guard:
 
-##### Authorization
-
-Authorization follows the same pattern as `RecordsQuery`: the [[ref:Tenant]], permission grants, and protocol role-based access are all supported. Anonymous subscriptions are permitted for published records. The same visibility rules apply to both the initial entries and ongoing events.
+1. Revalidate dynamic authority against the **current wall time**: any embedded `authorDelegatedGrant`, any invoked direct `permissionGrantId` (re-fetched from storage), and any resolved `moduleRole` (verifying the role record is still active).
+2. If authority has been revoked or expired (`DwnError` other than `GrantAuthorizationGrantNotYetActive`), emit terminal `RecordsSubscribeDeliveryAuthorizationFailed` and close the subscription. If `GrantAuthorizationGrantNotYetActive` or a non-`DwnError` occurs, emit `RecordsSubscribeDeliveryFailed` and close.
+3. For `RecordsWrite` events, apply encryption-control visibility filtering, current `$encryption/audience` projection, and `$recordLimit` occupancy filtering (silently dropping non-occupant or invisible events; emitting `RecordsSubscribeProjectionFailed` on projection errors).
 
 #### `RecordsDelete`
 
-`RecordsDelete` messages tombstone a record in a [[ref:Decentralized Web Node]]. A delete is a tombstone — the [[ref:Initial Write]] is always retained with `isLatestBaseState=false` to preserve immutable property verification and encryption context.
+`RecordsDelete` messages tombstone a record in a [[ref:Decentralized Web Node]]. Encryption control records (`$encryption/audience`, `$encryption/delivery`) cannot be deleted and ****MUST**** be rejected with status `400`.
 
 ##### Descriptor
 
-- The message object ****MUST**** contain a `descriptor` property composed as follows:
-  - `interface` — ****MUST**** be `"Records"`.
-  - `method` — ****MUST**** be `"Delete"`.
-  - `recordId` — ****MUST**** be the [[ref:Record ID]] of the record to delete.
-  - `prune` — ****MUST**** be a boolean. When `true`, all descendant records (children, grandchildren, etc.) are also deleted via a cascading prune operation. When `false`, only the specified record is tombstoned.
-  - `messageTimestamp` — ****MUST**** be an [[spec:rfc3339]] timestamp.
-- The message ****MUST**** contain an `authorization` property.
+- `interface` — ****MUST**** be `"Records"`.
+- `method` — ****MUST**** be `"Delete"`.
+- `recordId` — ****MUST**** be the [[ref:Record ID]] of the record to delete.
+- `prune` — ****MUST**** be a boolean. When `true`, recursively hard-purges all descendant records across modules via a resumable task and breaks parent ancestry. When `false` (soft delete), tombstones only the specified record while preserving its initial write as parent ancestry for existing or replicated children.
+- `messageTimestamp` — ****MUST**** be an ISO 8601 microsecond UTC timestamp.
+- `permissionGrantId` — ****MAY**** be present.
+- `authorization` — ****MUST**** be present (`authorization-delegated-grant.json`).
+
+##### Delete-Wins Tombstone Lattice and Retained State
+
+1. **Delete wins over writes**: An incoming `RecordsDelete` supersedes any existing `RecordsWrite` regardless of `messageTimestamp`.
+2. **Prune wins over soft delete**: Among competing `RecordsDelete` messages for the same `recordId`, `prune: true` ALWAYS beats `prune: false` regardless of `messageTimestamp`. Within the same class (`prune: true` vs. `prune: true`, or `prune: false` vs. `prune: false`), the newer message by `(messageTimestamp, messageCid)` wins; losing deletes receive `409 Conflict`.
+3. **Retained pre-delete writes**: When storing a `RecordsDelete` as `isLatestBaseState: true`, the DWN retains **both** the `initialWrite` and the newest pre-delete `RecordsWrite` (stripped of `encodedData`, `isLatestBaseState: false`) so mutable tombstone visibility indexes (`published`, `datePublished`, `tags`) remain consistent across replays.
+4. **Soft delete vs. prune ancestry**: A soft delete (`prune: false`) leaves the parent's `initialWrite` usable for parent-chain resolution (`fetchParentRecord`), whereas a `prune: true` tombstone blocks child writes (`ModuleAuthorizationParentRecordNotFound`, classified as `Superseded` during replicated apply). Role lookups treat **any** tombstone (`prune: false` or `prune: true`) as revoking the role.
 
 ##### Cascading Prune
 
-When `prune` is `true`, the implementation ****MUST**** recursively walk all records with a `parentId` matching the deleted record's `recordId` and delete them. This operation is crash-safe — it uses a resumable task system (`ResumableTaskManager`) to ensure completion even if the process is interrupted.
-
-##### Write After Delete
-
-A `RecordsWrite` message for a deleted record ****MUST**** be rejected with status `400`. Once a record is tombstoned via `RecordsDelete`, it cannot be re-opened. A new record with a new Record ID must be created instead.
+When `prune` is `true`, the DWN enqueues a crash-safe resumable task (`ResumableTaskName.RecordsDelete`) that recursively walks all records matching `{ interface: "Records", parentId: recordId }` **without filtering by `module`** (spanning `$ref` cross-module boundaries), deleting grandchildren before children and permanently hard-purging all descendant messages (including their `initialWrite`s) and external data.
 
 ::: example RecordsDelete
 ```json
@@ -1365,17 +1509,16 @@ A `RecordsWrite` message for a deleted record ****MUST**** be rejected with stat
 
 #### `RecordsCount`
 
-`RecordsCount` messages return the count of records matching specified filters without returning the actual record data. This uses the same filter and authorization model as `RecordsQuery`.
+`RecordsCount` messages return the count of live visible records matching specified filters without returning message payloads. It uses the same `RecordsFilter`, nested-path scope validation, `$recordLimit` occupancy projection, `$encryption/audience` current-audience projection, and authorization rules as `RecordsQuery`.
 
 ##### Descriptor
 
-- The message object ****MUST**** contain a `descriptor` property composed as follows:
-  - `interface` — ****MUST**** be `"Records"`.
-  - `method` — ****MUST**** be `"Count"`.
-  - `messageTimestamp` — ****MUST**** be an [[spec:rfc3339]] timestamp.
-  - `filter` — ****MUST**** be a `RecordsFilter` object (same as [RecordsQuery](#recordsquery)).
-  - `permissionGrantId` — ****MAY**** be present.
-- The message ****MAY**** contain an `authorization` property.
+- `interface` — ****MUST**** be `"Records"`.
+- `method` — ****MUST**** be `"Count"`.
+- `messageTimestamp` — ****MUST**** be an ISO 8601 microsecond UTC timestamp.
+- `filter` — ****MUST**** be a `RecordsFilter` object.
+- `permissionGrantId` — ****MAY**** be present.
+- `authorization` — ****MAY**** be present (`authorization-delegated-grant.json`).
 
 ##### Response
 
@@ -1386,30 +1529,22 @@ A `RecordsWrite` message for a deleted record ****MUST**** be rejected with stat
 }
 ```
 
-The implementation is optimized to count without loading full message data. This is useful for UI pagination indicators, quota checks, and other scenarios where only the count is needed.
-
-##### Authorization
-
-Authorization follows the same rules as `RecordsQuery`.
-
 #### Computed Context IDs {#computed-context-ids}
 
-The [[ref:Context ID]] provides a hierarchical path that links records in a parent-child chain within a protocol. Since all records belong to a protocol, every record has a Context ID.
-
-##### Computation
-
-The Context ID is a slash-separated chain of [[ref:Record ID]]s from the root of the protocol hierarchy to the current record:
+The [[ref:Context ID]] provides a slash-separated chain of physical [[ref:Record ID]]s from the root record to the current record across both single-module and composed (`$ref`) hierarchies:
 
 ```
 contextId = rootRecordId/childRecordId/grandchildRecordId/...
 ```
 
-- **Root records** (records at the top level of a protocol's structure) have a Context ID equal to their Record ID: `contextId === recordId`.
-- **Child records** append their own Record ID to the parent's Context ID: `contextId = parentContextId + "/" + recordId`.
+- **Root records** (no physical parent) have `contextId === recordId`.
+- **Child records** have `contextId === parentContextId + "/" + recordId`.
+- **Bounds**: `contextId` ****MUST**** match `^[a-zA-Z0-9]+(\/[a-zA-Z0-9]+)*$`, ****MUST NOT**** exceed 600 characters, and ****MUST NOT**** exceed **10 physical record levels** (`maxRecordNestingDepth = 10`).
+- **Composed `$ref` attachments**: A `$ref` attachment node is virtual and adds **no** segment to `contextId`. A child attached under a `$ref` node appends its `recordId` directly to the referenced physical parent's `contextId`.
 
 ##### Example
 
-Given a protocol with structure `thread > reply > reaction`:
+Given a module with structure `thread > reply > reaction`:
 
 | Record | Record ID | Context ID |
 |--------|-----------|------------|
@@ -1417,135 +1552,127 @@ Given a protocol with structure `thread > reply > reaction`:
 | Reply to thread | `def456` | `abc123/def456` |
 | Reaction to reply | `ghi789` | `abc123/def456/ghi789` |
 
-##### Usage
-
-Context IDs enable hierarchical queries: records within a protocol context can be queried by their `contextId`.
-
 #### Retained Record Processing
 
-Retained messages in the Records interface are `RecordsWrite` and `RecordsDelete` messages that determine the history and current data state of a record. A conforming implementation ****MUST**** perform the following steps to process retained messages:
+Retained messages in the Records interface are `RecordsWrite` and `RecordsDelete` messages that determine the history and current data state of a record.
 
-##### If the message is a `RecordsWrite`:
+##### Processing a `RecordsWrite`:
 
-1. Generate the message's [[ref:Entry ID]] (CID of the descriptor).
-    - ****IF**** the Entry ID matches the `recordId` value of the message, this is an [[ref:Initial Write]]:
-      - ****IF**** an Initial Write already exists for this record, respond with status `409` (conflict) and cease processing.
-      - ****IF**** no Initial Write exists, store the message as the Initial Write and cease processing.
-    - ****ELSE**** the message is an update; continue processing.
-2. Ensure all immutable properties from the Initial Write remain unchanged in the inbound message (`protocol`, `protocolPath`, `schema`, `recipient`, `parentId`, `dateCreated`). If any have been mutated, reject the message with status `400` and cease processing.
-3. Compare the inbound message against the current latest message for the record:
-    - If the inbound message's `messageTimestamp` is **newer** than the existing latest message, store the inbound message as the new latest entry and discard the previous latest (but always retain the Initial Write).
-    - If the `messageTimestamp` values are **equal**, the message with the lexicographically **greater** Entry ID (CID) wins.
-    - If the inbound message is **older** or loses the tiebreaker, respond with status `409` (conflict) and cease processing.
+1. Parse and validate JSON Schema, `encryption` / `encryptionCid`, `attestation`, initial-write `messageTimestamp === dateCreated`, and delegated grant referential integrity.
+2. Check for an existing message with the exact same `messageCid`:
+   - If it exists and is the sole stored message for `recordId`, has no data, and `dataStream` is provided: validate the data against `dataCid`/`dataSize`, store it, and call `completeData()` to promote `isLatestBaseState: true` at a new feed sequence position → return `202 Accepted` + `position`.
+   - Otherwise return `409 Conflict`.
+3. Compute the message's [[ref:Entry ID]] (`CID({ ...descriptor, author })`).
+   - If `entryId === recordId`, this is an [[ref:Initial Write]].
+   - Otherwise, fetch the existing initial write (`400` if absent).
+4. Validate module referential integrity (reject `$ref` writes even by tenant, verify type/schema/dataFormat/binary encryption policy, verify `modulePath` & `roleAudience` encryption entries, verify physical parent & `contextId`, verify role recipient uniqueness, `$size`, `$tags`, `$immutable`, `$squash` eligibility).
+5. Authenticate and authorize the write.
+6. For updates, verify all immutable descriptor properties match the initial write (`400` on change).
+7. Enforce the squash backstop when `$squash: true` (`409` with `errorCode: "ModuleAuthorizationSquashBackstop"` and `info.squashFloorTimestamp` if `messageTimestamp <= newestSquash.messageTimestamp`).
+8. Compare against the newest existing message for `recordId` (whether `RecordsWrite` or `RecordsDelete`) by `(messageTimestamp, messageCid)` (`Message.isNewer`): if the incoming write is not strictly newer, return `409 Conflict`. (A distinct re-signed initial write, e.g. adding `ownerSignature`, may win by lexicographically greater `messageCid` when no newer message exists.)
+9. If the newest existing message is a `RecordsDelete`, reject with `400` (`RecordsWriteNotAllowedAfterDelete`).
+10. Atomically commit the latest-state transition (`commitLatestState`), demoting retained writes and purging superseded intermediate rows and unreferenced blobs. Return `204 No Content` (dataless initial write) or `202 Accepted` (normal write), with `position`.
+11. If `squash: true`, enqueue `ResumableTaskName.RecordsSquash`. Run any core-module `postProcessWrite` hook (e.g., permission revocation cleanup).
 
-::: note
-The [[ref:Initial Write]] is **always retained** — it is never deleted, even when the record is updated or deleted. It is needed for immutable property verification and encryption context.
-:::
+##### Processing a `RecordsDelete`:
 
-##### If the message is a `RecordsDelete`:
-
-1. Ensure the record specified by the inbound message's `recordId` exists. If it does not, respond with status `404` and cease processing.
-2. Compare the inbound message against the current latest message for the record using the same timestamp/CID conflict resolution as `RecordsWrite`. If the inbound message loses, respond with status `409` and cease processing.
-3. Store the `RecordsDelete` as the latest message. Retain the Initial Write with `isLatestBaseState=false`. Discard all intermediate `RecordsWrite` entries and their associated data.
-4. If the `prune` property is `true`, enqueue a resumable task to recursively delete all descendant records (records whose `parentId` matches the deleted record's `recordId`).
+1. Parse and validate the `RecordsDelete` message (`400` on schema, signature-structure, timestamp, or delegated-grant referential integrity failure).
+2. Authenticate the message (`401` if unauthenticated or invalid signature — evaluated before checking whether `recordId` exists).
+3. Ensure the record specified by `recordId` exists (`404` if not found).
+4. Evaluate the delete-wins tombstone lattice (`Records.isDeleteBeatenByExistingTombstone`): a `RecordsDelete` beats any `RecordsWrite`; `prune: true` beats `prune: false`; within the same class, the newer message by `(messageTimestamp, messageCid)` wins (`409 Conflict` if beaten — evaluated before `$encryption/*` rejection and authorization).
+5. Reject deletes targeting `$encryption/*` control records with `400` (`EncryptionControlValidateUnexpectedRecord`), then run `authorizeRecordsDelete` (`401` if unauthorized).
+6. Execute `ResumableTaskName.RecordsDelete` (for **both** `prune: false` and `prune: true`) to atomically commit the `RecordsDelete` as `isLatestBaseState: true` — retaining both `initialWrite` and the newest pre-delete `RecordsWrite` (stripped of `encodedData`, `isLatestBaseState: false`), discarding any other intermediate writes and external data, and when `prune: true` recursively hard-purging all descendants across modules.
 
 #### Squash Writes {#squash-writes}
 
-A squash write is a `RecordsWrite` with `squash: true` in its descriptor. Squash writes provide an atomic "snapshot and purge" primitive for protocol paths that accumulate many immutable records over time — such as collaborative document patches, telemetry streams, or multi-party form contributions. The squash record replaces all older sibling records at the same protocol path and parent context with a single consolidated record, reclaiming storage while preserving a clean base state for future writes.
-
-Squash writes are the `RecordsWrite` analog of `prune` on `RecordsDelete` — a write that causes deletions as a side effect.
+A squash write is a `RecordsWrite` with `squash: true` in its descriptor. Squash writes provide an atomic "snapshot and purge" primitive for module paths that accumulate many records over time — replacing all older sibling records at the same module path and parent context with a single consolidated record.
 
 ##### Requirements
 
-1. The protocol rule set at the record's `protocolPath` ****MUST**** have `$squash: true`. If not, reject with status `400`.
-2. A squash write ****MUST**** be an [[ref:Initial Write]] (a new record). Squash writes that are updates to an existing record ****MUST**** be rejected with status `400`.
-3. Authorization ****MUST**** be evaluated using the `squash` action. If no `$actions` rule explicitly grants the `squash` action, the implementation ****MUST**** fall back to checking the `create` action — any DID authorized to `create` at this path is also authorized to `squash` when no explicit `squash` rule exists. This fallback enables simple protocols to work without additional boilerplate while allowing complex protocols to restrict squash authority to specific roles.
+1. The module rule set at the record's `modulePath` ****MUST**** declare `$squash: true`. Otherwise reject with status `400` (`ModuleAuthorizationSquashNotEnabled`).
+2. A squash write ****MUST**** be an [[ref:Initial Write]] (`entryId === recordId`). Updates with `squash: true` ****MUST**** be rejected with status `400` (`ModuleAuthorizationSquashNotInitialWrite`).
+3. **Explicit `squash` authorization**: Non-owner squash writes ****MUST**** be authorized by an explicit `squash` action in `$actions` (or a valid `Records.Write` permission grant). There is **no** fallback to the `create` action — a rule granting only `create` does not authorize a squash write.
 
 ##### Processing
 
-When a `RecordsWrite` with `squash: true` is successfully stored, the implementation ****MUST**** perform the following additional steps:
+When a `RecordsWrite` with `squash: true` is committed, the DWN enqueues a crash-safe resumable task (`ResumableTaskName.RecordsSquash`) that:
 
-1. **Identify squash targets**: Query all records at the same `protocolPath` within the same parent context whose `messageTimestamp` is strictly less than the squash record's `messageTimestamp`.
-2. **Delete squash targets**: Delete all matching records and their associated data. Each deleted record's [[ref:Initial Write]] is also removed (unlike normal `RecordsDelete` tombstones, squash targets are fully purged — there is no need to retain initial writes for records that have been superseded by a snapshot). This operation is crash-safe — it ****SHOULD**** use a resumable task system to ensure completion even if the process is interrupted.
+1. Queries all sibling records (both `RecordsWrite` and `RecordsDelete`, grouped by `recordId`, excluding the squash record itself) at the same `module`, `modulePath`, and parent context.
+2. Permanently hard-purges all messages (including `initialWrite`s) and external data for every sibling whose newest message has `messageTimestamp < squash.descriptor.messageTimestamp`.
 
-Subscribers are notified of the squash via the `RecordsWrite` event for the squash record itself. No individual delete events are emitted for purged records — this matches the `prune` precedent, where the `RecordsDelete` message with `prune: true` serves as the deletion signal for all descendants. Receiving nodes re-execute the squash processing locally (see [Sync](#sync)).
+No individual delete events are emitted for purged siblings; subscribers and sync peers observe the squash `RecordsWrite` and re-execute the squash purge locally.
 
 ##### Squash Backstop — Rejecting Stale Writes
 
-When processing any `RecordsWrite` (squash or non-squash) at a protocol path with `$squash: true`, the implementation ****MUST**** enforce the squash backstop:
+When processing any `RecordsWrite` (squash or non-squash) at a path with `$squash: true`:
 
-1. Find the most recent squash record (a record with `squash: true`) at the same `protocolPath` within the same parent context.
-2. If one exists and the inbound message's `messageTimestamp` is less than or equal to the squash record's `messageTimestamp`, reject the inbound message with status `409` (conflict) and cease processing.
+1. Find the latest live squash record (`squash: true`, `isLatestBaseState: true`) at the same `module`, `modulePath`, and parent context.
+2. If one exists and `incoming.messageTimestamp <= newestSquash.messageTimestamp`, reject with status `409`, `errorCode: "ModuleAuthorizationSquashBackstop"`, and `status.info: { squashFloorTimestamp: newestSquash.descriptor.messageTimestamp }`.
 
-This prevents late-arriving records that predate a squash from being accepted. The squash record acts as a temporal floor — no record older than the most recent squash can exist at that path and context.
+##### Recursive Squash and Interaction with Other Directives
 
-##### Recursive Squash
+- A subsequent squash write with a newer `messageTimestamp` purges the earlier squash record plus any records written between them, enabling recursive compaction.
+- **`$immutable`**: Pairs with `$squash: true` for append-only logs with periodic compaction.
+- **`$recordLimit`**: Caps the read-time visible window per direct parent context; squashing reduces the live record count so new records remain inside the visible window.
+- **`$ref` composition**: Paths with `$squash: true` (or any path with a `$squash: true` physical ancestor) cannot be targeted by `$ref` attachments in composed modules (`ModulesConfigureInvalidRefTargetSquash`).
 
-A squash record is itself a normal record at its protocol path. A subsequent squash write with a newer `messageTimestamp` will delete the earlier squash record along with any records written after it. This enables recursive compaction for long-lived documents — each squash consolidates the previous snapshot plus all subsequent patches into a new snapshot.
+### Modules
 
-##### Query Behavior After Squash
+[[ref:Decentralized Web Nodes]] act as a general substrate for decentralized applications and services. The Modules interface provides a mechanism for declaratively encoding an application's data rules — including record types, hierarchical relationships, cross-module composition, access control, read-time visibility limits, encryption policy, and tag validation. All records in a DWN ****MUST**** belong to a module.
 
-After a squash, a `RecordsQuery` at the squashed protocol path and parent context returns:
+Two built-in **Core Modules** are always present in every DWN instance without requiring tenant installation:
+1. **Permissions Module** (`https://identity.foundation/dwn/permissions`) — manages `request`, `grant`, and `grant/revocation` records.
+2. **Encryption Module** (`https://identity.foundation/dwn/modules/encryption`) — manages `grantKey` and `wrappedGrantKey` records.
 
-1. The squash record (the snapshot)
-2. Any records with `messageTimestamp` newer than the squash record
+Module definition lookups resolve built-in core modules before consulting tenant-installed `ModulesConfigure` records in the `MessageStore`.
 
-This gives clients everything they need to reconstruct the current state — the base snapshot plus any patches applied on top of it — without stale or redundant data.
+#### `ModulesConfigure`
 
-##### Interaction with Other Directives
-
-- **`$immutable`**: Squash writes pair naturally with `$immutable`. An `$immutable` path with `$squash: true` creates an append-only log with periodic compaction — records cannot be updated, but a squash can consolidate them.
-- **`$recordLimit`**: When a `$recordLimit` is set with `strategy: "reject"`, the record limit can serve as a natural pressure valve that forces periodic squashing. Once the limit is reached, no new records can be created until a squash reduces the count.
-- **`$role`**: Squash authority can be scoped to a specific role via `$actions`, enabling patterns like leader election where only a designated editor role can compact the document history.
-
-### Protocols
-
-[[ref:Decentralized Web Nodes]] are designed to act as the substrate upon which a wide variety of decentralized applications and services can be written. Protocols introduces a mechanism for declaratively encoding an app or service's underlying protocol rules, including segmentation of records, relationships between records, data-level requirements, and constraints on how participants interact with a protocol. All records in a DWN ****MUST**** belong to a protocol, ensuring that access control, encryption, and structural rules are always governed by a protocol definition. With the DWN Protocols mechanism, one can model the underpinning protocols for a vast array of use cases in a way that enables interop-by-default between app implementations that ride on top of them.
-
-#### `ProtocolsConfigure`
-
-`ProtocolsConfigure` messages install or update a protocol definition in a [[ref:Decentralized Web Node]].
+`ModulesConfigure` messages install or update a module definition in a [[ref:Decentralized Web Node]].
 
 ##### Descriptor
 
-- The message object ****MUST**** contain a `descriptor` property composed as follows:
-  - `interface` — ****MUST**** be `"Protocols"`.
-  - `method` — ****MUST**** be `"Configure"`.
-  - `messageTimestamp` — ****MUST**** be an [[spec:rfc3339]] timestamp.
-  - `definition` — ****MUST**** be a [Protocol Definition](#protocol-definitions) object.
-  - `permissionGrantId` — ****MAY**** be present.
-- The message ****MUST**** contain an `authorization` property.
+- `interface` — ****MUST**** be `"Modules"`.
+- `method` — ****MUST**** be `"Configure"`.
+- `messageTimestamp` — ****MUST**** be an ISO 8601 microsecond UTC timestamp.
+- `definition` — ****MUST**** be a [Module Definition](#module-definitions) object.
+- `permissionGrantId` — ****MAY**** be present.
+- `authorization` — ****MUST**** be present (`authorization-delegated-grant.json`).
 
 ##### Processing Instructions
 
-When processing a `ProtocolsConfigure` message, a conforming implementation ****MUST**** perform the following steps:
+When processing a `ModulesConfigure` message, a conforming implementation ****MUST**** perform the following steps:
 
-1. Validate the `definition` against the Protocol Definition schema, including code-level validation of `uses` (alias patterns, URL normalization, no self-references), `$ref` constraints (root-level only, pure attachment point), and cross-protocol `role`/`of` alias validity.
-2. If the definition contains a `uses` property (cross-protocol references), verify that: all referenced protocols are already installed in the DWN; all `$ref` type paths exist in the referenced protocol's structure; all cross-protocol `role` paths point to `$role: true` nodes; and all cross-protocol `of` paths exist in the referenced protocol's structure.
-3. **Version tracking**: All `ProtocolsConfigure` messages for the same `protocol` URI ****MUST**** be stored, not just the newest. The implementation ****MUST**** track which version is the latest via an `isLatestBaseState` flag (or equivalent). This is required for **temporal protocol governance**: records created under an older protocol version continue to be governed by that version's rules. When evaluating protocol authorization, the implementation ****MUST**** use the protocol definition that was active at the time the governed record was created (`messageTimestamp` of the governing `ProtocolsConfigure` ****MUST**** be less than or equal to the `messageTimestamp` of the record being authorized).
-4. **Conflict resolution**: If a configuration already exists for the same `protocol` URI with the same `messageTimestamp`, the message with the lexicographically greater CID wins.
-5. Perform any indexing, setup, or optimization processes required to enforce the protocol rules.
-6. Validate key-agreement and encryption configuration: a protocol definition with any type whose `encryptionRequired` is `true` ****MUST**** declare top-level `$keyAgreement`, and each path whose type has `encryptionRequired: true` ****MUST**** resolve a `$keyAgreement` directive from the protocol definition that owns the encrypted path. A path with `$role: true` ****MUST NOT**** resolve to a type with `encryptionRequired: true`; role records remain visible authorization state. Each read rule on an encrypted path ****MUST**** resolve through actor-chain or role-audience selection; a `who: "anyone"` read rule is invalid on an encrypted path. If that path grants encrypted read access through a `role`, the referenced role path ****MUST**** have `$role: true` and `$keyAgreement` in its owning protocol definition.
-7. Store the configuration.
-8. **Config-validity reconciliation**: After storing a `ProtocolsConfigure`, the implementation ****MUST**** re-evaluate stored initial `RecordsWrite` messages for that protocol against the governing protocol definition now known for each record's initial `messageTimestamp`. A record whose initial write remains valid under an older governing protocol definition ****MUST NOT**** be removed merely because a later protocol definition is stricter. A record whose now-known governing definition clearly does not permit its initial write ****MUST**** be removed from the local active record set. This reconciliation is limited to config-owned checks such as type/schema/dataFormat/encryption, size, tags, squash eligibility, role-recipient shape, and static create-action allowance. It ****MUST NOT**** re-run live grant, role, delegate, parent, or record-limit authorization; if validity depends on a missing dependency record, the stored record ****MUST**** be preserved. Descendant records ****MUST**** be evaluated independently rather than cascade-purged. The implementation ****MUST NOT**** synthesize a `RecordsDelete` tombstone unless it can produce a valid authorization for that delete; local purge/repair is acceptable. Stateful admission constraints such as `$recordLimit` are enforced when processing inbound `RecordsWrite` messages and need not be replayed during config-validity reconciliation.
+1. **Parse, reserved namespace check, and static validation**: Reject any definition declaring `$encryption` in `types` or anywhere in `structure` with status `400` (`ModulesConfigureReservedEncryptionControlPath`), enforce maximum local nesting depth of `10` (`ModulesConfigureRecordNestingDepthExceeded`), and validate against `modules-configure.json`, `module-definition.json`, and `module-rule-set.json` (Draft 2020-12), plus code-level checks on URL normalization, `uses` (alias regex, unique URIs, no self-reference), `$ref` constraints (root-level only, local children required, no type collision, forbidden directives), `$actions` rules, `$role` rules, `$size` (`max >= min`), `$recordLimit` (`1 <= max <= 1000`, forbidden on `$role`), and `$keyAgreement` requirements.
+2. **Authenticate and authorize**: Verify message signatures and authorize via `authorizeModulesConfigure` (tenant, `authorDelegatedGrant`, or `permissionGrantId` with `Modules`/`Configure` scope; `401` on failure).
+3. **Composition dependency validation**: Resolve the module dependency graph at `message.descriptor.messageTimestamp` (executed before duplicate-CID and encryption-immutability checks): all referenced `uses` modules ****MUST**** be installed (`ModulesConfigureComposedModuleNotInstalled`), the dependency graph ****MUST NOT**** contain cycles (`ModulesConfigureInvalidUsesCycle`), every `$ref` target ****MUST**** resolve to a valid concrete non-squashable target with distinct canonical `[owningModuleUri, owningModulePath]` and resolved physical depth `<= 10`, and all cross-module `role` and `of` references ****MUST**** resolve cleanly (including `$keyAgreement` on roles referenced by encrypted read rules).
+4. **Duplicate check**: If an identical `messageCid` is already stored for the tenant, reject with status `409`.
+5. **Encryption policy immutability**: If `encryptionRequired` changes for any surviving path compared to the current newest configuration and any non-control `RecordsWrite` exists at that path whose encryption presence disagrees with the incoming policy, reject with status `400` (`ModulesConfigureEncryptionPolicyImmutable`). Changing encryption policy requires a new versioned module URI.
+6. **Same-URI upgrade and reverse-dependent contract checks**:
+   - If the incoming configuration becomes the newest active head (`incomingMessageIsNewest`):
+     - Also validate its dependency graph against the current active module snapshot.
+     - If a previous active configuration exists, enforce [Same-URI Upgrade Compatibility](#module-upgrades) on both the module itself and the transitive closure of all currently installed reverse-dependent modules that reference it via `uses`. Reject breaking updates with status `400` (`ModulesConfigureInvalidUsesUpdate` or `ModulesConfigureIncompatibleContractUpdate`).
+   - If the incoming configuration is historical (`incomingMessageIsNewest === false`, i.e., older than an already-stored newer configuration): validate only against its own governing-time dependencies and store it with `isLatestBaseState: false` (`202 Accepted`), without substituting it into current dependents.
+7. **Version tracking and conflict resolution**: All `ModulesConfigure` messages for the same `module` URI ****MUST**** be retained so historical temporal governance remains reproducible. The newest configuration by `(messageTimestamp, messageCid)` is marked `isLatestBaseState: true` (demoting any prior head to `false`).
+8. **Config-validity reconciliation**: After storing any `ModulesConfigure` (whether active head or historical), re-evaluate stored initial `RecordsWrite` messages for that `module` against the governing module graph for each record's initial `messageTimestamp`:
+   - Revalidate only config-owned checks: `$encryption/*` stored-control validity, concrete non-`$ref` path existence, type/schema/dataFormat/binary encryption policy, `$keyAgreement` `modulePath` entry presence, role recipient presence, `$size`, `$tags`, `$squash` eligibility, and static create/squash action allowance (without checking live grants, role records, parent records, or delegates).
+   - Classify each record as `valid`, `invalid` (strictly for the explicit set of config-validity `DwnErrorCode`s), or `unknown` (missing dependencies or non-config errors).
+   - Preserve `valid` and `unknown` records; purge `invalid` records from local storage without synthesizing a `RecordsDelete` tombstone and without cascading to descendants (each descendant is evaluated independently).
 
 ##### Authorization
 
-The author of a `ProtocolsConfigure` message ****MUST**** be the [[ref:Tenant]], a delegate of the tenant, or hold a valid [[ref:Permission Grant]] with `Protocols`/`Configure` scope.
+The author of a `ModulesConfigure` message ****MUST**** be the [[ref:Tenant]], an author delegate holding a valid `Modules.Configure` delegated grant, or hold a direct [[ref:Permission Grant]] with `Modules`/`Configure` scope covering the target module URI.
 
-#### Protocol Definitions
+#### Module Definitions {#module-definitions}
 
-Protocol Definition objects are declarative rule sets that specify the types, hierarchical relationships, access control, size constraints, encryption requirements, and tag schemas for records within a protocol.
+Module Definition objects are declarative rule sets specifying types, hierarchical structure, composition dependencies, access control, size constraints, visibility limits, encryption requirements, and tag schemas.
 
 ```json
 {
-  "protocol": "https://example.com/protocol/social",
+  "module": "https://example.com/modules/social",
   "published": true,
-  "uses": {
-    "identity": "https://example.com/protocol/identity"
-  },
   "$keyAgreement": {
-    "publicKeyJwk": { "kty": "OKP", "crv": "X25519", "x": "<derived-protocol-public-key>" }
+    "publicKeyJwk": { "kty": "OKP", "crv": "X25519", "x": "hSDwCYkwp1R0i33ctD73Wg2_Og0mOBr066SpjqqbTmo" }
   },
   "types": {
     "thread": {
@@ -1575,14 +1702,13 @@ Protocol Definition objects are declarative rule sets that specify the types, hi
         "priority": { "type": "number", "minimum": 1, "maximum": 5 }
       },
       "$actions": [
-        { "who": "anyone", "can": ["create"] },
-        { "who": "author", "of": "thread", "can": ["update", "delete"] },
+        { "who": "anyone", "can": ["create", "update", "delete"] },
         { "role": "thread/participant", "can": ["read"] }
       ],
       "participant": {
         "$role": true,
         "$keyAgreement": {
-          "publicKeyJwk": { ... }
+          "publicKeyJwk": { "kty": "OKP", "crv": "X25519", "x": "3p7bfXt9wbTTW2HC7OQ1Nz-DQ8hbeGdNrfx-FG-IK08" }
         },
         "$actions": [
           { "who": "author", "of": "thread", "can": ["create", "delete"] }
@@ -1591,16 +1717,15 @@ Protocol Definition objects are declarative rule sets that specify the types, hi
       "reply": {
         "$size": { "max": 5000 },
         "$keyAgreement": {
-          "publicKeyJwk": { ... }
+          "publicKeyJwk": { "kty": "OKP", "crv": "X25519", "x": "m3HsJL1iLplza9_c3fM4c3B8Q4u8m1p4yQ6wR9vL2nM" }
         },
         "$actions": [
-          { "role": "thread/participant", "can": ["create", "read"] },
-          { "who": "author", "of": "reply", "can": ["update", "delete"] }
+          { "role": "thread/participant", "can": ["create", "read", "update", "delete"] }
         ],
         "image": {
           "$size": { "max": 5000000 },
           "$actions": [
-            { "who": "author", "of": "reply", "can": ["create"] },
+            { "who": "author", "of": "thread/reply", "can": ["create"] },
             { "role": "thread/participant", "can": ["read"] }
           ]
         }
@@ -1610,395 +1735,173 @@ Protocol Definition objects are declarative rule sets that specify the types, hi
 }
 ```
 
-##### Protocol Definition Properties
+##### Module Definition Properties
 
-- `protocol` — ****MUST**** be a URI that uniquely identifies the protocol.
-- `published` — ****MUST**** be a boolean. When `true`, the protocol configuration is discoverable via unauthenticated `ProtocolsQuery`.
-- `uses` — ****MAY**** be present. An object mapping alias strings to protocol URIs for [cross-protocol composition](#cross-protocol-composition). If present, it ****MUST**** have at least one entry. Alias keys ****MUST**** match the pattern `^[a-zA-Z][a-zA-Z0-9_-]*$`. Values ****MUST**** be valid, normalized protocol URIs. A protocol ****MUST NOT**** reference itself via `uses`.
-- `types` — ****MUST**** be an object defining the record types in the protocol. Each key is a type name, and each value is a [Protocol Type](#protocol-types) object.
-- `structure` — ****MUST**** be an object defining the hierarchical structure and rules. Each key ****MUST**** match a type name from `types` (unless it has a `$ref` directive — see [Cross-Protocol Composition](#cross-protocol-composition)), and each value is a [Protocol Rule Set](#protocol-rule-sets).
-- `$keyAgreement` — ****MAY**** be present, and is required when the protocol contains any type with `encryptionRequired: true`. It is the protocol-scoped key-agreement public key for the derivation path `["protocolPath", "<protocol-uri>"]`. The configuring DID derives and retains the corresponding private key locally. This declaration is not a fallback record-encryption key for encrypted application paths and does not by itself require records to be encrypted.
+- `module` — ****MUST**** be a normalized URI uniquely identifying the module.
+- `published` — ****MUST**** be a boolean. When `true`, the configuration is discoverable via unauthenticated `ModulesQuery`.
+- `uses` — ****MAY**** be present. Maps short alias strings (`^[a-zA-Z][a-zA-Z0-9_-]*$`) to normalized external module URIs (`minProperties: 1`, `additionalProperties: false`). A module ****MUST NOT**** reference itself, ****MUST NOT**** map two aliases to the same module URI (`ModulesConfigureDuplicateUsesModule`), and ****MUST NOT**** introduce a transitive dependency cycle (`ModulesConfigureInvalidUsesCycle`).
+- `types` — ****MUST**** be an object defining record types (`^[^$].*$` keys only; `$`-prefixed names forbidden). Each value is a [Module Type](#module-types) object.
+- `structure` — ****MUST**** be an object defining the hierarchical structure (`^[^$].*$` keys only). Each key ****MUST**** match a type name in `types` unless the node declares `$ref`. Each value is a [Module Rule Set](#module-rule-sets).
+- `$keyAgreement` — ****MAY**** be present, and is ****REQUIRED**** when any type sets `encryptionRequired: true`. Publishes the module-scoped X25519 public key for derivation path `["modulePath", "<module-uri>"]`. Modules that declare `$role: true` nodes (even without encrypted application types) also populate `$keyAgreement` so encrypted consumer modules can seal role audiences under the provider's role paths.
 
-##### Protocol Types
+##### Module Types {#module-types}
 
-Each type object ****MAY**** contain:
-- `schema` — A URI identifying the JSON schema for records of this type. **Optional**.
-- `dataFormats` — An array of [IANA Media Type](https://www.iana.org/assignments/media-types/media-types.xhtml) strings. **Optional**.
-- `encryptionRequired` — A boolean. When `true`, all records of this type ****MUST**** include encryption, the protocol definition ****MUST**** declare top-level `$keyAgreement`, and each structure path for this type ****MUST**** declare `$keyAgreement` on the corresponding rule set. Types used at `$role: true` paths ****MUST NOT**** set `encryptionRequired: true`. **Optional**.
+Each type object ****MAY**** contain (`additionalProperties: false`):
+- `schema` — Optional normalized schema URI.
+- `dataFormats` — Optional non-empty array of media type strings.
+- `encryptionRequired` — Optional boolean. Enforces a **strict binary encryption policy**:
+  - When `true`, all `RecordsWrite` messages of this type ****MUST**** include top-level `encryption`, the module ****MUST**** declare top-level `$keyAgreement`, and every concrete path for this type ****MUST**** declare `$keyAgreement`.
+  - When `false` or omitted, `RecordsWrite` messages of this type ****MUST NOT**** include `encryption` (`ModuleAuthorizationEncryptionNotAllowed`).
 
-##### Protocol Actions
+##### Module Actions {#module-actions}
 
-The `$actions` array defines access control rules. Each action rule takes one of two forms:
+The `$actions` array (`minItems: 1`) defines access control rules. Each rule takes one of two forms (`additionalProperties: false`):
 
-**Actor-based rules** (using `who`):
-```json
-{ "who": "anyone" | "author" | "recipient", "of": "<type-name>", "can": [...] }
+**Actor-based rules** (`who`):
+```ts
+{ "who": "anyone" | "author" | "recipient", "of"?: "<path-or-alias:path>", "can": ModuleAction[] }
 ```
-- `who` — ****MUST**** be `"anyone"`, `"author"`, or `"recipient"`.
-- `of` — ****MAY**** be present. When `who` is `"author"` or `"recipient"`, `of` scopes the check to the record at the referenced type path. For local references, `of` ****MUST**** reference the current type or an ancestor in the protocol hierarchy. For cross-protocol references (see [Cross-Protocol Composition](#cross-protocol-composition)), `of` uses the `alias:path` format (e.g., `"threads:thread"`) and is matched by both `protocol` URI and `protocolPath`. When `who` is `"anyone"`, `of` ****MUST**** be omitted.
-- `can` — ****MUST**** be an array of action strings.
 
-**Role-based rules** (using `role`):
-```json
-{ "role": "<protocol-path>", "can": [...] }
+**Role-based rules** (`role`):
+```ts
+{ "role": "<path-or-alias:path>", "can": ModuleAction[] }
 ```
-- `role` — ****MUST**** be the [[ref:Protocol Path]] of a type with `$role: true`. For local roles, this is a path within the same protocol (e.g., `"thread/participant"`). For cross-protocol roles, this uses the `alias:path` format (e.g., `"threads:thread/participant"`) where the alias maps to an external protocol's URI via the `uses` map and the path points to a `$role: true` node in that protocol.
-- `can` — ****MUST**** be an array of action strings.
 
-The following action values are defined:
+Defined `ModuleAction` values:
 
 | Action | Description |
 |--------|-------------|
-| `create` | Create a new record (initial write) |
-| `read` | Read, query, subscribe, and count records. This single action authorizes all read-oriented operations: `RecordsRead`, `RecordsQuery`, `RecordsSubscribe`, and `RecordsCount`. |
+| `create` | Create a new record (initial write without `squash: true`) |
+| `read` | Unified read action covering `RecordsRead` (all actor/role rules), and `RecordsQuery`/`RecordsSubscribe`/`RecordsCount` plus role-authorized `MessagesQuery`/`MessagesSubscribe` (when invoked via `moduleRole`; non-role `read` rules unlock unpublished records on `RecordsRead` only) |
 | `update` | Update a record authored by the same DID |
-| `co-update` | Update a record authored by a different DID |
-| `delete` | Delete a record authored by the same DID |
-| `co-delete` | Delete a record authored by a different DID |
-| `prune` | Cascading delete of a record and descendants authored by the same DID |
-| `co-prune` | Cascading delete of a record and descendants authored by a different DID |
-| `squash` | Create a squash (snapshot) record that atomically deletes all older sibling records at the same protocol path within the same parent context. Only valid at protocol paths with `$squash: true`. If no `$actions` rule explicitly grants `squash`, authorization falls back to the `create` action — any DID with `create` permission can squash. |
+| `co-update` | Update a record authored by any DID (different or same author) |
+| `delete` | Delete (`prune: false`) a record authored by the same DID |
+| `co-delete` | Delete (`prune: false`) a record authored by any DID |
+| `prune` | Cascading delete (`prune: true`) of a record and descendants authored by the same DID |
+| `co-prune` | Cascading delete (`prune: true`) of a record and descendants authored by any DID |
+| `squash` | Create an initial `RecordsWrite` with `squash: true` at a `$squash: true` path. Requires an explicit `squash` rule — **no fallback to `create`**. |
 
-::: note
-There are no separate `query`, `subscribe`, or `count` action values. The `read` action serves as the unified access control for all read-oriented operations. This simplifies protocol definitions while ensuring consistent authorization semantics.
-:::
+**Mandatory `$actions` Validation Rules (rejected with `400` on violation):**
+1. **`of` rules**:
+   - `who: "anyone"` ****MUST NOT**** specify `of` (`ModulesConfigureInvalidActionOfNotAllowed`).
+   - `who: "author"` ****MUST**** specify `of` (`ModulesConfigureInvalidActionMissingOf`).
+   - `who: "recipient"` with `of` omitted ****MAY**** only grant actions from `["co-update", "co-delete", "co-prune"]` (`ModulesConfigureInvalidRecipientOfAction`).
+   - When `of` is present, its target ****MUST**** resolve to the current node or one of its physical ancestors (`ModulesConfigureInvalidActionOfNotAnAncestor`).
+2. **Self-mutation requires `create`**: Any action rule granting `update`, `delete`, or `prune` in `can` ****MUST**** also include `create` in the same rule's `can` array (`ModulesConfigureInvalidActionUpdateWithoutCreate`, `ModulesConfigureInvalidActionDeleteWithoutCreate`, `ModulesConfigureInvalidActionPruneWithoutCreate`).
+3. **No duplicate rules**: Within a single rule set's `$actions`, no two rules may reference the same canonical role `[owningModuleUri, owningModulePath]` (`ModulesConfigureDuplicateRoleInRuleSet`), and no two actor rules may share the same `(who, canonical of)` (`ModulesConfigureDuplicateActorInRuleSet`).
+4. **Encrypted paths forbid `anyone` read**: A path whose type has `encryptionRequired: true` ****MUST NOT**** grant `read` to `who: "anyone"` (`ModulesConfigureInvalidEncryptedAnyoneRead`).
+5. **Role issuance guard**: A rule set with `$role: true` ****MUST NOT**** grant `create` or `squash` to `who: "anyone"` (`ModulesConfigureInvalidRoleIssuance`).
+6. **Context role preference order**: For a context root path, direct-child `$role: true` rules granting `read` on that path define context-following role preference in `$actions` array order.
 
-##### Protocol Rule Sets
+##### Module Rule Sets {#module-rule-sets}
 
-Each rule set object in the `structure` ****MAY**** contain the following directives:
+Each rule set object in `structure` (`module-rule-set.json`, `additionalProperties: false`) ****MAY**** contain:
 
-- `$actions` — Access control rules (see [Protocol Actions](#protocol-actions)).
-- `$role` — When `true`, records at this path serve as [[ref:Role]] assignments. The `recipient` of the role record is the DID granted the role. Role records ****MUST**** have a `recipient`, and role records ****MUST NOT**** be encrypted. A given DID ****MUST NOT**** be assigned the same role more than once within the same parent context (duplicate recipients are rejected). Roles are scoped to their context — a role record under `thread/participant` grants the recipient access only within that thread's context. Deleting a role record revokes the role (the `isLatestBaseState` filter ensures deleted records are invisible during role lookups). A role path referenced by a `read` rule on an encrypted path ****MUST**** also declare `$keyAgreement` so `audienceKey` deliveries can be encrypted to role holders' derived role-path public keys.
-- `$size` — Size constraints: `{ min?: number, max?: number }` in bytes.
-- `$tags` — Tag schema enforcement:
-  - `$requiredTags` — Array of tag property names that ****MUST**** be present.
-  - `$allowUndefinedTags` — Boolean. When `false`, only tags defined in the schema are permitted.
-  - Additional properties define JSON Schema validation for individual tag values.
-- `$keyAgreement` — Key-agreement public key material for the [Protocol Path derivation scheme](#protocol-path-scheme):
-  - `publicKeyJwk` — The derived X25519 public key as per [[spec:RFC7517]]. ****MUST**** have `crv` set to `X25519`.
-  - The configuring DID derives and retains the corresponding private key locally. Root-key identifiers and derivation bookkeeping are local key-management metadata and are not part of the public protocol definition.
-  - For a rule set, the public key ****MUST**** correspond to that exact protocol path.
-  - This directive publishes key-agreement material only. Records at the path are encrypted only when the corresponding type declares `encryptionRequired: true`.
-- `$immutable` — When `true`, records at this protocol path cannot be updated after the [[ref:Initial Write]]. A `RecordsWrite` that is an update (Entry ID ≠ Record ID) to a record at an `$immutable` path ****MUST**** be rejected with status `400`. Deletion is still permitted (records can be tombstoned via `RecordsDelete`). This directive is useful for append-only log patterns where each record is a distinct, unmodifiable contribution.
-- `$recordLimit` — Constrains the number of records that may exist at this protocol path within a given parent context. The value ****MUST**** be an object with the following properties:
-  - `max` — ****MUST**** be a positive integer. The maximum number of live (non-deleted) records permitted at this path within the same parent context.
-  - `strategy` — ****MUST**** be one of `"reject"` or `"purgeOldest"`:
-    - `"reject"` — When the limit is reached, new `RecordsWrite` (initial write) messages at this path are rejected with status `400` until existing records are deleted or squashed.
-    - `"purgeOldest"` — When the limit is reached, the DWN ****MUST**** automatically delete the record with the oldest `messageTimestamp` at this path within the same parent context to make room for the new record. The deletion is performed as an implicit operation (no `RecordsDelete` message is created).
-- `$squash` — When `true`, enables squash writes at this protocol path. A squash write is a `RecordsWrite` with `squash: true` in the descriptor that atomically creates a new record (the snapshot) and deletes all sibling records at the same protocol path within the same parent context that have a `messageTimestamp` strictly older than the squash record's `messageTimestamp`. See [Squash Writes](#squash-writes) for full processing semantics.
-- `$delivery` — Specifies a delivery strategy hint for records at this protocol path. See [Record Delivery](#record-delivery). The value ****MUST**** be one of:
-  - `"direct"` — The DWN hosting the record ****SHOULD**** proactively deliver new records to all participants' DWN endpoints. Suitable for small participant sets (2–50).
-  - `"subscribe"` — Participant DWN providers ****SHOULD**** establish `RecordsSubscribe` connections to the origin DWN for real-time event delivery. Suitable for asymmetric fan-out or unbounded audiences.
-- `$ref` — A cross-protocol reference in `alias:path` format (see [Cross-Protocol Composition](#cross-protocol-composition)). The value ****MUST**** match the pattern `^[a-zA-Z][a-zA-Z0-9_-]*:.+$` where the portion before `:` is an alias from the `uses` map and the portion after `:` is a protocol path in the referenced protocol's structure.
-- Nested type names — Each non-directive key ****MUST**** reference a type from `types` (unless the node has a `$ref` directive) and contains a nested Protocol Rule Set, defining the parent-child hierarchy.
+- `$actions` — Access control rules (see [Module Actions](#module-actions)).
+- `$role` — Boolean. When `true`, records at this path assign [[ref:Role]]s to `descriptor.recipient`:
+  - Role records ****MUST**** specify `recipient` (`ModuleAuthorizationRoleMissingRecipient`) and cannot duplicate an existing active role assignment for the same `(module, modulePath, recipient, parentContextId)` (`ModuleAuthorizationDuplicateRoleRecipient`).
+  - Role paths ****MUST NOT**** declare `$recordLimit` (`ModulesConfigureInvalidRoleRecordLimit`) and ****MUST NOT**** grant `create` or `squash` to `who: "anyone"` (`ModulesConfigureInvalidRoleIssuance`). Because `collectRolePaths` stops recursing at `$role: true` nodes, nested `$role: true` descendants cannot be referenced by local `$actions` rules (`ModulesConfigureRoleDoesNotExistAtGivenPath`).
+  - Any role path referenced with `can: ["read"]` by an encrypted path (locally or across composed modules) ****MUST**** declare `$keyAgreement` (`ModulesConfigureInvalidEncryptedRoleMissingKeyAgreement`).
+- `$ref` — Root-level cross-module attachment reference (`^[a-zA-Z][a-zA-Z0-9_-]*:.+$`). See [Module Inheritance and Composition](#module-composition).
+- `$size` — `{ min?: number (>= 0), max?: number (>= 0) }` in bytes (`max < min` rejected with `ModulesConfigureInvalidSize`).
+- `$tags` — Tag schema enforcement (`minProperties: 1`):
+  - `$requiredTags` — array of required tag names.
+  - `$allowUndefinedTags` — boolean (defaults to `false` when omitted); undeclared tags are rejected unless `$allowUndefinedTags` is explicitly set to `true`.
+  - Per-tag schemas support `type` (`"string" | "number" | "integer" | "boolean" | "array"`), `enum`, `minimum`, `maximum`, `exclusiveMinimum`, `exclusiveMaximum`, `minLength`, `maxLength`, `minItems`, `maxItems`, `uniqueItems`, `items`, `contains`, `minContains`, and `maxContains`. Regex `pattern` is intentionally omitted from the tag schema subset for ReDoS and CSP safety.
+- `$keyAgreement` — `{ publicKeyJwk }` (OKP/X25519 public JWK) derived for that exact `modulePath`. Required on concrete encrypted paths and on roles referenced by encrypted read rules.
+- `$immutable` — Boolean. When `true`, updates (non-initial writes) are rejected with status `400` (`ModuleAuthorizationImmutableRecord`); deletes remain governed by `$actions`.
+- `$recordLimit` — Read-time deterministic occupancy limit (`{ "max": <integer> }`, `additionalProperties: false` — no `strategy` property):
+  - `max` ****MUST**** be an integer in `[1, 1000]` (`maxRecordLimit = 1000`, else `ModulesConfigureInvalidRecordLimit`).
+  - Forbidden on `$role: true` paths (`ModulesConfigureInvalidRoleRecordLimit`) and `$ref` nodes.
+  - **Deterministic read-time occupancy semantics**: `$recordLimit` does **not** reject or purge records at write time — all valid writes are stored. At read, query, count, and subscribe time (`RecordsRead`, `RecordsQuery`, `RecordsCount`, `RecordsSubscribe`), live (`isLatestBaseState: true`) `RecordsWrite` candidates at the limited path are partitioned by direct `parentId` (with root records in a single group) and ranked deterministically by **`(dateCreated ASC, recordId ASC)`** (message CID excluded so updates do not shift rank). Only the first `max` records per direct parent group are exposed as visible occupants, evaluated *before* caller filters, sort, and pagination. Deleting a visible occupant automatically promotes the next stored candidate in rank order.
+- `$squash` — Boolean (`enum: [true]`). Enables squash writes at this path. See [Squash Writes](#squash-writes).
+- `$delivery` — Optional delivery strategy hint (`"direct"` or `"subscribe"`). See [Record Delivery](#record-delivery).
+- Nested child keys (`^[^$].*$`) — Non-directive child keys referencing types in `types`, forming nested rule sets up to a maximum resolved physical depth of **10**.
 
-##### Cross-Protocol Composition {#cross-protocol-composition}
+##### Module Inheritance and Composition {#module-composition}
 
-Protocols can reference record types defined in other protocols, enabling composition of independent protocols into larger systems. This is achieved through the `uses` map and `$ref` nodes.
+Modules compose across boundaries through explicit `uses` dependencies and root-level `$ref` attachments. Each record keeps one owning module URI, one declared `modulePath`, and one tenant. A dependency never grants implicit access to its records or copies its `$actions` into the composing module.
 
-###### The `uses` Map
+###### `$ref` Attachment Constraints
 
-The `uses` property on a Protocol Definition maps short alias strings to the URIs of external protocols:
+1. **Root level only**: `$ref` ****MUST**** appear only at the root level of `structure` (`!modulePath.includes("/")`, else `ModulesConfigureInvalidRefNotAtRoot`). The target path after `:` may be deep (e.g., `"core:notebook/note"`) and may chain through another module's `$ref` to the ultimate concrete record node.
+2. **Must have local children**: A `$ref` node ****MUST**** declare at least one non-`$` local child key (`ModulesConfigureInvalidRefWithoutChildren`).
+3. **No type collision**: The `$ref` key name ****MUST NOT**** appear in the composing module's local `types` map unless another non-`$ref` record node in `structure` uses that type (`ModulesConfigureInvalidRefTypeCollision`).
+4. **Forbidden directives**: A `$ref` node ****MUST NOT**** declare `$role`, `$size`, `$tags`, `$keyAgreement`, `$recordLimit`, `$immutable`, `$delivery`, or `$squash` (`ModulesConfigureInvalidRefNodeHasDirectives`). `$actions` is syntactically permitted on a `$ref` node for validation purposes, but is **inert**: it neither authorizes writes at the `$ref` position nor grants authority over the provider record.
+5. **Not writable (even by the tenant)**: A `$ref` node is a virtual attachment point, not a writable record position. Any `RecordsWrite` targeting a `$ref` path in the composing module ****MUST**** be rejected with status `400` (`ModuleAuthorizationRefNodeWriteNotAllowed`) before authentication/authorization — even when authored by the tenant. Records at the referenced parent type are written to the provider module; children attached under the `$ref` node are written to the composing module.
+6. **Distinct physical targets**: Two `$ref` nodes in the same module ****MUST NOT**** resolve to the same canonical `[owningModuleUri, owningModulePath]` (`ModulesConfigureDuplicateRefTarget`).
+7. **No squashable target or ancestry**: Neither the resolved `$ref` target nor any step in its physical ancestor chain may declare `$squash: true` (`ModulesConfigureInvalidRefTargetSquash`).
+8. **10-level physical depth limit**: The resolved physical depth of every node (including all imported physical ancestors across `$ref` hops) ****MUST NOT**** exceed `10` (`ModulesConfigureMaxDepthExceeded`).
 
-```json
-{
-  "uses": {
-    "threads": "https://example.com/protocol/threads",
-    "identity": "https://example.com/protocol/identity"
-  }
-}
-```
+###### Physical Ancestry, Cross-Module `of`, and Cross-Module `role`
 
-Alias keys ****MUST**** match the pattern `^[a-zA-Z][a-zA-Z0-9_-]*$`. Values ****MUST**** be valid, normalized protocol URIs. A protocol ****MUST NOT**** reference itself via `uses`. The map ****MUST**** contain at least one entry if present.
+- A `$ref` node adds **no** segment to `contextId`. For a child `comment` attached under `note: { "$ref": "core:notebook/note" }`, the child's declared `modulePath` is `note/comment`, its `expectedParent` is `[coreUri, "notebook/note"]`, and its physical `contextId` is `<notebookId>/<noteId>/<commentId>`.
+- `of` references (`alias:path` or local) resolve to a canonical `[owningModuleUri, owningModulePath]` that ****MUST**** be self or a physical ancestor; runtime actor checks match by **both** `descriptor.module` and `descriptor.modulePath`.
+- `role` references (`alias:path` or local) resolve to a canonical `$role: true` node whose physical parent ancestor (if nested) ****MUST**** be self or a physical ancestor of the governed node. Role context prefixes are computed from `role.parentPhysicalDepth`, NOT from declared path segment counts.
+- To invoke a cross-module role, clients set `moduleRole` in the signature payload using the composing module's lexical `alias:path` (e.g., `"core:notebook/editor"`).
+- `RecordsDelete` with `prune: true` walks `parentId` across module boundaries, cascading into composed children.
 
-###### The `$ref` Directive
+##### Same-URI Upgrade Compatibility {#module-upgrades}
 
-Within `structure`, a `$ref` directive creates an **attachment point** that links to a type in an external protocol:
+When a newer `ModulesConfigure` is installed for an already-configured `module` URI (becoming the active head), the DWN enforces forward-compatible contract preservation:
 
-```json
-{
-  "structure": {
-    "thread": {
-      "$ref": "threads:thread"
-    },
-    "thread": {
-      "comment": {
-        "$actions": [
-          { "who": "anyone", "can": ["create"] },
-          { "role": "threads:thread/participant", "can": ["read", "co-delete"] }
-        ]
-      }
-    }
-  }
-}
-```
+1. **Self checks (`validateModuleUpgrade`)**:
+   - Unused `uses` aliases may be removed, but surviving aliases ****MUST NOT**** be renamed or retargeted to a different URI (`ModulesConfigureInvalidUsesUpdate`).
+   - Surviving declared paths ****MUST NOT**** change between concrete record node and `$ref` attachment (`ModulesConfigureIncompatibleContractUpdate`).
+   - An existing `$ref` attachment cannot be renamed to another key targeting the same physical parent; retained `$ref` attachments (or any `$ref` path that still has stored records in its subtree) cannot be removed or change their raw `$ref` string, resolved target address, or `physicalAncestors`.
+   - A path that was not previously a `$ref` cannot become a `$ref` while stored records exist in its subtree.
+2. **Transitive reverse-dependent checks (`validateImportedModuleContracts`)**:
+   - Every currently installed module (latest base state) that directly or transitively depends on the upgraded module via `uses` is re-resolved dependencies-first.
+   - Every path in each dependent must continue to exist; every `$ref` attachment's contract (`owner`, `ancestors`, `role`, `squash`, `schema`, `formats`, `encrypted`) and every action's resolved role/actor contract must remain identical. Breaking any dependent rejects the upgrade with status `400` (`ModulesConfigureIncompatibleContractUpdate`), even before child records exist.
+   - Unrelated policy changes (such as `$size`, `$tags`, `$recordLimit`, `$actions` changes that preserve referenced contracts, or `$keyAgreement` rotation) remain permitted.
 
-A `$ref` node is subject to the following constraints:
+##### Module Authorization Evaluation {#module-authorization-evaluation}
 
-1. **Root level only**: `$ref` ****MUST**** only appear at the root level of the `structure` hierarchy (i.e., the protocol path of the `$ref` node ****MUST NOT**** contain a `/`). The referenced path itself may be multi-segment (e.g., `"threads:thread/participant"` is valid as long as the node is at root level).
+When evaluating module rules for an incoming message, the implementation ****MUST**** follow this algorithm:
 
-2. **Pure attachment point**: A `$ref` node ****MUST NOT**** have any of the following directives: `$actions`, `$role`, `$size`, `$tags`, or `$keyAgreement`. Authorization for the referenced type is governed by its own protocol's rules. Children defined under the `$ref` node belong to the composing protocol and may have their own directives.
-
-3. **Types exemption**: A structure key with a `$ref` directive is exempt from the requirement that it appear in the local `types` map. Type definitions (schema, dataFormats, encryptionRequired) for the `$ref` position are resolved from the **referenced** protocol's `types` map.
-
-4. **Alias validity**: The alias portion of the `$ref` value ****MUST**** exist as a key in the `uses` map.
-
-###### Encryption and `$ref`
-
-Composition does not merge encryption key namespaces. A record at a `$ref` position uses the referenced protocol's type definition, `encryptionRequired` value, and `$keyAgreement` declarations. Children defined under the `$ref` node belong to the composing protocol and use the composing protocol's type definitions and `$keyAgreement` declarations.
-
-When an encrypted record's read rule references a cross-protocol actor or role using `alias:path`, the selected encryption audience uses the referenced protocol URI and referenced protocol path. Local actor and role references use the composing protocol and local path.
-
-###### Validation Pipeline
-
-Cross-protocol composition is validated in three phases:
-
-**Phase 1 — Parse-time validation** (when the `ProtocolsConfigure` message is parsed):
-- `uses` aliases match the required pattern; values are valid, normalized URIs; no self-references.
-- `$ref` values match the pattern `^[a-zA-Z][a-zA-Z0-9_-]*:.+$` and the alias portion exists in `uses`.
-- `$ref` nodes appear only at the root level and have no forbidden directives.
-- Cross-protocol `role` and `of` references in `$actions` have valid aliases in `uses`.
-
-**Phase 2 — Install-time validation** (when the handler processes the message):
-- All protocols referenced via `uses` ****MUST**** already be installed for the tenant. If any referenced protocol is not found, the installation ****MUST**** fail with status `400`.
-- All `$ref` type paths ****MUST**** exist in the referenced protocol's structure.
-- All cross-protocol `role` paths ****MUST**** point to a `$role: true` node in the referenced protocol's structure.
-- All cross-protocol `of` paths ****MUST**** exist in the referenced protocol's structure.
-
-**Phase 3 — Runtime validation** (when records are written, read, or queried):
-- Type verification resolves types from the referenced protocol for records at `$ref` positions.
-- Protocol path and context ID verification resolves the parent protocol URI for cross-protocol children.
-- Cross-protocol parent records ****MUST**** exist (queried by `recordId` without filtering by protocol, since the parent lives in a different protocol).
-- Cross-protocol roles are verified by querying for role records in the referenced protocol with matching `protocolPath`, `recipient`, and context prefix.
-- Temporal governance applies: all cross-protocol lookups use the governing timestamp, so records remain governed by the protocol versions active at creation time.
-
-###### Context ID Across Protocols
-
-When a record in a composing protocol has a `$ref` parent, the `contextId` chain spans protocol boundaries:
-
-```
-Thread (threads protocol):     contextId = "<threadRecordId>"
-Comment (comments protocol):   contextId = "<threadRecordId>/<commentRecordId>"
-Reaction (comments protocol):  contextId = "<threadRecordId>/<commentRecordId>/<reactionRecordId>"
-```
-
-The `parentId` is extracted from the parent's `contextId`. When constructing the record chain for authorization, the system queries for parent records by `recordId` without filtering by protocol URI, allowing the chain to naturally span protocol boundaries.
-
-###### Cross-Protocol Role Invocation
-
-To invoke a cross-protocol role, a client sets `protocolRole` in the message signature payload using the `alias:path` format (e.g., `"threads:thread/participant"`). The implementation resolves the alias to a protocol URI via the composing protocol's `uses` map, then queries for a matching role record in the referenced protocol.
-
-For nested roles (where the role path has multiple segments), the role record is further filtered by a `contextId` prefix derived from the current record's context, ensuring roles are scoped to their parent context.
-
-###### Cross-Protocol `of` Actor Matching
-
-When an `$actions` rule uses the `of` property with a cross-protocol reference (e.g., `"who": "author", "of": "threads:thread"`), the actor check must match on **both** the resolved protocol URI and the protocol path — not just the protocol path alone (which is sufficient for local `of` references).
-
-###### Example: Comments Protocol Composing with Threads
-
-```json
-{
-  "protocol": "https://example.com/protocol/comments",
-  "published": true,
-  "uses": {
-    "threads": "https://example.com/protocol/threads"
-  },
-  "types": {
-    "comment": {
-      "schema": "https://example.com/schemas/comment",
-      "dataFormats": ["application/json"]
-    },
-    "reaction": {
-      "dataFormats": ["application/json"]
-    }
-  },
-  "structure": {
-    "thread": {
-      "$ref": "threads:thread",
-      "comment": {
-        "$actions": [
-          { "who": "anyone", "can": ["create"] },
-          { "who": "author", "of": "comment", "can": ["update", "delete"] },
-          { "role": "threads:thread/participant", "can": ["read", "co-delete"] }
-        ],
-        "reaction": {
-          "$actions": [
-            { "who": "anyone", "can": ["create"] },
-            { "role": "threads:thread/participant", "can": ["read"] }
-          ]
-        }
-      }
-    }
-  }
-}
-```
-
-In this example:
-- The `thread` key at root level has `$ref: "threads:thread"`, creating an attachment point to the threads protocol's `thread` type. Children of the `thread` node belong to the composing (comments) protocol.
-- The `comment` type is a child of `thread`, so comments are nested under thread records from the external protocol.
-- The `threads:thread/participant` role allows participants in the threads protocol to read and co-delete comments, and read reactions.
-- The `who: "author", of: "comment"` rule allows comment authors to update/delete their own comments (local `of` reference).
-
-###### Protocol Authorization Evaluation {#protocol-authorization-evaluation}
-
-When evaluating whether an incoming message is authorized by protocol rules, the implementation ****MUST**** follow this algorithm:
-
-1. **Determine the governing timestamp**: For updates to existing records, use the initial write's `messageTimestamp`. For new records, use the latest protocol definition.
-2. **Fetch the protocol definition**: Look up the `ProtocolsConfigure` message with the greatest `messageTimestamp` ≤ the governing timestamp.
-3. **Resolve the rule set**: Navigate the protocol's `structure` hierarchy to find the rule set at the record's protocol path.
-4. **Check `$actions`**: If the rule set has no `$actions`, reject the message (no rules = no access).
-5. **Map the DWN method to required actions**: `RecordsWrite` (initial) → `create`; `RecordsWrite` (initial with `squash: true`) → `squash` (with fallback to `create` if no rule grants `squash` — see [Squash Writes](#squash-writes)); `RecordsWrite` (update by same author) → `update`; `RecordsWrite` (update by different author) → `co-update`; `RecordsRead`/`RecordsQuery`/`RecordsSubscribe`/`RecordsCount` → `read`; `RecordsDelete` (by same author) → `delete`; `RecordsDelete` (by different author) → `co-delete`; `RecordsDelete` with `prune` (by same author) → `prune`; `RecordsDelete` with `prune` (by different author) → `co-prune`.
-6. **Iterate action rules**: For each action rule in `$actions`:
-   - If the rule's `can` array does not include the required action, skip this rule.
-   - **Role-based rule**: If the message invokes a `protocolRole`, check if the rule's `role` matches. If it matches, verify that the invoker holds the role (has an active, non-deleted role record as `recipient` in the role's protocol with matching context prefix). If verified, authorize. If the role does not match this rule, skip.
-   - **Actor-based rule (`who: "anyone"`)**: Authorize immediately.
-   - **Actor-based rule (`who: "author"` or `"recipient"`)**: Construct the record chain by starting with the current record and walking `parentId` pointers upward. Find the current or ancestor record at the `of` path. Check whether the message author matches the `author` or `recipient` of that record. For cross-protocol `of`, match by both protocol URI and protocol path.
-7. If no rule authorizes the message, reject with `401`.
+1. **Temporal governance lookup**: Look up the `ModulesConfigure` for the message's `module` with the greatest `messageTimestamp <= incomingMessage.descriptor.messageTimestamp`. If no configuration has a timestamp less than or equal to the target timestamp, fall back to the **earliest** retained configuration for that module. Resolve the module dependency graph at that timestamp.
+2. **Resolve the concrete rule set**: Look up the target `modulePath` in the resolved graph (rejecting `$ref` nodes).
+3. **Require `$actions`**: If the rule set has no `$actions`, reject with `401` (`ModuleAuthorizationActionRulesNotFound`).
+4. **Map method to required actions**:
+   - `RecordsWrite` (initial, `squash !== true`) → `["create"]`
+   - `RecordsWrite` (initial, `squash === true`) → `["squash"]` (no fallback to `"create"`)
+   - `RecordsWrite` (update, same author as initialWrite) → `["co-update", "update"]`
+   - `RecordsWrite` (update, different author) → `["co-update"]`
+   - `RecordsRead` (all actor/role rules), and `RecordsQuery`/`RecordsSubscribe`/`RecordsCount` plus role-authorized `MessagesQuery`/`MessagesSubscribe` (role rules only; non-role `$actions` `read` rules do not unlock unpublished records on collection queries/counts/subscribes) → `["read"]`
+   - `RecordsDelete` (`prune: false`, same author) → `["co-delete", "delete"]`
+   - `RecordsDelete` (`prune: false`, different author) → `["co-delete"]`
+   - `RecordsDelete` (`prune: true`, same author) → `["co-prune", "prune"]`
+   - `RecordsDelete` (`prune: true`, different author) → `["co-prune"]`
+5. **Evaluate `$actions` in order**:
+   - Skip any rule whose `can` array does not intersect the required actions.
+   - `who: "anyone"` → authorize immediately.
+   - Otherwise require an authenticated `author`.
+   - If the message invoked `moduleRole`: match **only** a role rule whose resolved canonical role equals the invoked role, and verify an active (non-tombstoned) role record exists for `(owningModuleUri, owningModulePath, recipient: author, contextIdPrefix)`. If no `isLatestBaseState: true` role record matches, `verifyModuleRoleRecord` falls back to any stored non-tombstoned ancestry-only (dataless initial) role write matching the selector so replication-support role closures satisfy replay validation.
+   - If `who: "recipient"` with `of` omitted: match when `author === record.descriptor.recipient`.
+   - If `who: "author"` or `who: "recipient"` with `of`: walk the physical record chain (across `$ref` boundaries) to find the record matching both `owningModuleUri` and `owningModulePath`, and compare `author` against its author or recipient.
+6. If no rule matches, reject with `401` (`ModuleAuthorizationActionNotAllowed`).
 
 #### Record Delivery {#record-delivery}
 
-Record delivery is a mechanism by which a DWN server proactively delivers records to the DWN endpoints of participants in a multi-party protocol context. Without delivery, each participant's agent must independently poll or subscribe to the origin DWN to discover new records — a model that scales poorly as participant count grows.
+The `$delivery` directive on a [Module Rule Set](#module-rule-sets) (`"direct"` or `"subscribe"`) is an optional provider-level delivery hint:
 
-Delivery is a **provider-level optimization**: it reduces latency and agent burden but is not required for correctness. Protocols function identically without delivery — participants can always fall back to agent-initiated sync or direct subscription. Implementations that do not support delivery ****MUST**** still accept and correctly process records that arrive via delivery (they are standard signed messages processed through `processMessage`).
+- **`"direct"`**: When server-side delivery is enabled (`DeliveryService`, opt-in in `dwn-server`), after processing (`202`) a `RecordsWrite` at a path declaring `$delivery: "direct"`, the server resolves participant DIDs (explicit `recipient`, role holders, and ancestor actors), resolves their DWN endpoints, and forwards the original signed message (and record data when `dataSize > 0`) via `dwn.processMessage` with bounded retries and `409`-as-success idempotency.
+- **`"subscribe"`**: Accepted in `module-rule-set.json` as a hint that participant providers should subscribe to the origin DWN for fan-out patterns; server-side subscribe delivery is not yet implemented in `dwn-server`.
 
-##### The `$delivery` Directive
+Delivery is an optimization for latency only and never replaces durable feed synchronization or followed-context replication.
 
-Protocol authors declare a delivery strategy per protocol path using the `$delivery` directive on a [Protocol Rule Set](#protocol-rule-sets). The directive is a hint to DWN server implementations about how records at this path should be delivered to participants.
+#### `ModulesQuery`
 
-Different paths in the same protocol ****MAY**** use different delivery strategies:
-
-::: example Mixed Delivery Strategies
-```json
-{
-  "protocol": "https://example.com/protocol/community",
-  "published": true,
-  "types": {
-    "member": {},
-    "announcement": { "dataFormats": ["application/json"] },
-    "channel": {},
-    "participant": {},
-    "message": { "dataFormats": ["application/json"] },
-    "dm": { "dataFormats": ["application/json"] }
-  },
-  "structure": {
-    "member": { "$role": true },
-    "announcement": {
-      "$delivery": "subscribe",
-      "$actions": [
-        { "role": "member", "can": ["create"] },
-        { "who": "anyone", "can": ["read"] }
-      ]
-    },
-    "channel": {
-      "participant": { "$role": true },
-      "message": {
-        "$delivery": "direct",
-        "$actions": [
-          { "role": "channel/participant", "can": ["create", "read"] }
-        ]
-      }
-    },
-    "dm": {
-      "$delivery": "direct",
-      "$actions": [
-        { "who": "author", "of": "dm", "can": ["read"] },
-        { "who": "recipient", "of": "dm", "can": ["read", "create"] }
-      ]
-    }
-  }
-}
-```
-:::
-
-In this example, announcements use `subscribe` (one admin writes, many members read), channel messages use `direct` (bounded participant set), and DMs use `direct` (two participants).
-
-##### Context Establishment
-
-Before a participant's DWN can accept delivered records for a protocol context, it ****MUST**** have the prerequisite records that establish the participant's authorization within that context. At minimum, context establishment requires:
-
-1. The **root record** of the protocol context (the record whose `contextId` equals its `recordId`).
-2. The participant's **role record** (a record at a `$role: true` path with the participant as `recipient`).
-3. Any `audienceEpoch` and delivered `audienceKey` records required for encrypted records (see [Encryption Protocol](#encryption-protocol)).
-
-When a new role record is written (a participant is added to a context), the DWN server ****SHOULD**** deliver the context establishment records to the new participant's DWN endpoints, regardless of the `$delivery` strategy declared on other paths. This bootstraps the context so that subsequent record delivery can be authorized by the receiving DWN.
-
-##### Determining Delivery Targets {#determining-delivery-targets}
-
-A DWN server determines the set of DIDs that should receive a delivered record by inspecting the protocol definition's `$actions` rules at the record's `protocolPath`:
-
-1. **Explicit recipient**: If the record has a `recipient` field, that DID is a delivery target.
-2. **Role-based discovery**: For each `$actions` rule that grants `read` via a `role`, query for all active (non-deleted) role records at that role's protocol path within the record's context. Each role record's `recipient` is a delivery target.
-3. **Actor-based discovery**: For each `$actions` rule with `who: "author"` or `"recipient"` and an `of` path, walk the record chain to find the ancestor at the `of` path and extract its `author` or `recipient`.
-4. **`who: "anyone"` rules**: Targets cannot be enumerated. Records at paths with only `who: "anyone"` read rules are not suitable for push-based delivery. The `subscribe` strategy is recommended for such paths.
-
-The DWN server ****SHOULD**** resolve each target DID's DWN service endpoints via DID resolution and cache the results.
-
-##### Direct Delivery (`$delivery: "direct"`) {#direct-delivery}
-
-When `$delivery` is set to `"direct"`, the DWN server hosting the record ****SHOULD**** deliver new records to all participants' DWN endpoints upon receipt.
-
-Processing:
-
-1. When a `RecordsWrite` or `RecordsDelete` is successfully processed at a protocol path with `$delivery: "direct"`, the server ****SHOULD**** [determine the delivery targets](#determining-delivery-targets).
-2. The server ****SHOULD**** group targets by provider and send the original signed message to each provider endpoint.
-3. The receiving server ****MUST**** process the delivered message via `processMessage` for each target tenant. Standard authorization (the [Authorization Priority Cascade](#authorization-priority-cascade)) applies — the message is authorized based on the original author's signature and the protocol's `$actions` rules, not based on the delivering server's identity.
-4. A `409` response (conflict / duplicate) from a target endpoint ****SHOULD**** be treated as success.
-5. The server ****SHOULD**** implement retry with exponential backoff for transient delivery failures.
-
-::: note
-Direct delivery is best suited for protocols with small, enumerable participant sets — such as direct messages, small group chats, and request/response workflows. For large participant sets or unbounded audiences, the `subscribe` strategy is more appropriate.
-:::
-
-##### Subscribe Delivery (`$delivery: "subscribe"`) {#subscribe-delivery}
-
-When `$delivery` is set to `"subscribe"`, participant DWN providers ****SHOULD**** establish `RecordsSubscribe` connections to the origin DWN to receive records in real time. This inverts the delivery model: instead of the origin pushing to all participants, participants' providers pull from the origin.
-
-Processing:
-
-1. A participant's DWN provider ****SHOULD**** open a `RecordsSubscribe` connection to the origin DWN (the DWN where the protocol context's root record resides) filtered by `protocol`, `contextId`, and optionally `protocolPath`.
-2. The subscription ****MUST**** be authorized using the participant's protocol role (via `protocolRole` in the subscribe message) or other applicable authorization.
-3. Provider-grouped subscriptions: If a provider hosts multiple participants in the same context, it ****SHOULD**** open a **single** subscription and distribute events locally, rather than one subscription per participant.
-4. The provider ****SHOULD**** use cursor-based subscriptions for gapless catch-up after disconnection — persisting the last received cursor and passing it on reconnection.
-5. When the provider receives a subscription event, it ****SHOULD**** call `processMessage` for each local tenant that is a participant in the context.
-
-::: note
-Subscribe delivery is best suited for asymmetric fan-out patterns — such as social feeds, announcements, and public bulletin boards — where there are few writers and many readers, or where the reader set cannot be enumerated (e.g., `who: "anyone"` read rules).
-:::
-
-##### Interaction with Forwarding
-
-Record delivery and [endpoint forwarding](#forwarding-to-peer-endpoints) serve complementary purposes:
-
-- **Forwarding** replicates a record to the **same tenant's** other DWN endpoints (same DID, different providers).
-- **Delivery** distributes a record to **different tenants'** DWN endpoints (different DIDs who are participants in the same protocol context).
-
-A DWN server that supports both features ****SHOULD**** perform forwarding and delivery independently. A record delivered to a tenant ****MAY**** be forwarded to that tenant's other DWN endpoints (since it is a new record from that tenant's perspective). To avoid redundant delivery fan-out, implementations ****SHOULD**** only trigger outbound delivery for records where the `$delivery`-relevant context (the root record and role records) is hosted locally — i.e., the server is the **origin** for that protocol context. A server that merely hosts a participant's replica of the context ****SHOULD NOT**** independently initiate delivery, as the origin server is responsible for that. As with forwarding, `processMessage` idempotency (`409` responses) ensures that duplicate delivery attempts are harmless.
-
-##### Durable Feed Sync as Consistency Backstop
-
-Regardless of the `$delivery` strategy, durable feed sync remains the authoritative mechanism for convergence between any two DWN instances. Delivery is an optimization for latency — it reduces the time between a record being written and other participants having access to it. The replication feed, `MessagesQuery`, `MessagesRead`, `MessagesSubscribe`, and replicated message application provide the eventual-consistency path when delivery fails, is delayed, or is not supported by a provider.
-
-Implementations ****SHOULD**** continue to perform periodic durable feed reconciliation between DWN instances that participate in shared protocol contexts, independent of whether delivery is active.
-
-##### Future Work
-
-Additional delivery strategies are under consideration for a future revision of this specification:
-
-- **`"relay"`** — A distributed fan-out strategy where delivery responsibility is shared across participating providers using deterministic assignment (e.g., rendezvous hashing). This reduces the origin provider's fan-out burden from O(P) to O(k) where k << P, making it suitable for very large participant sets (thousands of participants across hundreds of providers). Each assigned relay provider forwards to a deterministic subset of peer providers.
-
-#### `ProtocolsQuery`
-
-`ProtocolsQuery` messages query for installed protocol configurations.
+`ModulesQuery` messages query for installed module configurations (`isLatestBaseState: true`).
 
 ##### Descriptor
 
-- The message object ****MUST**** contain a `descriptor` property composed as follows:
-  - `interface` — ****MUST**** be `"Protocols"`.
-  - `method` — ****MUST**** be `"Query"`.
-  - `messageTimestamp` — ****MUST**** be an [[spec:rfc3339]] timestamp.
-  - `filter` — ****MAY**** be present. If present, its value ****MUST**** be an object with a `protocol` property (string URI) to filter by a specific protocol.
-  - `permissionGrantId` — ****MAY**** be present.
-- The message ****MAY**** contain an `authorization` property.
+- `interface` — ****MUST**** be `"Modules"`.
+- `method` — ****MUST**** be `"Query"`.
+- `messageTimestamp` — ****MUST**** be an ISO 8601 microsecond UTC timestamp.
+- `filter` — ****MAY**** be present (`{ "module": "<normalized-uri>" }`).
+- `permissionGrantId` — ****MAY**** be present.
+- `authorization` — ****MAY**** be present (`authorization.json`).
 
 ##### Response
 
@@ -2008,142 +1911,185 @@ Additional delivery strategies are under consideration for a future revision of 
   "entries": [ ... ]
 }
 ```
-
-- `entries` contains an array of `ProtocolsConfigure` messages matching the filter.
+- `entries` — array of latest `ModulesConfigure` messages matching the filter.
 
 ##### Authorization
 
-- **Unauthenticated queries** (no `authorization`): only protocols with `published: true` are returned.
-- **Authenticated queries**: the authorization cascade is: [[ref:Tenant]] → [[ref:Permission Grant]] → fall back to published-only.
+- **Unauthenticated queries**: return only modules with `published: true`.
+- **Authenticated queries**: if the author is the [[ref:Tenant]] or holds a valid `Modules.Query` [[ref:Permission Grant]] covering the filter, return all matching modules (published and unpublished). Only three specific authorization errors fall back to returning `published: true` modules: `AuthenticateJwsMissing`, `ModulesQueryUnauthorized` (authenticated non-owner without a grant), and `ModulesGrantAuthorizationQueryModuleScopeMismatch` (valid grant whose `scope.module` does not match the query filter). All other authentication or grant failures (invalid JWS, missing/expired/revoked/mismatched grant) return status `401 Unauthorized`.
 
-::: example ProtocolsQuery
+::: example ModulesQuery
 ```json
 {
   "descriptor": {
-    "interface": "Protocols",
+    "interface": "Modules",
     "method": "Query",
     "messageTimestamp": "2024-01-15T10:30:00.000000Z",
     "filter": {
-      "protocol": "https://example.com/protocol/social"
+      "module": "https://example.com/modules/social"
     }
   }
 }
 ```
 :::
 
-#### DWN Protocol Language
+#### DWN Module Language
 
-The following JSON Schemas define the DWN Protocol Language. These schemas are the source of truth for protocol definition validation.
-
-Schema documents are validated according to the `$schema` URI declared by each document. This specification includes both draft-07 schemas and draft 2020-12 schemas; implementations ****MUST**** select the JSON Schema validator mode per schema document rather than assuming one draft version for the entire schema set.
+The following Draft 2020-12 JSON Schemas define the DWN Module Language (`schemas/json-schemas/interface-methods/module-definition.json` and `module-rule-set.json`). All DWN JSON schemas in this specification use JSON Schema Draft 2020-12.
 
 <tab-panels selected-index="0">
 <nav>
-  <button type="button">Protocol Definition</button>
-  <button type="button">Protocol Rule Set</button>
+  <button type="button">Module Definition</button>
+  <button type="button">Module Rule Set</button>
 </nav>
 
 <section>
 
-::: Protocol Definition -- JSON Schema
+::: example Module Definition -- JSON Schema
 
 ```json
 {
-  "$id": "https://identity.foundation/dwn/json-schemas/protocol-definition.json",
-  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://identity.foundation/dwn/json-schemas/module-definition.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
   "type": "object",
   "additionalProperties": false,
-  "required": ["protocol", "published", "types", "structure"],
+  "required": [
+    "module",
+    "published",
+    "types",
+    "structure"
+  ],
   "properties": {
-    "protocol": {
+    "module": {
       "type": "string"
     },
     "published": {
       "type": "boolean"
     },
     "uses": {
+      "$comment": "Maps alias names to external module URIs for composition. Each alias can be used in $ref values and cross-module role/of references using 'alias:path' syntax.",
       "type": "object",
       "minProperties": 1,
       "patternProperties": {
-        "^[a-zA-Z][a-zA-Z0-9_-]*$": { "type": "string" }
+        "^[a-zA-Z][a-zA-Z0-9_-]*$": {
+          "type": "string"
+        }
       },
       "additionalProperties": false
     },
     "$keyAgreement": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["publicKeyJwk"],
+      "required": [
+        "publicKeyJwk"
+      ],
       "properties": {
         "publicKeyJwk": {
           "allOf": [
-            { "$ref": "https://identity.foundation/dwn/json-schemas/public-jwk.json" }
+            {
+              "$ref": "https://identity.foundation/dwn/json-schemas/public-jwk.json"
+            }
           ],
           "type": "object",
-          "required": ["kty", "crv", "x"],
+          "required": [
+            "kty",
+            "crv",
+            "x"
+          ],
           "properties": {
-            "kty": { "const": "OKP" },
-            "crv": { "const": "X25519" },
-            "x": { "$ref": "https://identity.foundation/dwn/json-schemas/defs.json#/definitions/base64url" }
+            "kty": {
+              "const": "OKP"
+            },
+            "crv": {
+              "const": "X25519"
+            },
+            "x": {
+              "$ref": "https://identity.foundation/dwn/json-schemas/defs.json#/$defs/base64url"
+            }
           }
         }
       }
     },
     "types": {
       "type": "object",
+      "additionalProperties": false,
       "patternProperties": {
-        ".*": {
+        "^[^$].*$": {
           "type": "object",
           "additionalProperties": false,
           "properties": {
-            "schema": { "type": "string" },
+            "schema": {
+              "type": "string"
+            },
             "dataFormats": {
               "type": "array",
               "minItems": 1,
-              "items": { "type": "string" }
+              "items": {
+                "type": "string"
+              }
             },
-            "encryptionRequired": { "type": "boolean" }
+            "encryptionRequired": {
+              "type": "boolean"
+            }
           }
         }
       }
     },
     "structure": {
       "type": "object",
+      "additionalProperties": false,
       "patternProperties": {
-        ".*": {
-          "$ref": "https://identity.foundation/dwn/json-schemas/protocol-rule-set.json"
+        "^[^$].*$": {
+          "$ref": "https://identity.foundation/dwn/json-schemas/module-rule-set.json"
         }
       }
     }
   }
 }
 ```
+:::
 </section>
 
 <section>
 
-::: Protocol Rule Set -- JSON Schema
+::: example Module Rule Set -- JSON Schema
 
 ```json
 {
-  "$id": "https://identity.foundation/dwn/json-schemas/protocol-rule-set.json",
-  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://identity.foundation/dwn/json-schemas/module-rule-set.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
   "type": "object",
+  "additionalProperties": false,
   "properties": {
     "$keyAgreement": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["publicKeyJwk"],
+      "required": [
+        "publicKeyJwk"
+      ],
       "properties": {
         "publicKeyJwk": {
           "allOf": [
-            { "$ref": "https://identity.foundation/dwn/json-schemas/public-jwk.json" }
+            {
+              "$ref": "https://identity.foundation/dwn/json-schemas/public-jwk.json"
+            }
           ],
           "type": "object",
-          "required": ["kty", "crv", "x"],
+          "required": [
+            "kty",
+            "crv",
+            "x"
+          ],
           "properties": {
-            "kty": { "const": "OKP" },
-            "crv": { "const": "X25519" },
-            "x": { "$ref": "https://identity.foundation/dwn/json-schemas/defs.json#/definitions/base64url" }
+            "kty": {
+              "const": "OKP"
+            },
+            "crv": {
+              "const": "X25519"
+            },
+            "x": {
+              "$ref": "https://identity.foundation/dwn/json-schemas/defs.json#/$defs/base64url"
+            }
           }
         }
       }
@@ -2155,39 +2101,69 @@ Schema documents are validated according to the `$schema` URI declared by each d
         "type": "object",
         "oneOf": [
           {
-            "required": ["who", "can"],
+            "required": [
+              "who",
+              "can"
+            ],
             "additionalProperties": false,
             "properties": {
               "who": {
                 "type": "string",
-                "enum": ["anyone", "author", "recipient"]
+                "enum": [
+                  "anyone",
+                  "author",
+                  "recipient"
+                ]
               },
-              "of": { "type": "string" },
+              "of": {
+                "type": "string"
+              },
               "can": {
                 "type": "array",
                 "minItems": 1,
                 "items": {
                   "type": "string",
                   "enum": [
-                    "co-delete", "co-prune", "co-update",
-                    "create", "delete", "prune", "read", "squash", "update"
+                    "co-delete",
+                    "co-prune",
+                    "co-update",
+                    "create",
+                    "delete",
+                    "prune",
+                    "read",
+                    "squash",
+                    "update"
                   ]
                 }
               }
             }
           },
           {
-            "required": ["role", "can"],
+            "required": [
+              "role",
+              "can"
+            ],
+            "additionalProperties": false,
             "properties": {
-              "role": { "type": "string" },
+              "role": {
+                "$comment": "Must be the module path of a role record type",
+                "type": "string"
+              },
               "can": {
                 "type": "array",
                 "minItems": 1,
                 "items": {
                   "type": "string",
                   "enum": [
-                    "co-delete", "co-prune", "co-update",
-                    "create", "delete", "prune", "read", "squash", "update"
+                    "co-delete",
+                    "co-prune",
+                    "co-update",
+                    "create",
+                    "delete",
+                    "prune",
+                    "read",
+                    "squash",
+                    "update"
                   ]
                 }
               }
@@ -2197,9 +2173,11 @@ Schema documents are validated according to the `$schema` URI declared by each d
       }
     },
     "$role": {
+      "$comment": "When `true`, this turns a record into a role that may be used within a context/sub-context. Role action rules cannot allow `anyone` to create or squash an initial role record, and role paths cannot use `$recordLimit`.",
       "type": "boolean"
     },
     "$ref": {
+      "$comment": "Attaches local children to an external record path declared in `uses`. Format: 'alias:typePath'. Explicit $actions are inert at this virtual node; record-policy overrides such as $role, $size, $tags, and $keyAgreement are forbidden.",
       "type": "string",
       "pattern": "^[a-zA-Z][a-zA-Z0-9_-]*:.+$"
     },
@@ -2207,84 +2185,148 @@ Schema documents are validated according to the `$schema` URI declared by each d
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "min": { "type": "number", "minimum": 0 },
-        "max": { "type": "number", "minimum": 0 }
-      }
-    },
-    "$immutable": {
-      "type": "boolean"
-    },
-    "$recordLimit": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["max", "strategy"],
-      "properties": {
-        "max": { "type": "integer", "minimum": 1 },
-        "strategy": {
-          "type": "string",
-          "enum": ["reject", "purgeOldest"]
+        "min": {
+          "type": "number",
+          "minimum": 0
+        },
+        "max": {
+          "type": "number",
+          "minimum": 0
         }
       }
     },
-    "$squash": {
-      "type": "boolean",
-      "enum": [true]
+    "$recordLimit": {
+      "$comment": "Limits visible records within each direct parent context. This directive cannot be combined with `$role`.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["max"],
+      "properties": {
+        "max": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
+    "$immutable": {
+      "$comment": "When true, records at this module path cannot be updated after initial write",
+      "type": "boolean"
     },
     "$delivery": {
+      "$comment": "Delivery strategy hint for records at this module path. 'direct' = origin pushes to all participant DWN endpoints; 'subscribe' = participant providers subscribe to the origin DWN.",
       "type": "string",
       "enum": ["direct", "subscribe"]
     },
+    "$squash": {
+      "$comment": "When true, enables squash writes at this module path — a RecordsWrite with squash: true atomically creates a snapshot and deletes all older sibling records",
+      "type": "boolean",
+      "enum": [true]
+    },
     "$tags": {
       "type": "object",
+      "minProperties": 1,
       "properties": {
         "$requiredTags": {
           "type": "array",
-          "items": { "type": "string" }
+          "items": {
+            "type": "string"
+          }
         },
         "$allowUndefinedTags": {
           "type": "boolean"
         }
       },
-      "additionalProperties": true
+      "patternProperties": {
+        "^(?!\\$requiredTags$|\\$allowUndefinedTags$).*$": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "enum": ["string", "number", "integer", "boolean", "array"]
+            },
+            "items": {
+              "type": "object",
+              "properties": {
+                "type": {
+                  "enum": ["string", "number", "integer"]
+                }
+              },
+              "patternProperties": {
+                "^(enum|minimum|maximum|exclusiveMinimum|exclusiveMaximum|minLength|maxLength)$": {}
+              }
+            },
+            "contains": {
+              "type": "object",
+              "properties": {
+                "type": {
+                  "enum": ["string", "number", "integer"]
+                }
+              },
+              "patternProperties": {
+                "^(enum|minimum|maximum|exclusiveMinimum|exclusiveMaximum|minLength|maxLength)$": {}
+              }
+            }
+          },
+          "patternProperties": {
+            "^(enum|minimum|maximum|exclusiveMinimum|exclusiveMaximum|minLength|maxLength|minItems|maxItems|uniqueItems|minContains|maxContains)$": {}
+          }
+        }
+      }
     }
   },
   "patternProperties": {
-    "^[^$].*": {
-      "$ref": "https://identity.foundation/dwn/json-schemas/protocol-rule-set.json"
+    "^[^$].*$": {
+      "$ref": "https://identity.foundation/dwn/json-schemas/module-rule-set.json"
     }
   }
 }
 ```
+:::
 </section>
 </tab-panels>
 
 ### Messages
 
-The Messages interface provides operations that work across all message types (not just Records). These are used for durable feed sync, cross-interface reads, and broad event subscriptions.
+The Messages interface provides cross-interface operations over the durable replication feed (`RecordsWrite`, `RecordsDelete`, and `ModulesConfigure`). These power durable feed sync, role-authorized foreign-context feeds, individual message fetches, and real-time event subscriptions.
 
 #### Messages Permission Grants
 
-`MessagesRead`, `MessagesQuery`, and `MessagesSubscribe` use `permissionGrantIds` to invoke permission grants. The field is a non-empty array. A request that uses one grant still uses an array with one item.
+`MessagesRead`, `MessagesQuery`, and `MessagesSubscribe` use `permissionGrantIds` to invoke direct permission grants. The field is a non-empty array of unique grant `recordId` values sorted in ascending lexicographic order (including the single-grant case). `MessagesQuery` and `MessagesSubscribe` also accept `authorDelegatedGrant` (`authorization-delegated-grant.json`).
 
-The same `permissionGrantIds` array ****MUST**** appear in the descriptor and in the signature payload. The array ****MUST**** be sorted in ascending lexicographic order and ****MUST NOT**** contain duplicates.
+The same `permissionGrantIds` array ****MUST**** appear in both `descriptor` and the author signature payload. Grant IDs authorize a request; they do not define what data is requested.
 
-Grant IDs authorize a request; they do not define what data is requested. The requested data still comes from the `messageCid` or message-feed `filters` in the descriptor.
+When a Messages request invokes `permissionGrantIds`, every referenced grant ****MUST**** pass base validation (grantor = tenant, grantee = author, active window at message timestamp, not revoked, `Messages`/`Read` scope). If any grant in the set is invalid, the entire request ****MUST**** be rejected.
 
-When a Messages request invokes `permissionGrantIds`, every referenced grant ****MUST**** be valid for the request author and tenant. If any grant is missing, expired, revoked, addressed to a different grantee, issued by a different grantor, or scoped to a different interface or method, the request ****MUST**** be rejected. After those checks pass, the request is authorized only if the union of the invoked grant scopes covers the requested operation according to that operation's authorization rules.
+**Grant Granularity and `metadataOnly` Mode:**
+
+- **Unscoped `Messages`/`Read` grant** (no `module`, `modulePath`, or `contextId`): covers all messages and data across the tenant.
+- **Module-wide `Messages`/`Read` grant** (`module` present; `modulePath` and `contextId` absent): covers full messages and data for `Records` messages in that module, `ModulesConfigure` messages for that module, `Permissions` module records whose scope/tag targets that module, and `Encryption` module records (`grantKey`, `wrappedGrantKey`) tagged for that module. Enables core-module shadow filter injection on `MessagesQuery` and `MessagesSubscribe`.
+- **Subtree `Messages`/`Read` grant** (`module` plus either `modulePath` or `contextId`): covers matching `Records` messages in the boundary-aware subtree across `MessagesRead`, `MessagesQuery`, and `MessagesSubscribe`, **strictly in `metadataOnly` mode**:
+  - `MessagesRead` omits `entry.data` and detaches inline `encodedData`.
+  - `MessagesQuery` and `MessagesSubscribe` strip `encodedData` and disable core-module shadow filter injection.
+  - Subtree grants do ****NOT**** cover `ModulesConfigure` messages and do ****NOT**** cover core module records (`PermissionsModule` or `EncryptionModule`).
+  - If a plural `permissionGrantIds` set includes both a non-subtree grant and a subtree grant covering a given filter/target, full access applies for that filter; if only subtree grants cover it, `metadataOnly` applies. On multi-filter `MessagesQuery` and `MessagesSubscribe` requests, `metadataOnly` is OR-aggregated across all filters — if any filter is authorized only by a subtree grant, the entire request executes in `metadataOnly` mode.
+
+#### Role-Authorized Scoped Metadata Feeds {#messages-role-authorization}
+
+`MessagesQuery` and `MessagesSubscribe` also support module-role authorization for foreign-context replication when `permissionGrantIds` is absent and `signaturePayload.moduleRole` is present:
+
+- **Exact filter invariant**: `filters` ****MUST**** be non-empty; every filter ****MUST**** specify `interface: "Records"`, a non-empty `module`, a non-empty exact `modulePath` (never `modulePathPrefix`), and a non-empty `contextIdPrefix`; and all filters ****MUST**** share the exact same `module` and `contextIdPrefix`.
+- **Concrete role requirement**: Each filter is evaluated against the governing module's `read` action rules for `moduleRole` and ****MUST**** resolve to a concrete active role assignment (`roleRecordId`). Virtual `$encryption/*` paths are not concrete module nodes and cannot be queried via role-authorized `MessagesQuery`/`MessagesSubscribe` (role holders obtain encryption control records via `RecordsRead` with `includeReplicationSupport: true`).
+- **Optional author delegate**: If `authorDelegatedGrant` is present, it is validated via `Messages`/`Read` grant authorization (entering `metadataOnly` mode if the author-to-delegate grant is subtree-scoped).
+- **Feed behavior**: Role-authorized `MessagesQuery` and `MessagesSubscribe` disable core-module shadow filter injection and return `roleRecordId` on the reply. `MessagesQuery` attaches `initialWrite` (dataless) to `RecordsDelete` entries. `MessagesSubscribe` omits `head`/`fingerprint`, appends an internal role-wake filter on the role assignment record so role revocation immediately triggers delivery re-authorization, and revalidates both the active role record and any `authorDelegatedGrant` before every delivered event.
 
 #### `MessagesRead`
 
-`MessagesRead` reads any message by its `messageCid`, regardless of interface. It is used by sync agents to fetch a message and, when applicable, its record data after a durable feed comparison identifies a missing CID.
+`MessagesRead` reads any single message by its `messageCid`, regardless of interface.
 
 ##### Descriptor
 
 - `interface` — ****MUST**** be `"Messages"`.
 - `method` — ****MUST**** be `"Read"`.
-- `messageTimestamp` — ****MUST**** be an [[spec:rfc3339]] timestamp.
+- `messageTimestamp` — ****MUST**** be an ISO 8601 microsecond UTC timestamp.
 - `messageCid` — ****MUST**** be the CID of the message to read.
-- `permissionGrantIds` — ****MAY**** be present. Required when permission-grant authorization is used.
-
-The message ****MUST**** contain an `authorization` property.
+- `permissionGrantIds` — ****MAY**** be present.
+- `authorization` — ****MUST**** be present (`authorization.json`).
 
 ##### Response
 
@@ -2299,63 +2341,52 @@ The message ****MUST**** contain an `authorization` property.
 }
 ```
 
-- `messageCid` — the CID of the message.
-- `message` — the full message object.
-- `data` — only present if the message is a `RecordsWrite` that has associated data.
-
-If the message is not found, the response ****MUST**** have status `404`.
+- `data` is present only if the message is a `RecordsWrite` with available data and the request is not restricted to `metadataOnly`.
+- If the message is not found, returns status `404`.
 
 ##### Authorization
 
-A non-tenant author using permission-grant authorization ****MUST**** include `permissionGrantIds`. The read is authorized when at least one invoked grant covers the requested message.
-
-An unscoped `Messages`/`Read` grant covers any requested message.
-
-A protocol-scoped `Messages`/`Read` grant covers:
-
-- Records messages whose associated immutable Records metadata matches the grant protocol. `RecordsDelete` messages are classified by the deleted record's associated `RecordsWrite` metadata.
-- The `ProtocolsConfigure` message for the grant protocol.
-- Permission protocol records whose embedded permission scope is for the grant protocol.
-
-A `Messages`/`Read` grant with `protocolPath` covers Records messages whose associated Records metadata matches the grant protocol and whose `protocolPath` is in the grant path subtree. A candidate protocol path is in scope when it equals the grant `protocolPath` or starts with the grant `protocolPath` followed by `/`.
-
-Protocol-path Messages grants also cover the `ProtocolsConfigure` message for the same `protocol`, because protocol configuration metadata is required to interpret and validate authorized records. They do not cover `ProtocolsConfigure` messages for other protocols, including protocols referenced through a composed protocol's `uses` map unless those protocols are independently authorized by another grant or operation-specific dependency rule.
-
-A `Messages`/`Read` grant scoped directly to the Permissions protocol does not grant blanket access to permission protocol records by their outer record protocol; permission protocol records are authorized through their embedded permission scope. Permission records, encryption protocol records, and other dependency messages require explicit dependency authorization rules when they are not independently covered as primary messages.
-
-For encryption dependency repair, authorization is record-specific: a requester authorized to read an encrypted application record is authorized to fetch the `audienceEpoch` named by a required `roleAudience` entry, any `audienceKey` for that tuple whose `recipient` is the requester, and any `grantKey` whose `recipient` is the requester and whose referenced grant covers the application record. This does not authorize the Encryption Protocol feed as a primary sync root.
+Authorized when `author === tenant` or when at least one grant in `permissionGrantIds` covers the requested message:
+- `RecordsWrite` and `RecordsDelete` (classified by the record's newest retained `RecordsWrite`) are matched against grant scope (`module`, optional subtree `modulePath`/`contextId`).
+- `ModulesConfigure` requires an unscoped or matching module-wide grant (never subtree grants).
+- `Permissions` module records are matched by their embedded permission scope (unscoped or matching module-wide grant).
+- `Encryption` module records (`grantKey`, `wrappedGrantKey`) are matched by their `tags.{module, modulePath, contextId}` (unscoped or matching module-wide grant).
+- Source-module `$encryption/audience` and `$encryption/delivery` records share their owning application module's URI and are covered by unscoped or matching module-wide grants.
 
 #### `MessagesQuery`
 
-`MessagesQuery` pages through the DWN's durable message feed. Sync agents use it to enumerate messages in commit order, resume from source-local progress tokens, request CID-only inventory pages, and compare replication fingerprints for full-tenant or protocol-root scopes.
+`MessagesQuery` pages through the DWN's durable message feed in commit order, supporting progress-token resumption, CID-only inventory pages, canonical-scope replication fingerprints, and role-authorized context feeds.
 
 ##### Descriptor
 
 - `interface` — ****MUST**** be `"Messages"`.
 - `method` — ****MUST**** be `"Query"`.
-- `messageTimestamp` — ****MUST**** be an [[spec:rfc3339]] timestamp.
-- `filters` — ****MUST**** be an array of `MessagesFilter` objects. An empty array requests the full tenant feed.
-- `cursor` — ****MAY**** be present. A [[ref:Progress Token]] obtained from a prior `MessagesQuery` response, `MessagesSubscribe` event, or EventLog interaction for the same source stream. When present, the query returns feed entries after the cursor position.
-- `limit` — ****MAY**** be present. When present, it ****MUST**** be an integer greater than or equal to `0`.
-- `cidsOnly` — ****MAY**** be present. When `true`, entries omit full messages and inline data.
-- `permissionGrantIds` — ****MAY**** be present. Required when permission-grant authorization is used.
+- `messageTimestamp` — ****MUST**** be an ISO 8601 microsecond UTC timestamp.
+- `filters` — ****MUST**** be an array of `MessagesFilter` objects. An empty array requests the full tenant feed (authorized only for the tenant or an unscoped `Messages`/`Read` grant).
+- `cursor` — ****MAY**** be present. A [[ref:Progress Token]] from a prior feed response; returns entries strictly after `cursor.position`.
+- `limit` — ****MAY**** be present. An integer `>= 0`.
+- `cidsOnly` — ****MAY**** be present. When `true`, omits `message`, `initialWrite`, and `encodedData`.
+- `permissionGrantIds` — ****MAY**** be present.
+- `authorization` — ****MUST**** be present (`authorization-delegated-grant.json`).
 
-The message ****MUST**** contain an `authorization` property.
+##### MessagesFilter {#messagesfilter}
 
-##### MessagesFilter
-
-`MessagesQuery` uses the same `MessagesFilter` shape as `MessagesSubscribe`:
+Used by both `MessagesQuery` and `MessagesSubscribe` (`messages-filter.json`, `minProperties: 1`, `additionalProperties: false`, `modulePath` and `modulePathPrefix` mutually exclusive):
 
 | Property | Type | Description |
 |----------|------|-------------|
-| `interface` | `string` | Filter by interface name. Valid values: `Records`, `Protocols`, `Messages`. |
-| `method` | `string` | Filter by method name. Valid values: `Configure`, `Delete`, `Write`. Only state-mutating methods produce feed entries. |
-| `protocol` | `string` | Filter by protocol URI. |
-| `protocolPathPrefix` | `string` | Boundary-aware protocol path prefix. Matches records whose protocol path equals this value or starts with this value followed by `/`. |
-| `contextIdPrefix` | `string` | Boundary-aware context ID prefix. Matches records whose context ID equals this value or starts with this value followed by `/`. |
-| `messageTimestamp` | `RangeFilter` | Filter by message timestamp range. |
+| `interface` | `string` | Filter by interface name: `Messages`, `Modules`, or `Records`. |
+| `method` | `string` | Filter by state-mutating method: `Configure`, `Delete`, or `Write`. |
+| `module` | `string` | Exact match on normalized module URI. |
+| `modulePath` | `string` | Exact match on module path (mutually exclusive with `modulePathPrefix`). |
+| `modulePathPrefix` | `string` | Boundary-aware module path prefix (`candidate === prefix` or `candidate.startsWith(prefix + "/")`). |
+| `contextIdPrefix` | `string` | Boundary-aware context ID prefix (`candidate === prefix` or `candidate.startsWith(prefix + "/")`). |
+| `messageTimestamp` | `RangeCriterion` | Filter by message timestamp range (`{ from?, to? }`). |
 
-Multiple filters use OR semantics. A feed entry is returned when it matches at least one filter.
+Multiple filters use OR semantics. When `includeShadowFilters` is active (owner or non-subtree delegate), each filter naming `module` automatically expands with shadow filters for:
+1. `PermissionsModule` records with `tag.module === filter.module`;
+2. `EncryptionModule` records with `tag.module === filter.module`;
+3. `ModulesConfigure` for `filter.module` whenever the filter also narrows by `modulePath`, `modulePathPrefix`, or `contextIdPrefix`.
 
 ##### Response
 
@@ -2366,8 +2397,9 @@ Multiple filters use OR semantics. A feed entry is returned when it matches at l
     "seq": "42",
     "messageCid": "bafy...",
     "isLatestBaseState": true,
-    "protocol": "https://example.com/protocol",
+    "module": "https://example.com/modules/chat",
     "message": { ... },
+    "initialWrite": { ... },
     "encodedData": "<base64url>"
   }],
   "cursor": {
@@ -2377,64 +2409,28 @@ Multiple filters use OR semantics. A feed entry is returned when it matches at l
     "messageCid": "bafy..."
   },
   "drained": true,
-  "fingerprint": "<64-char hex>"
+  "fingerprint": "<64-char hex>",
+  "roleRecordId": "bafy..."
 }
 ```
 
-- `entries` — feed entries in ascending source position order.
-- `seq` — the source feed row sequence as a decimal string.
-- `messageCid` — the CID of the stored message.
-- `isLatestBaseState` — whether the source row was indexed as latest base state when read.
-- `protocol` — present when the stored message indexes include a protocol URI.
-- `message` — the full message object, omitted when `cidsOnly` is `true`.
-- `encodedData` — base64url-encoded inline record data when present in the stored message, omitted when `cidsOnly` is `true`.
-- `cursor` — the high-water progress token for a subsequent query. The cursor can identify a scanned position that did not produce an in-scope entry; in that case `messageCid` is omitted.
-- `drained` — `true` when the query reached the captured feed head for the tenant.
-- `fingerprint` — a 64-character lowercase hexadecimal replication fingerprint, present only for canonical sync scopes as defined in [Replication Fingerprints](#replication-fingerprints).
-
-If the provided cursor token is no longer replayable, the DWN ****MUST**** return status `410` with error code `ProgressGap` and include `requested`, `oldestAvailable`, `latestAvailable`, and `reason`.
-
-If the DWN's message store does not provide the durable replication feed reader required by `MessagesQuery`, the DWN ****MUST**** return status `501`.
-
-##### Authorization
-
-A non-tenant author using permission-grant authorization ****MUST**** include `permissionGrantIds`. `Messages`/`Read` is the unified permission scope for `MessagesRead`, `MessagesQuery`, and `MessagesSubscribe`.
-
-Every query filter ****MUST**** be covered by at least one invoked grant. An empty `filters` array requests the full tenant feed and is only authorized for the [[ref:Tenant]] or at least one unscoped `Messages`/`Read` grant.
-
-The `MessagesQuery` descriptor defined here is authorized at unscoped or protocol granularity. A protocol-scoped `Messages`/`Read` grant can authorize filters for that protocol, including filters that further narrow by `protocolPathPrefix` or `contextIdPrefix`. A `protocolPath`-scoped `Messages`/`Read` grant does not authorize `MessagesQuery` feed filters in this implementation.
+- `initialWrite` is populated only on `RecordsDelete` entries for role-authorized `MessagesQuery` feeds (with `encodedData` detached).
+- On an empty tenant log (`head === 0`) when `cursor` is omitted, returns `entries: []`, `cursor: { streamId, epoch, position: "0" }` (omitting `messageCid`), and `drained: true`.
+- If the provided `cursor` is no longer replayable, returns status `410` with `error: { code: "ProgressGap", requested, oldestAvailable, latestAvailable, reason }`.
 
 #### `MessagesSubscribe`
 
-`MessagesSubscribe` creates a real-time subscription to message-feed events matching specified filters. Unlike `RecordsSubscribe`, which only covers Records events, `MessagesSubscribe` is backed by the same cross-interface feed used for durable sync. The current feed emits `RecordsWrite`, `RecordsDelete`, and `ProtocolsConfigure` events; no `Messages` interface method currently creates a feed event. When a `cursor` token is provided, the [[ref:EventLog]] replays missed events before transitioning to live delivery (see [RecordsSubscribe](#recordssubscribe) for the full cursor/EOSE semantics).
+`MessagesSubscribe` creates a real-time subscription to message-feed events (`RecordsWrite`, `RecordsDelete`, `ModulesConfigure`) matching specified `MessagesFilter`s. Requires an [[ref:EventLog]] (`501` if unconfigured).
 
 ##### Descriptor
 
 - `interface` — ****MUST**** be `"Messages"`.
 - `method` — ****MUST**** be `"Subscribe"`.
-- `messageTimestamp` — ****MUST**** be an [[spec:rfc3339]] timestamp.
-- `filters` — ****MUST**** be an array of `MessagesFilter` objects. An empty array requests all message events and is only authorized for the [[ref:Tenant]] or an unscoped `Messages`/`Read` grant.
-- `cursor` — ****MAY**** be present. A [[ref:Progress Token]] obtained from a prior subscription event or EventLog interaction. When present, stored events after the cursor are replayed through the subscription, followed by an EOSE marker, then live events. When absent, only live events are delivered.
-- `permissionGrantIds` — ****MAY**** be present. Required when permission-grant authorization is used.
-
-The message ****MUST**** contain an `authorization` property.
-
-##### MessagesFilter
-
-Each filter object ****MAY**** contain:
-
-| Property | Type | Description |
-|----------|------|-------------|
-| `interface` | `string` | Filter by interface name. Valid values: `Records`, `Protocols`, `Messages`. |
-| `method` | `string` | Filter by method name. Valid values: `Configure`, `Delete`, `Write`. Only state-mutating methods produce events. |
-| `protocol` | `string` | Filter by protocol URI |
-| `protocolPathPrefix` | `string` | Boundary-aware protocol path prefix. Matches records whose protocol path equals this value or starts with this value followed by `/`. |
-| `contextIdPrefix` | `string` | Boundary-aware context ID prefix. Matches records whose context ID equals this value or starts with this value followed by `/`. |
-| `messageTimestamp` | `RangeFilter` | Filter by message timestamp range |
-
-::: note
-Only state-mutating operations emit events to the [[ref:EventLog]]: `RecordsWrite`, `RecordsDelete`, and `ProtocolsConfigure`. Read, query, subscribe, and count operations do not produce events.
-:::
+- `messageTimestamp` — ****MUST**** be an ISO 8601 microsecond UTC timestamp.
+- `filters` — ****MUST**** be an array of `MessagesFilter` objects.
+- `cursor` — ****MAY**** be present. A [[ref:Progress Token]] for replay + EOSE + live delivery; when absent, delivers live events only.
+- `permissionGrantIds` — ****MAY**** be present.
+- `authorization` — ****MUST**** be present (`authorization-delegated-grant.json`).
 
 ##### Response
 
@@ -2444,230 +2440,138 @@ Only state-mutating operations emit events to the [[ref:EventLog]]: `RecordsWrit
   "subscription": {
     "id": "<subscription-id>",
     "close": "<function>"
-  }
-}
-```
-
-The subscription delivers messages as a discriminated union with the same structure as [RecordsSubscribe Subscription Events](#subscription-events):
-
-**Event** (`type: "event"`): Carries the event payload and a progress token.
-
-```json
-{
-  "type": "event",
-  "cursor": {
-    "streamId": "<stream-id>",
-    "epoch": "<stream-epoch>",
-    "position": "<monotonic-position>",
-    "messageCid": "<message-cid>"
   },
-  "event": {
-    "message": { ... },
-    "initialWrite": { ... }
-  }
-}
-```
-
-- `cursor` — a [[ref:Progress Token]]. Clients ****SHOULD**** persist this value to resume from this point on reconnection.
-- `event.message` — the message that triggered the event (any state-mutating message type).
-- `event.initialWrite` — the [[ref:Initial Write]], present when the event is a `RecordsWrite` update or `RecordsDelete`.
-
-**EOSE** (`type: "eose"`): End-of-Stored-Events marker. Only delivered when `cursor` was provided in the descriptor. Signals that catch-up replay is complete; all subsequent messages are live.
-
-```json
-{
-  "type": "eose",
-  "cursor": {
+  "head": {
     "streamId": "<stream-id>",
     "epoch": "<stream-epoch>",
-    "position": "<monotonic-position>",
-    "messageCid": "<message-cid>"
-  }
-}
-```
-
-**Error** (`type: "error"`): Terminal subscription error. The `cursor` identifies the event that caused delivery to stop, but clients ****MUST NOT**** treat that cursor as an applied-event checkpoint.
-
-```json
-{
-  "type": "error",
-  "cursor": {
-    "streamId": "<stream-id>",
-    "epoch": "<stream-epoch>",
-    "position": "<monotonic-position>",
-    "messageCid": "<message-cid>"
+    "position": "42",
+    "messageCid": "bafy..."
   },
-  "error": {
-    "code": "MessagesSubscribeDeliveryAuthorizationFailed",
-    "detail": "subscription authorization failed during delivery"
-  }
+  "fingerprint": "<64-char hex>"
 }
 ```
 
-If the provided cursor token is no longer replayable (for example, retention truncation or stream epoch mismatch), the DWN MUST return status `410` with error code `ProgressGap` and include `requested`, `oldestAvailable`, and `latestAvailable` progress tokens.
+- **Subscribe-reply feed snapshot (owner & delegate subscriptions)**: After registering the live listener, the DWN captures the replication log `head` (using `{ streamId, epoch, position: "0" }` when the tenant log is empty) and then computes the canonical-scope `fingerprint` (if applicable). Both are attached atomically to the reply (best-effort; omitted on role-authorized subscriptions). Capturing `head` before `fingerprint` guarantees any concurrent write surfaces as a fingerprint mismatch rather than a silent skip.
+- **Role-authorized subscriptions**: Omit `head`/`fingerprint` and include `roleRecordId`.
+- **`ProgressGap` (`410`)**: Returns `{ status: { code: 410, detail: "Progress token gap" }, error: { code: "ProgressGap", requested, oldestAvailable, latestAvailable, reason } }`.
 
-If the DWN does not have an [[ref:EventLog]] configured, it ****MUST**** return status `501`.
+##### Subscription Events
 
-##### Authorization
+Uses the same 3-way `SubscriptionMessage` union (`event`, `eose`, `error`) as `RecordsSubscribe`:
+- **`event`**: Carries `cursor`, optional top-level feed metadata (`seq`, `messageCid`, `isLatestBaseState`, `module`, `encodedData`), and `event: { message, initialWrite? }`. For `metadataOnly` subscriptions, `encodedData` is stripped from `event.message`, `event.initialWrite`, and top-level `encodedData`.
+- **`eose`**: Emitted in cursor mode once replay reaches `frozenCursor` (`bounds.latest`, or input `cursor` if the log is empty).
+- **`error`**: Terminal error closing the subscription (`MessagesSubscribeDeliveryAuthorizationFailed`, `MessagesSubscribeDeliveryFailed`, or `ProgressGap` mid-drain).
 
-A non-tenant author using permission-grant authorization ****MUST**** include `permissionGrantIds`. `Messages`/`Read` is the unified permission scope for `MessagesRead`, `MessagesQuery`, and `MessagesSubscribe`.
-
-Every subscription filter ****MUST**** be covered by at least one invoked grant. An empty `filters` array requests all message events and is only authorized for the [[ref:Tenant]] or at least one unscoped `Messages`/`Read` grant.
-
-The `MessagesSubscribe` descriptor defined here is authorized at unscoped or protocol granularity. A protocol-scoped `Messages`/`Read` grant can authorize filters for that protocol, including filters that further narrow by `protocolPathPrefix` or `contextIdPrefix`. A `protocolPath`-scoped `Messages`/`Read` grant does not authorize `MessagesSubscribe` feed filters in this implementation.
-
-For delegated subscriptions, the DWN ****MUST**** validate every invoked grant when the subscription is opened. Before delivering each event, the DWN ****MUST**** revalidate the invoked grant set against the delivery time. If any invoked grant is expired, revoked, unresolved, or otherwise invalid at delivery time, the DWN ****MUST NOT**** deliver the event. Instead, it ****MUST**** send a terminal subscription error and close the subscription.
+Before delivering each event, delegated and role-authorized subscriptions revalidate their invoked grant set, `authorDelegatedGrant`, and/or active role record against current wall time. Unlike `RecordsSubscribe` (which classifies `GrantAuthorizationGrantNotYetActive` as retryable `RecordsSubscribeDeliveryFailed`), `MessagesSubscribe` treats any `DwnError` during delivery re-authorization (including `GrantAuthorizationGrantNotYetActive`) as terminal `MessagesSubscribeDeliveryAuthorizationFailed`.
 
 ### Sync
 
-Sync between DWN instances is implemented as durable message-feed replication. A node exposes its retained message set through `MessagesQuery`, supports real-time catch-up through `MessagesSubscribe`, allows individual message and record-data fetches through `MessagesRead`, and admits inbound replicated messages through a structured replicated-apply path.
-
-This version of the implementation does not expose a `MessagesSync` interface and does not maintain a State Index or Sparse Merkle Tree for synchronization. Convergence is established by replaying feed entries, applying missing messages idempotently, and comparing replication fingerprints for the active sync scope.
+Sync between DWN instances is implemented as durable message-feed replication using `MessagesQuery`, `MessagesSubscribe`, `MessagesRead`, `RecordsRead` (with `includeReplicationSupport`), and `Dwn.applyReplicatedMessage` (exposed over transport as `dwn.applyReplicatedMessage`). This implementation does not expose `MessagesSync` or maintain a Sparse Merkle Tree.
 
 #### Replication Feed
 
-The replication feed is part of the `MessageStore`. For each tenant, a newly stored, unique message CID is assigned a monotonic decimal sequence number and becomes a feed entry. Duplicate writes of an already-stored message CID do not create a new feed entry. Same-CID index or payload replacement operations keep the same feed position. When a retained message row is removed, its feed row and fingerprint contribution are removed; therefore, positions can become sparse and consumers ****MUST**** treat progress tokens as high-water cursors, not as contiguous event counts.
+The replication feed is integrated directly into `MessageStore` (`MessageStore extends ReplicationFeedReader`):
 
-Only state-mutating messages enter the feed: `RecordsWrite`, `RecordsDelete`, and `ProtocolsConfigure`. Read, query, subscribe, count, and sync-agent operations do not create feed entries.
+- Each newly stored unique `messageCid` for a tenant receives a monotonic decimal `seq` position (`1`, `2`, ...).
+- Duplicate inserts of an already-stored `messageCid` return `{ status: "duplicate" }` without allocating a new `seq`.
+- `commitLatestState` atomically inserts a new message, demotes retained writes in place (keeping their original `seq`), deletes displaced rows, and folds all fingerprint deltas in a single batch/transaction.
+- **`completeData(tenant, messageCid, indexes, encodedData?)`**: When a sole ancestry-only (dataless initial) `RecordsWrite` receives its data, `completeData` atomically **moves its live feed row to a new sequence position** (`head + 1`) and publishes a wake event so resumed feed readers observe the completed data while fresh replays see the completed record once.
+- Removed rows leave sparse gaps; consumers ****MUST**** treat progress tokens as high-water cursors, never contiguous counts.
+- Required store operations: `logRead(tenant, { cursor, filters, limit })`, `logBounds(tenant)` (returns `{ oldest: position "0", latest: head }` or `undefined` when `head === 0`), `fingerprint(tenant, scopes)`, and `epoch()`.
+- `streamId` is the first 8 bytes of `SHA-256(UTF-8(tenantDid))` encoded as 16-char lowercase hex. `epoch` is a persisted UUID generation value.
+- `DurableEventLog` pairs the durable feed with wake publishers (`EventEmitterWakePublisher` and `BroadcastChannelWakePublisher` for sibling browser contexts) plus periodic idle redrains (default `30_000` ms).
+- Feed readers reject unreplayable cursors with `410 ProgressGap` and `reason` in: `stream_mismatch`, `epoch_mismatch`, `token_too_new`, `message_mismatch`, or `token_too_old`.
 
-Each feed reader ****MUST**** support:
+#### Replication Fingerprints {#replication-fingerprints}
 
-- `logRead(tenant, { cursor, filters, limit })` — returns matching feed entries after `cursor`;
-- `logBounds(tenant)` — returns oldest and latest available progress tokens, or `undefined` when the tenant has no feed entries;
-- `fingerprint(tenant, scopes)` — returns a replication fingerprint for one or more fingerprint domains;
-- `epoch()` — returns the store's current stream epoch.
+A replication fingerprint is a 32-byte XOR fold over `SHA-256(UTF-8(messageCid))` contributions, encoded as a 64-character lowercase hexadecimal string. Fingerprint scopes are immutable across index/data updates (`MessageStoreFingerprintScopeMutation`).
 
-For this implementation, the `streamId` in a [[ref:Progress Token]] is the first eight bytes of `SHA-256(UTF-8(tenant DID))`, encoded as lowercase hexadecimal. The `epoch` is a persisted UUID-like generation value and changes after destructive reset. The `position` is a monotonic decimal string compared numerically. `messageCid` is included when the cursor points at a delivered feed row and omitted for high-water positions that did not produce an in-scope entry.
+Maintained fingerprint domains:
+- Global domain `""` — every retained feed message for the tenant.
+- Module domain `"module:<moduleUri>"` — messages indexed with that module URI.
+- Permission domain `"perm:<moduleUri>"` — `PermissionsModule` records tagged with `tag.module = <moduleUri>`.
+- Encryption domain `"enc:<moduleUri>"` — `EncryptionModule` records tagged with `tag.module = <moduleUri>`.
 
-A feed reader ****MUST**** reject a cursor with status `410` / `ProgressGap` when:
+`Messages.computeFingerprintScopes(filters)` returns fingerprint scopes ONLY for canonical sync scopes:
+- Empty `filters: []` → `[""]`.
+- Every filter is strictly `{ "module": "<uri>" }` and **none** of the URIs is a built-in core module (`PermissionsModule` or `EncryptionModule`) → returns `["module:<uri>", "perm:<uri>", "enc:<uri>"]` for each unique module. If any filter names a core module, `computeFingerprintScopes` fails closed and returns `undefined` (no fingerprint).
+- Any narrower filter (`interface`, `method`, `modulePath`, `modulePathPrefix`, `contextIdPrefix`, `messageTimestamp`) returns `undefined`.
 
-- `streamId` does not match the tenant feed (`stream_mismatch`);
-- `epoch` does not match the current store epoch (`epoch_mismatch`);
-- `position` is greater than the current head (`token_too_new`);
-- `messageCid` is present and no longer matches the message at that position (`message_mismatch`);
-- a retention policy makes the requested position older than the oldest replayable position (`token_too_old`).
+#### Sync Scopes and Link Identity
 
-#### Replication Fingerprints
+The sync engine supports three canonical `SyncScope` variants:
+1. **`full`** (`{ kind: "full" }`) — full tenant feed (`filters: []`).
+2. **`moduleSet`** (`{ kind: "moduleSet", modules: NonEmptyStringArray }`) — canonical sorted union of module-root feeds (`{ module: uri }`).
+3. **`context`** (`{ kind: "context", module: string, contextId: string, modulePaths: NonEmptyStringArray }`) — role-authorized pull-only foreign context feed (`{ interface: "Records", module, modulePath, contextIdPrefix: contextId }` per path).
 
-A replication fingerprint is a 32-byte XOR fold over `SHA-256(UTF-8(messageCid))` contributions, encoded as a 64-character lowercase hexadecimal string. XOR is order-independent and self-inverse, so the same fold operation adds a message contribution on insert and removes it on deletion.
+Deterministic identities (unpadded base64url SHA-256 of canonical sorted-key JSON):
+- **`projectionId`** (`version: "replication-log-feed-v1"`): hashes `{ scope: canonicalScope, tenantDid, version }`. Excludes endpoint URL and grant IDs.
+- **`authorizationEpoch`** (`version: "messages-read-grants-v1"`):
+  - `owner`: `{ kind: "owner", version }`
+  - `delegate`: `{ delegateDid, grants: [{ dateExpires, dateGranted, id }, ...], kind: "delegate", version }`
+  - `role`: `{ actorDid, kind: "role", moduleRole, roleRecordId, version }` (role links additionally bind the exact `remoteEndpoint` into current link identity).
 
-The implementation maintains these fingerprint domains:
+#### Followed Contexts and Composed Extensions
 
-- global domain `""` — every retained feed message for the tenant;
-- protocol domain `"protocol:<protocolUri>"` — messages indexed with that protocol URI;
-- permission domain `"perm:<protocolUri>"` — permission protocol grant records tagged for that protocol URI.
+Foreign participants follow shared contexts via `followSource` using pull-only role authorization (`SyncAuthorization.kind === "role"`):
+1. Issues `RecordsRead` with `includeReplicationSupport: true` (and parallel data read when needed) to fetch and verify the context root, module graph, ancestor chain, active role assignment (`roleRecordId`), author role proofs, and `$encryption/audience` + `$encryption/delivery` records.
+2. Persists a `FollowedSyncSource` row keyed by `roleRecordId` with a local `acceptanceId`, pinned `remoteEndpoint`, and a `modules` map covering the root module and any explicitly selected composed consumer modules (`$ref` extensions).
+3. Each verified composed consumer module gets its own `context` replication link at the root's accepted `remoteEndpoint` after verifying its published `ModulesConfigure` graph, exact attachment, readable paths (`resolveModuleRoleScope`), delegated grants (when delegated), and role feed probe (`MessagesQuery` with `moduleRole`, verifying `reply.roleRecordId`). Missing optional extensions remain `null` without blocking the root.
 
-`MessagesQuery` includes a `fingerprint` only for canonical sync scopes:
+#### Replicated Apply {#replicated-apply}
 
-- an empty `filters` array returns the global-domain fingerprint;
-- a filters array where every filter is exactly `{ "protocol": "<uri>" }` returns the XOR of the requested protocol domains plus their permission domains, unless the requested protocol set includes the permissions protocol itself.
+`Dwn.applyReplicatedMessage(tenant, message, options?)` (where `options` carries optional `dataStream` and `includeMaterializationConfirmation?: boolean`) is the DWN admission surface for sync. It maps processing outcomes to a structured `ReplicationApplyResult`:
 
-No fingerprint is returned for narrower filters such as `method`, `protocolPathPrefix`, `contextIdPrefix`, or `messageTimestamp`. Agents that need those narrower views use event filtering for delivery, but the implemented durable convergence scopes are full tenant and protocol roots.
+| `kind` | Additional Fields | Meaning |
+|---|---|---|
+| `Applied` | `ancestryOnly?: true`, `position?: ProgressToken` | Message was accepted (`202`, or `204` sets `ancestryOnly: true`). Completing an ancestry-only write returns `Applied` without `ancestryOnly` and with the new `position`. |
+| `Duplicate` | `materialized?: true` | Exact `messageCid` is already stored (idempotent success). `materialized: true` is set when `includeMaterializationConfirmation: true` (or a data-bearing replay) confirms the exact record's data is stored locally. |
+| `Superseded` | `currentWriteMaterialized?: true` | Valid message beaten by newer state, a delete (for which the beaten write is still stored non-latest to refresh tombstone visibility indexes), or a locally pruned ancestor (`isRecordPruned`). `currentWriteMaterialized: true` is set when `includeMaterializationConfirmation: true` confirms a newer current write has data. |
+| `Incomplete` | `missing: DependencyRef[]` | Destination lacks prerequisite dependencies to validate or admit the message. |
+| `Invalid` | `reason: string` | Terminally invalid for the destination. |
+| `Deferred` | `reason`: `"record-data-unavailable" \| "resolver-unavailable" \| "storage" \| "tenant-inactive"` | Temporary failure; retryable without terminal dead-lettering. |
 
-#### Sync Scopes
+Structured `DependencyRef` types (each carrying optional `messageCid` and `terminal?: boolean`):
+- `Module` (`{ type: "Module", module }`) — missing governing or composed `ModulesConfigure`.
+- `InitialWrite` (`{ type: "InitialWrite", recordId, module? }`) — missing initial write for an update or delete.
+- `Parent` (`{ type: "Parent", recordId, module }`) — missing direct parent record.
+- `Ancestor` (`{ type: "Ancestor", recordId, module? }`) — missing ancestor record (all missing segments of `contextId` are layer-batched root-first into a single `Incomplete` reply; `module` is omitted if the ancestor cannot be mapped in the resolved module graph).
+- `Role` (`{ type: "Role", module, modulePath, recipient, contextPrefix? }`) — missing active module role record.
+- `Grant` (`{ type: "Grant", permissionGrantId }`) — missing invoked permission grant (including a missing grant referenced by `grantKey`/`wrappedGrantKey`).
+- `EncryptionControl` (`{ type: "EncryptionControl", module, modulePath: "$encryption/audience" | "$encryption/delivery", tags?, recipient? }`) — missing source-module encryption control record.
+- `RecordData` (`{ type: "RecordData", recordId, dataCid, module? }`) — missing prior record data required for an update.
 
-The agent sync engine supports two feed scopes:
+#### Reconciliation Flow and Live Sync
 
-- **Full tenant** — all retained feed messages for a tenant. This is used for owner full-replica sync or delegated sync with an unscoped `Messages`/`Read` grant.
-- **Protocol set** — one or more protocol-root feeds. Protocol URIs are sorted and deduplicated to form a canonical scope union.
+Sync agents perform bidirectional reconciliation (pull and push, each with independent checkpoints) for owner/delegate links and pull-only reconciliation for role links:
 
-The projection ID for a link is a stable hash of `{ tenantDid, normalized scope, version: "replication-log-feed-v1" }`. It intentionally excludes endpoint URL and grant IDs. The authorization epoch is a separate stable hash: owner links use `{ kind: "owner", version: "messages-read-grants-v1" }`; delegate links hash the delegate DID plus active grant IDs and grant timing metadata. Grant churn therefore creates a new link epoch without changing the primary CID set being compared.
+1. **Startup paired subscription snapshot**: For owner/delegate links, live sync opens cursorless `MessagesSubscribe` subscriptions on both remote and local DWNs and compares their reply `{ head, fingerprint }` snapshots. Equal fingerprints with valid heads establish both checkpoints immediately without paging `MessagesQuery`; otherwise durable feed reconciliation runs from persisted checkpoints.
+2. **Cursorless live subscriptions**: Live remote pull and local push subscriptions subscribe at the live head (no `cursor` on open or reconnect). On transport reconnection, the agent schedules durable `pull` and `push` reconciliation passes from persisted checkpoints to close any gap.
+3. **Live pull & local push wakes**: Complete remote socket events (`isLatestBaseState !== undefined`) are admitted directly in order through the per-link `SyncLinkExecutor`, advancing the pull checkpoint per event and gating WebSocket `rpc.ack` on handler completion. Local live push events set a coalesced `'push'` work mark triggering a durable local-feed push pass from the push checkpoint.
+4. **Durable feed reconciliation**: Pages `MessagesQuery` (default `limit: 100`, dynamically switching between `cidsOnly: true` and `cidsOnly: false` based on missing CIDs), fetches missing large payloads/dependencies via `MessagesRead` (or `RecordsRead` with `includeReplicationSupport`), orders closures topologically (`MAX_ADMISSION_PASSES = 128`), and pushes/admits via `dwn.applyReplicatedMessage` (over HTTP or eligible WebSocket frames).
+5. **Probe-first settle checks & echo suppression**: Periodic settle checks default to **5 minutes** (`"5m"`), probing remote and local fingerprints (`cidsOnly: true, limit: 1`) before reconciling. Bidirectional echo suppression tracks recently pulled and pushed CIDs per `(tenantDid, messageCid, remoteEndpoint)` (60s TTL, 10,000-entry cap per direction). `drainTo(endpoint)` verifies two consecutive stable convergence snapshots before completing.
 
-Narrow `protocolPath` roots are not durable sync scopes in this implementation. A delegate with only a protocol-path Messages grant can use `MessagesRead` for authorized direct reads, but cannot run durable feed sync for that narrow scope.
+#### Health, Quota Blocks, Deferred Pulls, Dead Letters, and Repair
 
-#### Authorization
+- **Quota blocks**: Remote quota rejections (`TenantMessageQuotaExceeded`, `TenantStorageQuotaExceeded`) are persisted as durable quota blocks with exponential probe backoff (`30s`, `1m`, `5m`, `15m`, `30m`), allowing the push checkpoint to advance past blocked roots while explaining known omissions during fingerprint comparison (`RemoteSyncStatus.state = "quota-blocked"`).
+- **Deferred pulls**: Temporarily unadmittable remote roots hold the pull checkpoint until they succeed, disappear, or exceed `24 hours` (at which point ordinary links dead-letter them with `errorCode: "Deferred"` and advance; **role links never dead-letter deferred pulls**).
+- **Dead letters**: Terminal admission failures keyed by `(tenantDid, messageCid, remoteEndpoint)`, automatically cleared when the CID later succeeds.
+- **Repair & pause policy**: Transient failures trigger bounded repair (`DEFAULT_MAX_REPAIR_ATTEMPTS = 3`, backoff `1s / 3s / 10s`) closing subscriptions, reconciling from current checkpoints (resetting only on `410 ProgressGap`), and reopening subscriptions. Exhausting transient repair keeps the link in `repairing` (retried on settle checks or `retryRemoteNow`). A link transitions to **`paused`** only on terminal authorization/role loss or **3 consecutive identical unexplained verified fingerprint mismatches** (which reset both checkpoints on mismatch).
 
-A tenant author can query, subscribe to, read from, and replicate its own feed. A non-tenant author ****MUST**** invoke `permissionGrantIds`; `Messages`/`Read` is the unified permission scope for `MessagesRead`, `MessagesQuery`, and `MessagesSubscribe`.
-
-For `MessagesQuery` and `MessagesSubscribe`, every filter ****MUST**** be covered by at least one invoked grant. An empty `filters` array requires an unscoped `Messages`/`Read` grant. A protocol filter is authorized by an unscoped grant or by a protocol-root grant for the same protocol. Protocol-scoped grants can authorize filters that further narrow by `protocolPathPrefix` or `contextIdPrefix`, but grants scoped directly to `protocolPath` do not authorize message-feed query or subscription filters.
-
-For delegated protocol-set sync, the agent resolves active `Messages`/`Read` grants and requires every requested protocol root to be covered. The agent invokes the active grants that participate in the requested root set, sorted by grant ID. Invalid, expired, revoked, unresolved, wrong-grantor, wrong-grantee, or wrong-interface grants fail the whole Messages request.
-
-Before registering a protocol-set sync scope, the agent validates local protocol closure. If retained protocol definitions use other protocols or contain cross-protocol role/reference dependencies, the closure protocols must be included in the sync scope or independently covered by active delegate grants. A scope that splits required cross-protocol dependencies is rejected rather than widened implicitly.
-
-#### Reconciliation Flow
-
-Sync is bidirectional. A full sync run performs pull (remote to local), push (local to remote), or both:
-
-1. Resolve the tenant's DWN service endpoints and create one replication link per `(tenant DID, remote endpoint, projection ID, authorization epoch)`.
-2. Query the source feed with `MessagesQuery`, using the link's durable checkpoint cursor when available.
-3. If no checkpoint exists, collect the peer's CID inventory with `cidsOnly: true` and transfer only CIDs missing from the destination.
-4. Fetch or use full feed entries for missing CIDs. `MessagesQuery` can carry inline `encodedData`; otherwise a sync agent uses `MessagesRead` to fetch the full message and, for `RecordsWrite`, its data stream when available.
-5. Apply messages through replicated apply on the destination DWN.
-6. Advance the directional checkpoint only after all delivered entries up to that cursor have been durably applied or classified as idempotent success.
-7. When requested, query both sides' canonical-scope fingerprints. Equal fingerprints plus no active terminal failures means the link is converged for that scope.
-
-Encrypted `RecordsWrite` entries use the decryption-closure rules defined in [Grant Decryption Keys](#grant-decryption-keys) and [Encryption Protocol](#encryption-protocol). Required `audienceEpoch`, `audienceKey`, and `grantKey` records are ordinary Records messages in the Encryption Protocol; sync agents obtain them through normal feed delivery, independently authorized Encryption Protocol sync scopes, or record-specific dependency-closure repair.
-
-Pull and push maintain independent checkpoints. A progress-token gap resets or repairs only the affected direction and link. Checkpoints are source-local; a token from one provider or logical stream ****MUST NOT**** be reused against another provider or stream.
-
-#### Replicated Apply
-
-Replicated apply is the DWN admission surface used by sync. It runs normal message integrity validation and normal handler processing, then maps the result to a structured outcome:
-
-| Result | Meaning |
-|---|---|
-| `Applied` | The message was accepted. When the destination store has a durable feed, the result can include the local admission `position`. |
-| `Duplicate` | The exact message CID is already stored; this is an idempotent success. |
-| `Superseded` | The message is valid but no longer changes latest visible state, such as an older write beaten by a delete; this is an idempotent success for sync. |
-| `Incomplete` | The destination lacks dependencies required to validate or apply the message. |
-| `Invalid` | The message is terminally invalid for the destination. |
-| `Deferred` | The destination could not make a final decision because the tenant is inactive, DID resolution is unavailable, or storage failed. |
-
-`Incomplete` results carry structured dependency references. The implemented dependency types are:
-
-- `Protocol` — missing governing or composed protocol configuration;
-- `InitialWrite` — missing initial write for an update or delete;
-- `Parent` / `Ancestor` — missing parent-chain records;
-- `Role` — missing protocol role record;
-- `Grant` — missing invoked permission grant;
-- `EncryptionProtocol` — missing `audienceEpoch`, `audienceKey`, or `grantKey` record;
-- `CrossProtocolRef` — missing record referenced through protocol composition;
-- `RecordData` — missing prior record data required for update validation.
-
-The receiver remains the dependency authority. A sync agent fetches the referenced dependencies, orders them for admission, and retries the root. `Applied`, `Duplicate`, and `Superseded` are successful outcomes. `Deferred` is retryable. `Invalid` and terminal dependencies are recorded as terminal failures and ****MUST NOT**** cause the agent to widen the active sync scope.
-
-Records with payload data require the data stream before apply when the feed entry represents latest base state and the descriptor requires data. Data bytes are not part of replication fingerprints; fingerprints compare message CIDs only. Record data correctness is verified by normal DWN data CID validation during apply.
-
-Normal DWN semantics remain in force during sync. Protocol configs must be available before records that use them, initial writes before updates and deletes, parent/ancestor records before children, and grants/roles before messages that invoke them. Squash writes, prune deletes, record-limit occupancy, and protocol-config validity are re-executed by the receiver using the same processing rules as local writes.
-
-#### Live Sync
-
-The agent supports two sync modes:
-
-- **Poll** — periodically runs durable feed reconciliation.
-- **Live** — opens `MessagesSubscribe` subscriptions for real-time pull from each remote endpoint and a local `MessagesSubscribe` subscription for push-on-write, while still running periodic durable feed settle checks.
-
-Live pull subscriptions resume from the link's pull `contiguousAppliedToken` when one exists. On reconnect with a cursor, the EventLog replays stored events, emits EOSE, then continues live. Subscription events are applied asynchronously, but the agent tracks delivery ordinals and advances the durable checkpoint only when all earlier delivered events for that link have committed. On process restart, replay begins from the last durable contiguous token; duplicate apply makes redelivery safe.
-
-Local live push subscriptions are opportunistic. They subscribe from "now" and enqueue local CIDs for debounced push to each remote endpoint. A CID recently pulled from a given remote is temporarily suppressed only for push back to that same remote, preventing echo loops while still allowing fan-out to other endpoints.
-
-Live mode falls back to durable feed reconciliation after cold start, reconnect, progress gap, suspected out-of-scope classification, push retry exhaustion, or periodic settle checks. A link that cannot open live subscriptions can remain in polling mode for its durable scope.
-
-#### Health and Repair
-
-A sync link is healthy when:
-
-- the active feed scope's fingerprints converge;
-- there are no retryable push failures pending for that link;
-- all accepted roots are closure-complete for the active scope;
-- no current terminal admission failures are recorded for that tenant/scope;
-- the link is not paused or repairing.
-
-The agent records terminal admission failures as dead letters keyed by tenant, message CID, and optionally remote endpoint. Dead letters are current health state, not permanent history: they are cleared automatically when the same CID later succeeds. Repeated deferred pull entries can be dead-lettered after the implementation's retry window so one permanently unavailable root does not block checkpoint progress forever.
-
-Repair resets affected checkpoints to a valid boundary, re-runs durable feed reconciliation, and reopens live subscriptions when possible. Repeated repair failures or repeated verified fingerprint mismatches pause the link, making degraded state visible through sync health instead of silently reporting success.
+::: note
+The agent codebase also implements a request-bounded next-generation sync engine (`sync-next`) that advances pull and push checkpoints per bounded page (up to 100 entries) while atomically retaining unresolved remote roots in an inbound quarantine store (`10,000` entries / `64 MiB` per tenant) and failed outbound entries as endpoint-specific delivery obligations (`10,000` per link), retrying pending rows explicitly using `applyReplicatedMessage(..., { includeMaterializationConfirmation: true })` under a shared remote-request budget.
+:::
 
 ## Permissions
 
-Permissions are managed via a first-class DWN protocol at `https://tbd.website/dwn/permissions`. This protocol defines three record types — `request`, `grant`, and `grant/revocation` (nested) — that together form a complete authorization delegation system.
+Permissions are managed via a built-in Core Module at **`https://identity.foundation/dwn/permissions`**. This module defines three immutable record types — `request`, `grant`, and `grant/revocation` (nested) — that together form a complete authorization and delegation system. Because it is a built-in core module, every DWN enforces it automatically without requiring tenant `ModulesConfigure` installation.
 
-### Permissions Protocol Definition
+### Permissions Module Definition
 
 ```json
 {
   "published": true,
-  "protocol": "https://tbd.website/dwn/permissions",
+  "module": "https://identity.foundation/dwn/permissions",
   "types": {
     "request": {
       "dataFormats": ["application/json"]
@@ -2681,17 +2585,20 @@ Permissions are managed via a first-class DWN protocol at `https://tbd.website/d
   },
   "structure": {
     "request": {
+      "$immutable": true,
       "$size": { "max": 10000 },
       "$actions": [
         { "who": "anyone", "can": ["create"] }
       ]
     },
     "grant": {
+      "$immutable": true,
       "$size": { "max": 10000 },
       "$actions": [
         { "who": "recipient", "of": "grant", "can": ["read"] }
       ],
       "revocation": {
+        "$immutable": true,
         "$size": { "max": 10000 },
         "$actions": [
           { "who": "anyone", "can": ["read"] }
@@ -2702,139 +2609,155 @@ Permissions are managed via a first-class DWN protocol at `https://tbd.website/d
 }
 ```
 
+All three paths declare `$immutable: true` so grant scopes, session metadata, and `tags.module` (which determine replication fingerprint domains) cannot mutate after initial creation.
+
 ### PermissionRequest
 
-A `PermissionRequest` is a `RecordsWrite` to the permissions protocol at the `request` path. Any DID can create a permission request to another DID's DWN.
+A `PermissionRequest` is a `RecordsWrite` to `https://identity.foundation/dwn/permissions` at `modulePath: "request"`. Any DID can submit a permission request to another DID's DWN.
 
-The data payload of a permission request ****MUST**** be a JSON object (`PermissionRequestData`) with the following properties:
+The data payload ****MUST**** validate against `https://identity.foundation/dwn/json-schemas/permission-request-data.json` (`PermissionRequestData`):
 
-- `delegated` — ****MUST**** be a boolean. When `true`, the request is for a [[ref:Delegated Grant]] that allows acting on behalf of the grantor.
-- `description` — ****MAY**** be present. A human-readable description of the requested permission.
-- `scope` — ****MUST**** be a [Permission Scope](#permission-scopes) object defining the interface, method, and optional protocol bounds.
-- `conditions` — ****MAY**** be present. A [Permission Conditions](#permission-conditions) object.
+- `delegated` — ****MUST**** be a boolean. When `true`, requests a [[ref:Delegated Grant]].
+- `scope` — ****MUST**** be a [Permission Scope](#permission-scopes) object.
+- `description` — ****MAY**** be present (`string`).
+- `conditions` — ****MAY**** be present ([Permission Conditions](#permission-conditions)).
 
 ### PermissionGrant
 
-A `PermissionGrant` is a `RecordsWrite` to the permissions protocol at the `grant` path. Only the [[ref:Tenant]] (or a delegate) can create grants.
+A `PermissionGrant` is a `RecordsWrite` to `https://identity.foundation/dwn/permissions` at `modulePath: "grant"`. Only the [[ref:Tenant]] (or an authorized delegate) can create grants. `descriptor.recipient` is the grantee DID, the message signer is the grantor DID, `recordId` is the grant ID, and `descriptor.dateCreated` is `dateGranted`.
 
-The data payload of a permission grant ****MUST**** be a JSON object (`PermissionGrantData`) with the following properties:
+The data payload ****MUST**** validate against `https://identity.foundation/dwn/json-schemas/permission-grant-data.json` (`PermissionGrantData`):
 
-- `description` — ****MAY**** be present. A human-readable description.
-- `requestId` — ****MAY**** be present. The `recordId` of the `PermissionRequest` this grant is responding to.
-- `dateExpires` — ****MUST**** be an [[spec:rfc3339]] timestamp. The grant is invalid after this time.
-- `delegated` — ****MAY**** be present. When `true`, the grantee can act on behalf of the grantor via `authorDelegatedGrant`.
+- `dateExpires` — ****MUST**** be an ISO 8601 microsecond UTC timestamp. The grant is invalid at or after this time (`timestamp >= dateExpires`).
 - `scope` — ****MUST**** be a [Permission Scope](#permission-scopes) object.
-- `conditions` — ****MAY**** be present. A [Permission Conditions](#permission-conditions) object.
+- `description` — ****MAY**** be present (`string`).
+- `requestId` — ****MAY**** be present (`string`, the `recordId` of the corresponding `PermissionRequest`).
+- `delegated` — ****MAY**** be present (`boolean`). When `true`, allows the grantee to act on behalf of the grantor via `authorDelegatedGrant` or `ownerDelegatedGrant`.
+- `conditions` — ****MAY**** be present ([Permission Conditions](#permission-conditions)).
+- `connectSession` — ****MAY**** be present. Bounded metadata identifying the Enbox Connect session that created the grant (`required: ["id", "createdAt", "expiresAt"]`, optional `applicationId` [max 512], `appName` [max 128], `appIcon` [max 2048], `origin` [max 512], `userAgent` [max 512], `platform` [max 128], `language` [max 64], `languages` [max 16 strings, each max 64], `timezone` [max 128], `transport`: `"relay" | "postMessage"`). Display-only; authoritative expiration always uses `dateExpires`.
 
-The `recipient` field of the grant record is the grantee DID.
-
-Permission grants authorize operations only. A permission grant record ****MUST NOT**** contain delivered private key material for encrypted records. For encrypted read access, decryption material is delivered separately through an encrypted connection response or a `grantKey` record in the [Encryption Protocol](#encryption-protocol).
+Permission grants authorize operations only and ****MUST NOT**** contain private encryption keys. Decryption and sealing keys are delivered separately via `grantKey` or `wrappedGrantKey` records in the [Core Encryption Module](#encryption-module).
 
 #### Grant Authorization Flow
 
 When a message invokes one or more permission grants, the implementation ****MUST**** validate each invoked grant:
 
-1. **Grantor/grantee match**: The grantor of the grant ****MUST**** be the [[ref:Tenant]] (or the tenant must be acting through delegation). The grantee ****MUST**** match the message author.
-2. **Active period**: The current time ****MUST**** be between the grant's `dateCreated` (from the `RecordsWrite` message) and `dateExpires`.
-3. **Revocation check**: There ****MUST NOT**** be an active `PermissionRevocation` record nested under the grant.
-4. **Scope match**: The message's interface and method ****MUST**** match the grant's scope. For Records scopes, the protocol and optional `protocolPath` ****MUST**** match. For Messages scopes, apply the operation-specific coverage rules for `MessagesRead`, `MessagesQuery`, or `MessagesSubscribe`.
-5. **Conditions check**: If the grant has conditions (e.g., `publication: "Required"`), the message ****MUST**** satisfy them.
+1. **Grantor / grantee match**: `grant.grantor === expectedGrantor` (`GrantAuthorizationNotGrantedForTenant`) and `grant.grantee === expectedGrantee` (`GrantAuthorizationNotGrantedToAuthor`).
+2. **Active period and revocation check**: Evaluated against an `authorizationTimestamp` — equal to `incomingMessage.descriptor.messageTimestamp` at message admission time, and equal to current wall time (`Time.getCurrentTimestamp()`) during live `RecordsSubscribe`/`MessagesSubscribe` event delivery:
+   - `authorizationTimestamp < grant.dateGranted` → reject (`GrantAuthorizationGrantNotYetActive`).
+   - `authorizationTimestamp >= grant.dateExpires` → reject (`GrantAuthorizationGrantExpired`).
+   - If a live `grant/revocation` record exists for `parentId: grant.id` with `revocation.messageTimestamp <= authorizationTimestamp` → reject (`GrantAuthorizationGrantRevoked`).
+3. **Interface and method match**: Interface must match exactly; `Records.Read` unifies `RecordsRead`, `RecordsQuery`, `RecordsSubscribe`, and `RecordsCount`; `Messages.Read` unifies `MessagesRead`, `MessagesQuery`, and `MessagesSubscribe`; `Modules.{Configure,Query}` and `Records.{Write,Delete}` match exactly.
+4. **Scope and conditions match**: Verify module, optional `modulePath` / `contextId` subtree matching, and (on `RecordsWrite`) `conditions.publication`.
 
-Messages `permissionGrantIds` is always an array, including the single-grant case. Grant sets are all-or-nothing: invalid, expired, revoked, unresolved, or wrong-interface grants in the set ****MUST**** fail the whole request. Direct Records and Protocols operations use the singular `permissionGrantId` field.
+`Records` and `Modules` operations use singular `permissionGrantId`; `Messages` operations use plural `permissionGrantIds` (all-or-nothing across the set).
 
 ### PermissionRevocation
 
-A `PermissionRevocation` is a `RecordsWrite` to the permissions protocol at the `grant/revocation` path (nested under a specific grant). This revokes the parent grant.
+A `PermissionRevocation` is a `RecordsWrite` to `https://identity.foundation/dwn/permissions` at `modulePath: "grant/revocation"` with `parentId` set to the target grant's `recordId`.
 
-The data payload of a permission revocation ****MUST**** be a JSON object (`PermissionRevocationData`) with the following properties:
-
-- `description` — ****MAY**** be present. A human-readable reason for revocation.
+- The data payload ****MUST**** validate against `https://identity.foundation/dwn/json-schemas/permission-revoke-data.json` (`PermissionRevocationData`: optional `description?: string`).
+- **`preProcessWrite`**: Verifies that `revocation.descriptor.tags?.module` matches the parent grant's `scope.module` — required when the grant is module-scoped, and ****MUST**** be omitted when the target grant is unscoped (`scope.module === undefined`) (`400` `PermissionsModuleValidateRevocationModuleTagMismatch` on mismatch).
+- **`postProcessWrite`**: Deletes all stored messages authored with `permissionGrantId === grant.id` whose `dateCreated >= revocation.descriptor.messageTimestamp` (removing data blobs and message store entries).
 
 ### Delegation
 
 Grants with `delegated: true` allow the grantee to act on behalf of the grantor:
 
-- The message includes an `authorDelegatedGrant` property in the authorization model, containing the full delegated grant message.
-- The [[ref:Author]] is extracted from the **grantor** of the delegated grant, not from the direct signer.
-- This enables scenarios like an app acting on behalf of a user.
-
-A delegated grant authorizes operations only. When the authorized records are encrypted, the grantee receives any required [[ref:Grant Key]] material separately.
+- The message includes `authorDelegatedGrant` (on `Records*`, `ModulesConfigure`, `MessagesQuery`, `MessagesSubscribe`) or `ownerDelegatedGrant` (on `RecordsWrite`), carrying the complete data-encoded `RecordsWrite` message of the grant (`records-write-data-encoded.json`).
+- The signature payload ****MUST**** bind `delegatedGrantId` equal to the **message CID** (`Message.getCid(delegatedGrant)`) of the embedded grant message, and `delegatedGrant.descriptor.recipient` ****MUST**** equal the direct signer DID. (Note: `ModulesConfigure.create` binds `delegatedGrantId`, though `ModulesConfigure.parse` does not currently invoke `validateDelegatedGrantReferentialIntegrity`.)
+- The logical [[ref:Author]] (or logical owner) is extracted from the grantor of the delegated grant; the [[ref:Requester]] is the direct signer.
 
 ### Permission Scopes {#permission-scopes}
 
-Permission scopes define the bounds of what a grant authorizes. There are three variants:
+`permissions/scopes.json` defines exactly **6** permission scope variants across three interfaces. Both `modulePath` and `contextId` subtree bounds use segment-safe subtree matching (`candidate === scopeValue || candidate.startsWith(scopeValue + "/")`) and have a maximum length of 600 characters.
 
-Context-scoped permission grants are deferred. Permission scopes do not use `contextId`; context-scoped encrypted access will be specified separately.
-
-**Protocols Scope:**
-```json
+**Modules Scopes (`Modules`/`Configure` and `Modules`/`Query`):**
+```ts
 {
-  "interface": "Protocols",
+  "interface": "Modules",
   "method": "Configure" | "Query",
-  "protocol": "https://example.com/protocol/..." 
+  "module"?: "https://example.com/modules/..."
 }
 ```
-- `protocol` is optional — when present, restricts to a specific protocol.
+- `module` is optional — when omitted, covers all modules.
 
-**Messages Scope:**
+**Messages Scope (`Messages`/`Read`):**
 ```json
 {
   "interface": "Messages",
   "method": "Read",
-  "protocol": "https://example.com/protocol/...",
-  "protocolPath": "thread/reply"
+  "module": "https://example.com/modules/...",
+  "modulePath": "thread/reply"
 }
 ```
-- `Messages`/`Read` is the unified scope that authorizes `MessagesRead`, `MessagesQuery`, and `MessagesSubscribe`.
-- `protocol` is optional. When present, it restricts the grant to messages for that specific protocol.
-- `protocolPath` requires `protocol`.
-- `protocolPath` scopes the grant to a protocol path subtree. Permission grant matching treats a candidate protocol path as in scope when it equals the scoped protocol path or starts with the scoped protocol path followed by `/`.
-- `protocolPath` values ****MUST NOT**** exceed 600 characters.
-- `MessagesRead` supports unscoped, protocol, and `protocolPath` grants. Protocol and `protocolPath` grants also permit the same-protocol `ProtocolsConfigure` message.
-- `MessagesQuery` and `MessagesSubscribe` support unscoped and protocol grants. Protocol grants can authorize filters that further narrow by `protocolPathPrefix`; grants scoped directly to `protocolPath` do not authorize durable feed sync.
-
-**Records Scope:**
+or with `contextId`:
 ```json
 {
-  "interface": "Records",
-  "method": "Read" | "Write" | "Query" | "Subscribe" | "Delete" | "Count",
-  "protocol": "https://example.com/protocol/...",
-  "protocolPath": "thread/reply"
+  "interface": "Messages",
+  "method": "Read",
+  "module": "https://example.com/modules/...",
+  "contextId": "<context-id>"
 }
 ```
-- `protocol` is **required** for Records scopes.
-- `protocolPath` scopes the grant to a protocol path subtree. Permission grant matching treats a candidate protocol path as in scope when it equals the scoped protocol path or starts with the scoped protocol path followed by `/`.
-- `protocolPath` values ****MUST NOT**** exceed 600 characters.
+- `Messages`/`Read` is the unified scope authorizing `MessagesRead`, `MessagesQuery`, and `MessagesSubscribe`.
+- `module` is optional. `modulePath` and `contextId` are mutually exclusive, each require `module`, and each have `maxLength: 600`.
+- Subtree grants (`modulePath` or `contextId`) authorize `MessagesRead`, `MessagesQuery`, and `MessagesSubscribe` strictly in **`metadataOnly`** mode (omitting record data / `encodedData`, disabling shadow filters, and excluding `ModulesConfigure` and core modules; on multi-filter requests, any subtree-covered filter downgrades the entire request to `metadataOnly`).
+
+**Records Scopes (`Records`/`Read`, `Records`/`Write`, `Records`/`Delete`):**
+```ts
+{
+  "interface": "Records",
+  "method": "Read" | "Write" | "Delete",
+  "module": "https://example.com/modules/...",
+  "modulePath"?: "thread/reply"
+}
+```
+or with `contextId`:
+```ts
+{
+  "interface": "Records",
+  "method": "Read" | "Write" | "Delete",
+  "module": "https://example.com/modules/...",
+  "contextId": "<context-id>"
+}
+```
+- **`Records`/`Read` is the unified read scope** covering `RecordsRead`, `RecordsQuery`, `RecordsSubscribe`, and `RecordsCount`. Separate `Query`, `Subscribe`, and `Count` permission grant methods do not exist and are rejected.
+- `module` is **required** (normalized URL).
+- `modulePath` and `contextId` are optional, mutually exclusive (`PermissionsModuleValidateScopeContextIdProhibitedProperties`), and each have `maxLength: 600`. Note that `contextId`-scoped grants are not eligible for `grantKey` / `wrappedGrantKey` encryption key delivery.
 
 ### Permission Conditions {#permission-conditions}
 
-```json
+```ts
 {
   "publication": "Required" | "Prohibited"
 }
 ```
 
-- `publication` — When `"Required"`, the granted operation ****MUST**** produce a published record. When `"Prohibited"`, the granted operation ****MUST NOT**** produce a published record.
+- Evaluated on `RecordsWrite`: `"Required"` mandates `descriptor.published === true`; `"Prohibited"` forbids `descriptor.published === true`.
 
-### Protocol Tagging
+### Module Tagging
 
-Permission records scoped to a protocol include a `tags.protocol` property on the underlying `RecordsWrite`. This enables efficient filtered queries for grants and requests by protocol.
+Every permission `request`, `grant`, or `revocation` whose scope includes `module` ****MUST**** set `descriptor.tags.module` equal to `scope.module` (otherwise rejected with `400`). Conversely, a `revocation` targeting an unscoped grant (`scope.module === undefined`) ****MUST**** omit `descriptor.tags.module`. This powers efficient filtered grant queries, replication fingerprint domain `perm:<module>`, and module-scoped `MessagesQuery`/`MessagesSubscribe` shadow filter injection.
 
 
 ## Encryption
 
-Each [[ref:Decentralized Web Node]] supports encryption at the individual `RecordsWrite` level using a DWN-native encryption envelope. Encryption uses a two-layer approach:
+Each [[ref:Decentralized Web Node]] supports encryption at the individual `RecordsWrite` level using a DWN-native encryption envelope. Encryption uses a two-layer construction:
 
-1. **Content encryption**: Record data is encrypted with a randomly generated Content Encryption Key (CEK) using AES-256 in Counter mode (`A256CTR`) ([[spec:NIST-SP-800-38A]]).
-2. **Key encryption**: The CEK is encrypted to one or more selected encryption keys using X25519 key agreement ([[spec:RFC7748]]), HKDF-SHA-256 ([[spec:RFC5869]]), and AES-256 Key Wrap ([[spec:RFC3394]]).
+1. **Content encryption**: Record data is encrypted with a randomly generated 256-bit Content Encryption Key (CEK) using AES-256 in Counter mode (`A256CTR`) ([NIST SP 800-38A](https://csrc.nist.gov/pubs/sp/800/38/a/final)).
+2. **Key encryption**: The CEK is wrapped to one or more selected target public keys using X25519 key agreement ([[spec:RFC7748]]), HKDF-SHA-256 ([[spec:RFC5869]]), and AES-256 Key Wrap ([[spec:RFC3394]]).
 
-Encrypted messages ****MUST**** include a top-level `encryption` property on the `RecordsWrite` message. The envelope does not contain record ciphertext; encrypted record data is stored in the DWN data layer and referenced by `descriptor.dataCid`.
+Encrypted messages ****MUST**** include a top-level `encryption` property on the `RecordsWrite` message. The envelope does not contain record ciphertext; encrypted record bytes are stored in the DWN data layer and referenced by `descriptor.dataCid` and `descriptor.dataSize`.
 
-Because `encryption` is outside the descriptor, every accepted encrypted `RecordsWrite` ****MUST**** bind the final `encryption` property through the `encryptionCid` in its authorization signature payload. Implementations ****MUST**** reject encrypted `RecordsWrite` messages that carry encryption metadata in the descriptor or that omit the required `encryptionCid` binding.
+Because `encryption` sits outside the descriptor, every `RecordsWrite` ****MUST**** bind `encryption` bidirectionally via `encryptionCid` in the author signature payload: `encryption` is present if and only if `signaturePayload.encryptionCid` is present, and `encryptionCid` ****MUST**** equal the DAG-CBOR CID of `message.encryption`.
 
-For encrypted records, `descriptor.schema` and `descriptor.dataFormat` identify the plaintext payload. A DWN that cannot decrypt the record validates the encrypted envelope, descriptor metadata, tags, and authorization it can observe. The decrypting recipient ****MUST**** validate the plaintext against the declared schema before using the plaintext.
+**Strict Binary Module Encryption Policy:**
+- When a module type sets `encryptionRequired: true`, every `RecordsWrite` at a concrete path for that type ****MUST**** include `encryption` (`ModuleAuthorizationEncryptionRequired`).
+- When a module type omits `encryptionRequired` or sets it to `false`, every `RecordsWrite` at that path ****MUST NOT**** include `encryption` (`ModuleAuthorizationEncryptionNotAllowed`).
+- Once any non-control `RecordsWrite` exists at a path, a later `ModulesConfigure` for the same module URI ****MUST NOT**** change `encryptionRequired` for that path (`ModulesConfigureEncryptionPolicyImmutable`).
 
-An encrypted application protocol path is declared by setting `encryptionRequired: true` on the type and providing `$keyAgreement` on each corresponding rule set. Top-level protocol `$keyAgreement` identifies the protocol-scoped key; it is not a fallback key for encrypted records at application protocol paths. `$keyAgreement` publishes derived public key material for key agreement only; it does not by itself require records at that path to be encrypted.
+For encrypted records, `descriptor.schema` and `descriptor.dataFormat` identify the plaintext payload. A DWN that cannot decrypt the record validates the encryption envelope, descriptor metadata, tags, and authorization it can observe; the decrypting recipient ****MUST**** verify the ciphertext against `dataCid` and `dataSize` before decrypting and validate the plaintext before use.
 
 ### Required v1 Algorithms
 
@@ -2842,16 +2765,30 @@ A conforming implementation ****MUST**** support the following v1 algorithms:
 
 | Purpose | Identifier | Requirements |
 |---------|------------|--------------|
-| Content encryption | `A256CTR` | AES-256-CTR with a 256-bit CEK, a 128-bit initialization vector used as the initial counter block, and a 128-bit counter field |
-| Key encryption | `X25519-HKDF-SHA256+A256KW` | X25519 shared secret, HKDF-SHA-256 KEK derivation, and AES-256 Key Wrap for the CEK |
+| Content encryption | `A256CTR` | AES-256-CTR with a 256-bit (32-byte) CEK, a 16-byte `initializationVector` used as the initial counter block, and a 128-bit counter field |
+| Key encryption / sealing | `X25519-HKDF-SHA256+A256KW` | X25519 shared secret (rejecting the all-zero output), HKDF-SHA-256 KEK derivation (`salt = empty`, `L = 32`), and AES-256 Key Wrap ([[spec:RFC3394]]) |
 
-`A256CTR` is selected for DWN record data because encrypted bytes can be streamed, stored, synced, and content-addressed using the same data layer as unencrypted records. Implementations ****MUST**** generate a fresh random CEK for each encrypted record. The `initializationVector` ****MUST**** be 16 bytes and ****MUST**** be unique for the same CEK; because the CEK is random per record, implementations ****SHOULD**** generate the `initializationVector` randomly.
+#### Domain-Separated HKDF `info` Encoding
 
-Before exposing decrypted plaintext from an encrypted record, implementations ****MUST**** verify that the ciphertext bytes match the signed `dataCid` and `dataSize`.
+To avoid delimiter ambiguity, HKDF-SHA-256 `info` inputs are encoded as the UTF-8 bytes of a compact JSON array (`JSON.stringify([...])`) prefixed with `"X25519-HKDF-SHA256+A256KW"` (three variants):
+
+1. **`modulePath`** (also used by `wrappedGrantKey` envelopes):
+   ```
+   JSON.stringify(["X25519-HKDF-SHA256+A256KW", "modulePath", keyId])
+   ```
+2. **`roleAudience`**:
+   ```
+   JSON.stringify(["X25519-HKDF-SHA256+A256KW", "roleAudience", module, rolePath, keyId])
+   ```
+3. **`seal`** (used for `sealedPrivateKey` inside `$encryption/audience` records):
+   ```
+   JSON.stringify(["X25519-HKDF-SHA256+A256KW", "seal", module, rolePath, contextId, audienceKeyId])
+   ```
+   where `audienceKeyId` is the JWK Thumbprint of the audience key pair's `publicKeyJwk` being sealed (not the sealing key's `keyId`).
 
 ### Encryption Property {#encryption-property}
 
-The encryption property ****MUST**** be structured as follows:
+The top-level `encryption` property on `RecordsWrite` (`records-write-unidentified.json`) ****MUST**** be structured as follows:
 
 ```json
 {
@@ -2860,18 +2797,17 @@ The encryption property ****MUST**** be structured as follows:
   "keyEncryption": [
     {
       "algorithm": "X25519-HKDF-SHA256+A256KW",
-      "keyId": "<base64url-jwk-thumbprint>",
-      "derivationScheme": "protocolPath",
+      "keyId": "<43-char-base64url-jwk-thumbprint>",
+      "derivationScheme": "modulePath",
       "ephemeralPublicKey": { "kty": "OKP", "crv": "X25519", "x": "<base64url>" },
       "encryptedKey": "<base64url>"
     },
     {
       "algorithm": "X25519-HKDF-SHA256+A256KW",
-      "keyId": "<base64url-jwk-thumbprint>",
+      "keyId": "<43-char-base64url-jwk-thumbprint>",
       "derivationScheme": "roleAudience",
-      "protocol": "https://example.com/protocol/chat",
-      "role": "chat/member",
-      "epoch": 7,
+      "module": "https://example.com/modules/chat",
+      "rolePath": "chat/member",
       "ephemeralPublicKey": { "kty": "OKP", "crv": "X25519", "x": "<base64url>" },
       "encryptedKey": "<base64url>"
     }
@@ -2882,83 +2818,66 @@ The encryption property ****MUST**** be structured as follows:
 #### Encryption Properties
 
 - `algorithm` — ****MUST**** be `"A256CTR"`.
-- `initializationVector` — ****MUST**** be a `base64url` encoded 16-byte value used as the AES-CTR initial counter block.
-- `keyEncryption` — ****MUST**** be a non-empty array of key-encryption entries. Each entry describes how to unwrap the record's CEK using a selected encryption key.
-
-After JSON Schema validation, implementations ****MUST**** validate encryption-specific constraints that depend on decoded values or cryptographic key type: `initializationVector` ****MUST**** decode to exactly 16 bytes, and every `ephemeralPublicKey` ****MUST**** be an OKP/X25519 public key.
+- `initializationVector` — ****MUST**** be a `base64url` string decoding to exactly **16 bytes**.
+- `keyEncryption` — ****MUST**** be a non-empty array of key-encryption entries (`oneOf` the `modulePath` and `roleAudience` variants; `"seal"` is not permitted in `RecordsWrite.encryption`).
 
 #### Key Encryption Entries
 
-Each entry in the `keyEncryption` array has the following properties:
-
+Each entry in `keyEncryption` (`additionalProperties: false`) has:
 - `algorithm` — ****MUST**** be `"X25519-HKDF-SHA256+A256KW"`.
-- `keyId` — ****MUST**** be the `base64url` encoded SHA-256 JWK Thumbprint ([[spec:RFC7638]]) of the public key used to wrap the CEK.
-- `derivationScheme` — ****MUST**** be `"protocolPath"` or `"roleAudience"`.
-- `protocol` — ****MUST**** be present for `"roleAudience"` entries and is absent for `"protocolPath"` entries. Its value is the protocol URI containing the referenced role path.
-- `role` — ****MUST**** be present for `"roleAudience"` entries and is absent for `"protocolPath"` entries. Its value is the referenced role path within `protocol`.
-- `epoch` — ****MUST**** be present for `"roleAudience"` entries and is absent for `"protocolPath"` entries. Its value is the audience epoch used to select the role audience public key.
-- `ephemeralPublicKey` — The ephemeral public key in JWK format ([[spec:RFC7517]]) used for X25519 key agreement. ****MUST**** use curve `X25519`.
-- `encryptedKey` — ****MUST**** be a `base64url` encoded string of the wrapped CEK.
-
-For OKP/X25519 keys, the JWK Thumbprint input members are those defined for OKP keys by [[spec:RFC8037]].
+- `keyId` — ****MUST**** be the 43-character `base64url` SHA-256 JWK Thumbprint ([[spec:RFC7638]], pattern `^[A-Za-z0-9_-]{43}$`) of the target OKP/X25519 public key (using [[spec:RFC8037]] OKP thumbprint members `crv`, `kty`, `x`).
+- `derivationScheme` — ****MUST**** be `"modulePath"` or `"roleAudience"`.
+- `module` — ****MUST**** be present on `"roleAudience"` entries (and absent on `"modulePath"` entries): the owning module URI of the referenced role path.
+- `rolePath` — ****MUST**** be present on `"roleAudience"` entries (and absent on `"modulePath"` entries): the concrete role path within `module`. (Role audiences do **not** use integer epochs.)
+- `ephemeralPublicKey` — OKP/X25519 public JWK (`kty: "OKP"`, `crv: "X25519"`, `x: base64url`).
+- `encryptedKey` — `base64url` string of the AES-256 Key Wrapped CEK.
 
 ### Encryption Audience Selection
 
-Before encrypting an application protocol record, the writer determines the record's decrypt audiences from the record's protocol path and read rules. Audience selection starts from the protocol configuration that governs the encrypted record. Cross-protocol references are resolved through the governing protocol's `uses` map.
+Before encrypting an application `RecordsWrite` (where `encryptionRequired === true`), the writer computes the required audiences from the governing module graph (at `messageTimestamp`), and the accepting DWN validates every required entry during write admission:
 
-1. **Tenant protocol/path audience**: select the `$keyAgreement` declaration from the target tenant's governing `ProtocolsConfigure` for the encrypted record's exact protocol path. For a record at a `$ref` position, the record's own protocol path is the referenced protocol path. Children under a `$ref` node use the composing protocol path. The exact path declaration ****MUST**** exist, and this audience is required for every encrypted application record.
-2. **Actor-chain audiences**: include the encrypted record's author and `recipient` if present, using the encrypted record's own protocol path. For read rules using `who: "author"` or `who: "recipient"`, use the encrypted record when `of` is omitted; otherwise resolve the referenced record from the current record or its ancestor chain and identify that record's author or recipient. For each actor DID, resolve the actor's installed `ProtocolsConfigure` for the referenced record's protocol, then select the referenced record's exact path `$keyAgreement.publicKeyJwk`. The exact path declaration ****MUST**** exist.
-3. **Role audiences**: for read rules using `role`, resolve the role's protocol URI, protocol path, and [role audience context](#role-audience-context). For cross-protocol roles, resolve the alias through `uses`. The referenced role path ****MUST**** have `$role: true` and `$keyAgreement` in its owning protocol definition. Select an accepted [Audience Epoch](#audience-epoch) for the `(protocol, contextId, role)` tuple of the referenced role audience.
+1. **Target Tenant `modulePath` Audience (REQUIRED)**:
+   - Uses `ruleSet.$keyAgreement.publicKeyJwk` from the target tenant's governing `ModulesConfigure` for the record's exact `modulePath`. (Exception: `EncryptionModule` `grantKey` records wrap dynamically to the grantee's derived key instead of a tenant rule-set `$keyAgreement`.)
+   - For children under a composed `$ref` attachment, the key belongs to the **composing module's** URI and full declared `modulePath` (e.g., `["modulePath", "<composing-module-uri>", "<ref-key>", "<child-type>"]`).
+   - DWN admission verifies that `keyEncryption` contains a `modulePath` entry whose `keyId` matches the thumbprint of `ruleSet.$keyAgreement.publicKeyJwk` (`ModuleAuthorizationEncryptionModulePathEntryMissing`).
+2. **Role Audiences (REQUIRED for every role read rule)**:
+   - For every `$actions` rule on the record's node granting `read` via a `role` (local or cross-module via `uses`), resolves the canonical role `[role.owningModuleUri, role.owningModulePath]` and computes its [Role Audience Context](#role-audience-context).
+   - Selects an accepted `$encryption/audience` record on the target tenant for `(module, rolePath, contextId)` (typically the current projected audience, or minting a fresh seal-covered audience when absent) and adds a `roleAudience` entry with `module`, `rolePath`, and `keyId`.
+   - DWN admission verifies that for every required role audience, `keyEncryption` includes a matching `roleAudience` entry whose `keyId` corresponds to an accepted `$encryption/audience` record stored on `tenant` (`ModuleAuthorizationEncryptionRoleAudienceEntryMissing`, `ModuleAuthorizationEncryptionRoleAudienceMissing`).
 
-Cross-DWN encrypted writes require these public key declarations before encryption can complete. A writer encrypting to another tenant's DWN ****MUST**** resolve the target tenant's governing `ProtocolsConfigure` for the encrypted record path. Actor-chain audience selection also requires each actor DID that is included as an encryption audience to have the referenced protocol installed with `$keyAgreement` at the referenced path. If any required protocol configuration or `$keyAgreement` declaration cannot be resolved, audience selection fails and the encrypted record cannot be written.
-
-The record envelope ****MUST**** include one key-encryption entry for each selected target public key. Entries using protocol/path keys use `derivationScheme: "protocolPath"`. Entries using role audience keys use `derivationScheme: "roleAudience"`.
-
-A DWN accepting an encrypted application `RecordsWrite` ****MUST**** verify that the record envelope includes a `protocolPath` key-encryption entry whose `keyId` matches the target tenant's exact protocol path public key.
-
-A DWN accepting an encrypted application `RecordsWrite` ****MUST**** compute the required actor-chain audiences using [Encryption Audience Selection](#encryption-audience-selection). For each required actor-chain audience, the envelope ****MUST**** contain a `protocolPath` key-encryption entry whose `keyId` matches the actor's resolved exact-path public key. If any required actor-chain public key cannot be resolved, or any required actor-chain entry is missing or mismatched, the DWN ****MUST**** reject the write.
-
-If the encrypted record's read rules require role-audience access, the DWN ****MUST**** compute the required role audiences using [Encryption Audience Selection](#encryption-audience-selection). For each required role audience, the envelope ****MUST**** contain a `roleAudience` key-encryption entry whose `protocol`, `role`, `epoch`, and `keyId` match an accepted `audienceEpoch` for the computed `(protocol, contextId, role)`. If any required role-audience entry is missing or mismatched, the DWN ****MUST**** reject the write.
+Actor-chain audiences (`who: "author"` / `who: "recipient"` multi-party key wrapping to external actors' installed `$keyAgreement` keys) are **not** used in this implementation.
 
 #### Role Audience Context {#role-audience-context}
 
-For role-audience encryption, `contextId` identifies the parent context that scopes records at the referenced role path. It is public audience-addressing metadata used to find `audienceEpoch` and `audienceKey` records.
+For role-audience encryption, `contextId` identifies the physical parent context that scopes records at the referenced role path, computed from `role.parentPhysicalDepth` (resolved across any `$ref` attachments):
 
-The role audience context is computed from the resolved role protocol and role path using the same record chain and context-prefix rules used for role authorization:
+- For a root-level role (`parentPhysicalDepth === 0`), `contextId` is the empty string `""`.
+- For a nested role (`parentPhysicalDepth > 0`), `contextId` is the first `parentPhysicalDepth` `/`-delimited segments of the governed record's `contextId`.
 
-- For a root-level role path, `contextId` is the empty string.
-- For a nested role path, `contextId` is the context ID of the ancestor record at the role path's parent path. If the parent context cannot be resolved, audience selection fails.
-
-Role audience context matching is exact. The empty string identifies only a root-level role audience and is not a context-prefix filter.
-
-Example: a record at `chat/message` with context ID `chatA/message1` that is readable by `chat/member` uses role audience context ID `chatA`. A record at `chat/channel/message` with context ID `chatA/channelB/message1` that is readable by `chat/channel/member` uses role audience context ID `chatA/channelB`.
+Example: a record at `chat/message` with `contextId = "chatA/message1"` readable by `chat/member` (`parentPhysicalDepth = 1`) uses role audience `contextId = "chatA"`. For a composed extension `note/comment` attached under `$ref: "core:notebook/note"` with `contextId = "nb1/note1/c1"` readable by `core:notebook/editor` (`parentPhysicalDepth = 1`), the role audience `contextId` is `"nb1"`.
 
 ### Encryption Process
 
-To encrypt an application protocol record, an implementation ****MUST**** proceed as follows.
+To encrypt an application record:
 
-1. Generate a random 256-bit CEK.
-2. Generate a random 16-byte `initializationVector`.
-3. Encrypt the record data with AES-256-CTR using the CEK, the `initializationVector` as the initial counter block, and a 128-bit counter field. The resulting ciphertext is the record data stored in the DWN data layer. The `descriptor.dataCid` and `descriptor.dataSize` are computed over the ciphertext.
-4. Determine the record's encryption audiences using [Encryption Audience Selection](#encryption-audience-selection).
-5. For each selected target public key, set the key-encryption entry's `keyId` to that public key's JWK Thumbprint. For `roleAudience` entries, also set `protocol`, `role`, and `epoch` from the selected audience epoch.
-6. Generate an ephemeral X25519 key pair for each key-encryption entry.
-7. Compute the shared secret: `Z = X25519(ephemeral_private, target_public)`.
-8. If `Z` is the all-zero shared secret, fail encryption. Otherwise, derive a Key Encryption Key (KEK) from `Z` using HKDF-SHA-256 with `salt` set to the empty byte string and `L = 32`. For `protocolPath`, `info` is the UTF-8 bytes of `DWN-X25519-HKDF-SHA256+A256KW|protocolPath|<keyId>`. For `roleAudience`, `info` is the UTF-8 bytes of `DWN-X25519-HKDF-SHA256+A256KW|roleAudience|<protocol>|<role>|<epoch>|<keyId>`.
-9. Wrap the CEK with the KEK using AES-256 Key Wrap ([[spec:RFC3394]]).
-10. Store the entry's derivation scheme, ephemeral public key, and wrapped CEK in the key-encryption entry.
+1. Generate a random 32-byte CEK and a random 16-byte `initializationVector`.
+2. Encrypt the plaintext data with AES-256-CTR (`A256CTR`, 128-bit counter) to obtain ciphertext bytes; compute `descriptor.dataCid` and `descriptor.dataSize` over the ciphertext.
+3. Determine the required `modulePath` and `roleAudience` target public keys via [Encryption Audience Selection](#encryption-audience-selection).
+4. For each target public key:
+   - Generate a fresh ephemeral X25519 key pair.
+   - Compute `Z = X25519(ephemeral_private, target_public)`. If `Z` is all-zero, fail encryption.
+   - Derive a 32-byte KEK via `HKDF-SHA-256(IKM = Z, salt = empty, info = UTF8(JSON.stringify(...)), L = 32)` using the `modulePath` or `roleAudience` JSON-array `info` encoding.
+   - Wrap the 32-byte CEK with `A256KW(KEK, CEK)`.
+   - Append the entry to `encryption.keyEncryption`.
+5. Compute `encryptionCid = CID(encryption)` and bind it in the `RecordsWrite` author signature payload.
 
-### Key Derivation Schemes {#key-derivation-schemes}
+### Key Derivation Scheme (`modulePath`) {#key-derivation-schemes}
 
-Key derivation is performed by the holder of the relevant private key. For `protocolPath` entries, writers ****MUST**** use public keys declared in `ProtocolsConfigure` messages. For `roleAudience` entries, writers ****MUST**** use public keys published in `audienceEpoch` records.
-
-Protocol path private key derivation uses HKDF ([[spec:RFC5869]]) with SHA-256 on X25519 keys. The root key ****MUST**** be an X25519 key identified in the DID document. The v1 derivation scheme is `protocolPath`.
-
-HKDF is applied iteratively for each segment in the derivation path:
+Private key derivation uses iterative HKDF-SHA-256 ([[spec:RFC5869]]) over X25519 keys (`KeyDerivationScheme.ModulePath = "modulePath"`). Every segment ****MUST**** be non-empty:
 
 ```
-current_key = root_private_key
-for each segment in derivation_path:
+current_key = starting_private_key   // 32-byte root X25519 key or delivered intermediate key
+for each segment in remaining_derivation_path:
     current_key = HKDF-SHA-256(
         IKM  = current_key,
         salt = empty,
@@ -2967,158 +2886,168 @@ for each segment in derivation_path:
     )
 ```
 
-The resulting 32-byte value is the derived X25519 private key material. JWK `d` encodes this 32-byte value using `base64url`. X25519 operations ****MUST**** apply [[spec:RFC7748]] scalar decoding and clamping to that material when computing shared secrets or public keys. The corresponding public key is computed as `X25519_public(derived_private_key)` and is the value published in `$keyAgreement.publicKeyJwk`.
+Standard derivation paths:
+- **Module-scoped**: `["modulePath", "<module-uri>"]` (used for top-level `$keyAgreement` and module-scoped `grantKey` delivery).
+- **Path-scoped**: `["modulePath", "<module-uri>", "<seg1>", "<seg2>", ...]` (used for concrete record paths, role paths, and path-scoped `grantKey` delivery; children of a `$ref` node include the `$ref` segment name under the composing module URI).
+- **Encrypted `grantKey` delivery key**: `["modulePath", "https://identity.foundation/dwn/modules/encryption", "grantKey"]`.
+- **Wrapped `grantKey` (`wrappedGrantKey`)**: `[]` (wrapped directly to the grantee's root X25519 public key).
 
-#### Protocol Path Scheme (`protocolPath`)
+For DIDs whose verification method is Ed25519-only (e.g., `did:jwk`), agents derive the root X25519 key via standard RFC 8032 / birational Ed25519→X25519 conversion.
 
-Derives keys based on the protocol URI and type hierarchy path. During protocol configuration, the configuring DID privately derives the key for each encrypted protocol path and injects the corresponding public key into that path's `$keyAgreement` directive.
+**Continuation derivation**: A holder of an intermediate derived key for path `D` may derive a descendant key for target path `T` if and only if `D` is equal to or a segment-aligned prefix of `T`, continuing HKDF over `T.slice(D.length)` and verifying that the resulting public key's JWK Thumbprint matches `keyEncryption.keyId`.
 
-A protocol-scoped private key can derive every encrypted path key in that protocol. A path-scoped private key can derive descendant path keys, making it a subtree decryption capability. A writer encrypting an application record to a protocol path uses that path's `$keyAgreement` declaration.
+**Key rotation**: Installing a later `ModulesConfigure` with new `$keyAgreement` keys rotates encryption keys forward without modifying historical records. Decryptors match private keys by `keyEncryption.keyId`.
 
-Derivation path:
-```json
-["protocolPath", "<protocol-uri>", "<root-type>", "<child-type>", ...]
-```
+### Encryption Control (`$encryption/audience` and `$encryption/delivery`) {#encryption-control}
 
-Example: `["protocolPath", "https://example.com/protocol/social", "thread", "reply"]`
+Role-audience keys are managed directly inside each owning application module through two reserved virtual paths:
+- **`$encryption/audience`** — publishes an audience X25519 public key together with its `sealedPrivateKey` (the 32-byte audience private key wrapped to the role path's `$keyAgreement` public key).
+- **`$encryption/delivery`** — delivers the unwrapped role-audience private key (encrypted via `modulePath` to the recipient's role-path `$keyAgreement`) to an active role holder.
 
-The protocol-scoped derivation path omits type hierarchy segments:
+#### Common Encryption Control Invariants
 
-```json
-["protocolPath", "<protocol-uri>"]
-```
+Both `$encryption/audience` and `$encryption/delivery` records live under `descriptor.module === <owning-application-module-uri>` and ****MUST**** satisfy:
+1. **Immutable** (initial writes only; updates rejected with `400`).
+2. **Non-deletable** (`RecordsDelete` rejected with `400` `EncryptionControlValidateUnexpectedRecord`).
+3. **Unpublished** (`descriptor.published: true` rejected with `400`).
+4. **Inline-sized with data**: `dataStream` is required and `descriptor.dataSize <= 30,000`.
+5. **Write authorization (`EncryptionControl.authorizeWrite`)**: The effective control actor (resolving delegates, owner, direct grant, or author) ****MUST**** be authorized to create role records at `tags.rolePath` under `tags.contextId` (either `actor === tenant`, a covering `Records.Write` grant for `(module, rolePath)`, or a matching `create` rule in the role node's `$actions`). Otherwise rejected with `401` (`EncryptionControlValidateAudienceWriterUnauthorized`).
 
-Derivation can start from a root private key or from a previously delivered protocol-scoped or path-scoped private key. If a decryptor holds an intermediate private key for derivation path `D` and needs the key for target derivation path `T`, `D` ****MUST**** be equal to `T` or be a proper prefix of `T` on derivation-path segment boundaries. The decryptor initializes `current_key` to the delivered intermediate private key material and continues the HKDF iteration over the remaining segments in `T` after `D`. The decryptor ****MUST NOT**** derive upward to an ancestor path or sideways to a sibling path. After continuing derivation, the decryptor ****MUST**** compute the derived public key and use the result only if its JWK Thumbprint matches the `keyEncryption.keyId` being decrypted.
+#### `$encryption/audience` Records
 
-#### Protocol Path Key Rotation
-
-A later `ProtocolsConfigure` can publish different `$keyAgreement` declarations for the same protocol or protocol path. This rotates the protocol/path encryption key for records governed by the later protocol configuration. Rotation does not modify existing encrypted records, existing `keyEncryption` entries, or previously delivered `grantKey` records.
-
-Decryptors ****MUST**** select protocol/path private keys by the `keyEncryption.keyId` in the record envelope, not by the current protocol configuration alone. A tenant, grantor, or grantee that needs to decrypt historical records ****MUST**** retain the historical root, protocol-scoped, or path-scoped private keys needed for those records for as long as historical decryption is required. When a permission grant covers encrypted records from multiple protocol key generations, the grantor ****MUST**** deliver grant keys for each key generation the grantee is intended to decrypt. If historical private keys are discarded, records encrypted to those keys can become unrecoverable unless they are explicitly re-encrypted or rewrapped through a future write or extension.
-
-Role-audience epoch rotation is separate from protocol/path key rotation and is governed by [Role Audience Lifecycle](#role-audience-lifecycle).
-
-### Decryption Process
-
-To decrypt a record using a `keyEncryption` entry, an implementation ****MUST****:
-
-1. Verify the message authorization signature and the signed `encryptionCid` binding for the encryption property.
-2. Verify that `encryption.algorithm` is `"A256CTR"`.
-3. Find a `keyEncryption` entry whose `keyId` matches the JWK Thumbprint of a public key corresponding to a private key available to the decryptor.
-4. Select the matching private key:
-   - For `protocolPath` on an application protocol record, derive or select candidate private keys for the target tenant's exact protocol path and any protocol paths selected by actor-chain audience resolution. If the decryptor holds a delivered protocol-scoped or ancestor path-scoped `grantKey`, continue `protocolPath` derivation from that delivered key to the record's exact protocol path before comparing thumbprints. Choose the key whose public key thumbprint matches the key-encryption entry's `keyId`.
-   - For `protocolPath` on an `audienceKey` record, derive or select candidate private keys for the protocol and role path identified by the record tags, and choose the key whose public key thumbprint matches the key-encryption entry's `keyId`.
-   - For `protocolPath` on a `grantKey` record, derive or select the grantee's application protocol private key for the protocol and optional protocol path identified by the record tags, and choose the key whose public key thumbprint matches the key-encryption entry's `keyId`.
-   - For `roleAudience`, select the delivered audience private key whose public key thumbprint matches the key-encryption entry's `keyId` and whose delivered protocol, role, and epoch match `protocol`, `role`, and `epoch`.
-5. Compute the X25519 shared secret using the selected private key and the `ephemeralPublicKey` from the key-encryption entry.
-6. If the X25519 shared secret is all-zero, fail decryption. Otherwise, derive the KEK with the same HKDF-SHA-256 parameters used during encryption and unwrap the CEK from `encryptedKey` using AES-256 Key Unwrap.
-7. Retrieve the ciphertext from the DWN data layer and verify it against `descriptor.dataCid` and `descriptor.dataSize`.
-8. Decrypt the ciphertext using AES-256-CTR with the unwrapped CEK and `initializationVector`.
-
-### Multi-Party Encryption
-
-A multi-party encrypted record is encrypted once with a record CEK. Access to that CEK is provided according to the read audience:
-
-1. **Tenant protocol/path access**: every encrypted application record includes a `protocolPath` key-encryption entry for the target tenant's exact protocol path key. This entry enables decryption through grant keys issued by the tenant.
-2. **Actor-chain access**: the source record author, source record recipient, and readers identified by `who: "author"` or `who: "recipient"` rules use `protocolPath` key-encryption entries encrypted to their installed source-protocol path public keys.
-3. **Role-audience access**: readers identified by `role` rules use the role's delivered [[ref:Audience Key]]. The record envelope wraps the CEK to a selected role audience epoch public key using a `roleAudience` key-encryption entry.
-
-If an encrypted record's read rules include both actor-chain and role-audience access, the record uses both mechanisms. A writer ****MUST**** be able to resolve each required actor-chain key declaration and role audience epoch before creating the encrypted record.
-
-Protocol authorization is evaluated through the record's protocol rules and any invoked permission grants. Permission grants and delivered keys are separate: a grant authorizes operations, and delivered keys enable decryption.
-
-### Grant Decryption Keys {#grant-decryption-keys}
-
-A permission grantee decrypts encrypted records using key material delivered by the grantor. Delivery can occur in the encrypted connection response that creates a delegated grant, or through a `grantKey` record in the encryption protocol. The permission grant record itself does not carry delivered private key material.
-
-A protocol/path grant key is a derived private key using the `protocolPath` derivation scheme. A protocol-scoped key uses the path `["protocolPath", "<protocol-uri>"]` and can derive encrypted path keys for the protocol. A path-scoped key uses the path `["protocolPath", "<protocol-uri>", "<root-type>", ...]` and can derive encrypted descendant path keys.
-
-The grantor ****MUST**** deliver grant keys whose decryption scope is covered by the grantee's active read grants. Grant-key scope coverage is defined in [Grant Key](#grant-key). For cross-protocol actor-chain audiences, grant keys use the referenced actor protocol/path key namespace. Write-only grants do not require grant keys.
-
-Delegated grantees receive decryption material from the effective DID. Writers target the effective actor DID or role audience during encryption audience selection; they do not target delegate DIDs merely because a delegate may later read the record. A delegate decrypts using grant keys or role-audience private keys provisioned by the effective DID.
-
-Role audience private keys are issued through `audienceKey` records to active role holders. This version does not define an interoperable transport or record format for a role holder to provision its delegates with role-audience private keys it has received. Implementations ****MAY**** support delegate provisioning through private mechanisms, but interoperable role-audience decryption closure is defined only for direct `audienceKey` delivery to the active role holder.
-
-A receiver has decryption closure only after it has the authorized `grantKey`, `audienceEpoch`, or `audienceKey` records required by the encrypted records it receives. Replication and sync mechanisms ****MUST**** make those Encryption Protocol records available through their normal message delivery or dependency-closure repair mechanism.
-
-### Encryption Protocol {#encryption-protocol}
-
-The encryption protocol publishes role audience public keys and distributes encrypted decryption keys:
-
-- `audienceEpoch` publishes the public key for one role audience epoch.
-- `audienceKey` delivers the matching private key for one role audience epoch to one active role holder.
-- `grantKey` delivers a protocol/path private key to one permission grantee DID.
-
-A role audience is identified by `(protocol, contextId, role)`, where `contextId` is the [role audience context](#role-audience-context). An audience epoch is identified by `(protocol, contextId, role, epoch, keyId)`.
-
-#### Storage and Availability
-
-Encryption protocol records for a role audience are stored on the DWN that stores the corresponding application role records. `grantKey` records are stored on the grantor's DWN.
-
-This storage model creates availability dependencies across DWNs. A reader may need Encryption Protocol records from the role-record DWN for role-audience access and from the grantor's DWN for grant-based access. Sync and repair implementations need to fetch dependency records from the DWN that stores each dependency; decryption closure is not guaranteed by reaching only the application-record DWN.
-
-#### Published Metadata
-
-The Encryption Protocol is published so audience public keys and dependency records can be discovered. `audienceEpoch` records and Encryption Protocol tags expose public metadata such as protocol URI, role path, context ID, epoch, recipient, and grant ID. This metadata mirrors information needed for role and grant authorization. Private key material is carried only in encrypted `audienceKey` and `grantKey` payloads.
-
-#### Installation Requirement
-
-Any DWN that stores or accepts Encryption Protocol records ****MUST**** have the Encryption Protocol installed for the tenant before accepting those records. An implementation that treats the Encryption Protocol as built-in rather than tenant-installed ****MUST**** expose equivalent protocol-processing behavior, including type, tag, `$immutable`, `$actions`, and record-specific admission checks.
-
-#### Protocol Definition
-
-The encryption protocol is a standard DWN protocol with the following definition:
+- **Plaintext JSON** (`message.encryption` ****MUST**** be absent), conventional `descriptor.schema = "https://identity.foundation/dwn/json-schemas/encryption/audience.json"` (set by agents; `EncryptionControl` write admission validates payload, tags, and encryption presence rather than enforcing `descriptor.schema`), required string tags `module`, `rolePath`, `contextId`, and `keyId`.
+- **Schema (`schemas/json-schemas/encryption/audience.json`)**:
 
 ```json
 {
-  "protocol": "https://identity.foundation/dwn/protocols/encryption",
+  "$id": "https://identity.foundation/dwn/json-schemas/encryption/audience.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "module",
+    "rolePath",
+    "contextId",
+    "keyId",
+    "publicKeyJwk",
+    "sealedPrivateKey"
+  ],
+  "properties": {
+    "module": { "type": "string" },
+    "rolePath": { "type": "string", "minLength": 1 },
+    "contextId": { "type": "string" },
+    "keyId": { "type": "string", "pattern": "^[A-Za-z0-9_-]{43}$" },
+    "publicKeyJwk": { "$ref": "#/$defs/x25519PublicKey" },
+    "sealedPrivateKey": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "algorithm",
+        "derivationScheme",
+        "keyId",
+        "ephemeralPublicKey",
+        "encryptedKey"
+      ],
+      "properties": {
+        "algorithm": { "const": "X25519-HKDF-SHA256+A256KW" },
+        "derivationScheme": { "const": "seal" },
+        "keyId": { "type": "string", "pattern": "^[A-Za-z0-9_-]{43}$" },
+        "ephemeralPublicKey": { "$ref": "#/$defs/x25519PublicKey" },
+        "encryptedKey": { "$ref": "https://identity.foundation/dwn/json-schemas/defs.json#/$defs/base64url" }
+      }
+    }
+  },
+  "$defs": {
+    "x25519PublicKey": {
+      "allOf": [{ "$ref": "https://identity.foundation/dwn/json-schemas/public-jwk.json" }],
+      "type": "object",
+      "required": ["kty", "crv", "x"],
+      "properties": {
+        "kty": { "const": "OKP" },
+        "crv": { "const": "X25519" },
+        "x": { "$ref": "https://identity.foundation/dwn/json-schemas/defs.json#/$defs/base64url" }
+      }
+    }
+  }
+}
+```
+
+- **Admission checks**:
+  1. `tags.module === descriptor.module`, `tags.rolePath` resolves to a concrete local `$role: true` node with `$keyAgreement` in the governing module graph, and `tags.contextId` matches `getRoleAudienceContextId(roleNode, tags.contextId)`.
+  2. Payload validates against `audience.json` and its `module`, `rolePath`, `contextId`, and `keyId` match the tags.
+  3. `keyId === thumbprint(payload.publicKeyJwk)`.
+  4. **Owner seal verification**: `payload.sealedPrivateKey.keyId === thumbprint(roleNode.ruleSet.$keyAgreement.publicKeyJwk)`. The `sealedPrivateKey.encryptedKey` wraps the 32-byte raw audience private key using `X25519-HKDF-SHA256+A256KW` with the `seal` HKDF `info` array.
+  5. **Seal-covered minting**: Before minting a new `$encryption/audience` record, agents verify the local actor holds seal coverage (is the tenant or holds a `grantKey` covering `(module, rolePath)`) so the sealed private key remains recoverable for future deliveries.
+- **Current-audience deterministic projection**: Multiple `$encryption/audience` records may coexist for the same `(module, rolePath, contextId)`. On `RecordsQuery`, `RecordsCount`, and `RecordsSubscribe`, the DWN projects a single **current** audience record per `(module, rolePath, contextId)` using the deterministic total order:
+  1. Tenant-signed records (`Message.getSigner(record) === tenant`) before non-tenant-signed records;
+  2. `descriptor.dateCreated` ascending (oldest wins);
+  3. `recordId` ascending.
+  Queries filtering by `recordId` or by exact `(module, modulePath: "$encryption/audience", tags: { module, rolePath, contextId, keyId })` bypass projection and return the exact referenced historical audience record.
+
+#### `$encryption/delivery` Records
+
+- **Encrypted JSON** (`message.encryption` ****MUST**** be present), conventional `descriptor.schema = "https://identity.foundation/dwn/json-schemas/encryption/delivery.json"` (set by agents; not enforced by `EncryptionControl` write admission), `descriptor.recipient` ****MUST**** be set to the active role holder DID.
+- Encrypted using `derivationScheme: "modulePath"` to the recipient's X25519 `$keyAgreement.publicKeyJwk` for `(module, rolePath)`.
+- Required string tags: `module`, `rolePath`, `contextId`, `keyId`, and `recipientAuthority` (****MUST**** be `"roleHolder"`).
+- **Plaintext payload (`EncryptionControlDeliveryPayload`)**:
+
+```json
+{
+  "module": "https://example.com/modules/chat",
+  "rolePath": "chat/member",
+  "contextId": "<context-id>",
+  "keyId": "<43-char-base64url-thumbprint>",
+  "keyMaterial": {
+    "algorithm": "X25519-HKDF-SHA256+A256KW",
+    "derivationScheme": "roleAudience",
+    "keyId": "<43-char-base64url-thumbprint>",
+    "publicKeyJwk": { "kty": "OKP", "crv": "X25519", "x": "<base64url>" },
+    "privateKeyJwk": { "kty": "OKP", "crv": "X25519", "x": "<base64url>", "d": "<base64url>" }
+  }
+}
+```
+
+- **Admission checks**: Encrypted, inline-sized, unpublished, initial write with data; `recipient` present; `tags.module === descriptor.module`, role definition & `contextId` valid; matching accepted `$encryption/audience` record exists on `tenant` for `(module, rolePath, contextId, keyId)`; `tags.recipientAuthority === "roleHolder"` and `tenant` stores an active role record at `(module, rolePath)` assigning `recipient` under `contextId`; writer passes `EncryptionControl.authorizeWrite`.
+- **Recipient verification**: After decrypting, recipients verify payload shape, tag/recipient/tuple equality, `keyMaterial` algorithm and `derivationScheme === "roleAudience"`, `keyId === thumbprint(publicKeyJwk) === thumbprint(derivePublic(privateKeyJwk))`, match against the accepted `$encryption/audience` `publicKeyJwk`, and active role membership.
+
+#### Encryption Control Read Visibility {#encryption-control-read-visibility}
+
+On `RecordsRead`, `RecordsQuery`, `RecordsCount`, and `RecordsSubscribe`:
+- **Anonymous callers**: Never gain access to `$encryption/*` records (which are always unpublished):
+  - Point `RecordsRead` targeting an `$encryption/*` record returns `401` (`EncryptionControlReadUnauthorized`); broad anonymous `RecordsRead` skips it and returns `404 Not Found`.
+  - Anonymous `RecordsQuery`, `RecordsCount`, and `RecordsSubscribe` return `200 OK` with empty results when `filter.published !== false`, or `401` (`AuthenticateJwsMissing`) when `filter.published === false`.
+- **Tenant**: Always allowed.
+- **`$encryption/audience`**:
+  - **Exact lookup**: Allowed for any authenticated requester. On `RecordsRead`, exact lookup matches either `filter.recordId` or the exact tuple `(module, modulePath: "$encryption/audience", tags: { module, rolePath, contextId, [keyId] })`. On `RecordsQuery`, `RecordsCount`, and `RecordsSubscribe`, `EncryptionControl.isExactAudienceFilter` matches **only** the exact tuple `(module, modulePath: "$encryption/audience", tags: { module, rolePath, contextId, [keyId] })` (not `filter.recordId` alone).
+  - **Broad enumeration**: Allowed only if the requester holds an invoked `Records.Read` grant covering `(module, rolePath)` or is authorized to create role records at `(module, rolePath, contextId)`.
+- **`$encryption/delivery`**:
+  - Allowed if `requester === descriptor.recipient` or `requester === Message.getAuthor(record)`.
+  - **Delegated read grant (`canReadDeliveryByDelegatedGrant`)**: Allowed if the requester invokes a non-context-scoped `Records.Read` grant where `descriptor.recipient` is `grant.grantor` or `grant.grantee` AND [Grant Key Coverage](#grant-key-coverage) covers `(tags.module, tags.rolePath)`.
+
+### Core Encryption Module (`https://identity.foundation/dwn/modules/encryption`) {#encryption-module}
+
+Persisted grant-key deliveries live in a built-in Core Module at **`https://identity.foundation/dwn/modules/encryption`** (always active without tenant installation). It defines two immutable record types:
+- **`grantKey`** — DWN-encrypted record (for delegates whose derived encryption-module key is addressable, e.g., wallet-minted delegates), encrypted to `["modulePath", "https://identity.foundation/dwn/modules/encryption", "grantKey"]`.
+- **`wrappedGrantKey`** — Plaintext DWN record (`<= 30,000` bytes, no top-level `encryption`) carrying a self-contained `enbox/wrapped-grant-key@1` JSON envelope wrapped directly to a pre-supplied delegate's root X25519 keyAgreement public key.
+
+#### Core Encryption Module Definition
+
+```json
+{
   "published": true,
+  "module": "https://identity.foundation/dwn/modules/encryption",
   "types": {
-    "audienceEpoch": {
-      "schema": "https://identity.foundation/dwn/json-schemas/encryption/audience-epoch.json",
-      "dataFormats": ["application/json"]
-    },
-    "audienceKey": {
-      "schema": "https://identity.foundation/dwn/json-schemas/encryption/audience-key.json",
-      "dataFormats": ["application/json"]
-    },
     "grantKey": {
-      "schema": "https://identity.foundation/dwn/json-schemas/encryption/grant-key.json",
-      "dataFormats": ["application/json"]
+      "dataFormats": ["application/json"],
+      "encryptionRequired": true,
+      "schema": "https://identity.foundation/dwn/json-schemas/encryption/grant-key.json"
+    },
+    "wrappedGrantKey": {
+      "dataFormats": ["application/json"],
+      "schema": "https://identity.foundation/dwn/json-schemas/encryption/wrapped-grant-key-envelope.json"
     }
   },
   "structure": {
-    "audienceEpoch": {
-      "$immutable": true,
-      "$actions": [
-        { "who": "anyone", "can": ["create", "read"] }
-      ],
-      "$tags": {
-        "$requiredTags": ["protocol", "contextId", "role", "epoch", "keyId"],
-        "$allowUndefinedTags": false,
-        "protocol": { "type": "string" },
-        "contextId": { "type": "string" },
-        "role": { "type": "string" },
-        "epoch": { "type": "integer", "minimum": 1 },
-        "keyId": { "type": "string", "pattern": "^[A-Za-z0-9_-]{43}$" }
-      }
-    },
-    "audienceKey": {
-      "$immutable": true,
-      "$actions": [
-        { "who": "anyone", "can": ["create"] },
-        { "who": "recipient", "of": "audienceKey", "can": ["read"] }
-      ],
-      "$tags": {
-        "$requiredTags": ["protocol", "contextId", "role", "epoch", "keyId"],
-        "$allowUndefinedTags": false,
-        "protocol": { "type": "string" },
-        "contextId": { "type": "string" },
-        "role": { "type": "string" },
-        "epoch": { "type": "integer", "minimum": 1 },
-        "keyId": { "type": "string", "pattern": "^[A-Za-z0-9_-]{43}$" }
-      }
-    },
     "grantKey": {
       "$immutable": true,
       "$actions": [
@@ -3126,195 +3055,156 @@ The encryption protocol is a standard DWN protocol with the following definition
         { "who": "recipient", "of": "grantKey", "can": ["read"] }
       ],
       "$tags": {
-        "$requiredTags": ["grantId", "protocol", "keyId"],
         "$allowUndefinedTags": false,
+        "$requiredTags": ["grantId", "module", "keyId"],
         "grantId": { "type": "string" },
-        "protocol": { "type": "string" },
-        "protocolPath": { "type": "string" },
-        "keyId": { "type": "string", "pattern": "^[A-Za-z0-9_-]{43}$" }
+        "module": { "type": "string" },
+        "modulePath": { "type": "string" },
+        "keyId": { "type": "string", "minLength": 43, "maxLength": 43, "pattern": "^[A-Za-z0-9_-]{43}$" }
+      }
+    },
+    "wrappedGrantKey": {
+      "$immutable": true,
+      "$actions": [
+        { "who": "anyone", "can": ["create"] },
+        { "who": "recipient", "of": "wrappedGrantKey", "can": ["read"] }
+      ],
+      "$tags": {
+        "$allowUndefinedTags": false,
+        "$requiredTags": ["grantId", "module", "keyId"],
+        "grantId": { "type": "string" },
+        "module": { "type": "string" },
+        "modulePath": { "type": "string" },
+        "keyId": { "type": "string", "minLength": 43, "maxLength": 43, "pattern": "^[A-Za-z0-9_-]{43}$" }
       }
     }
   }
 }
 ```
 
-#### Admission Checks
+::: note
+Because `EncryptionModule` is a built-in core module resolved directly in code rather than installed via `ModulesConfigure`, its static definition carries no tenant `$keyAgreement` and includes `"pattern": "^[A-Za-z0-9_-]{43}$"` on `keyId` for documentation (runtime tag validation in `utils/module-tags.ts` intentionally omits regex `pattern` execution and enforces `minLength`/`maxLength`).
+:::
 
-The Encryption Protocol's `$actions` allow broad submission of key-distribution records, but successful admission requires the additional checks in this section and in the record-specific sections below. These checks are part of the protocol's processing requirements and are evaluated in addition to ordinary protocol authorization, tag validation, `$immutable` handling, and record processing.
+#### Shared Plaintext `GrantKeyPayload`
 
-Encryption Protocol admission checks intentionally cross protocol boundaries:
-
-- An `audienceEpoch` write depends on the referenced application protocol definition and role path.
-- An `audienceKey` write depends on the matching `audienceEpoch` record and an active role record in the referenced application protocol.
-- A `grantKey` write depends on an active permission grant in the Permissions Protocol.
-
-A DWN ****MUST**** reject an Encryption Protocol write when any required referenced protocol, role record, audience epoch, or permission grant is missing, inactive, or inconsistent with the write.
-
-#### Audience Epoch {#audience-epoch}
-
-An `audienceEpoch` record's data ****MUST**** be JSON with the following properties:
-
-```json
-{
-  "protocol": "https://example.com/protocol/chat",
-  "contextId": "<chat-context-id>",
-  "role": "chat/member",
-  "epoch": 7,
-  "keyId": "<base64url-jwk-thumbprint>",
-  "publicKeyJwk": { "kty": "OKP", "crv": "X25519", "x": "<base64url>" }
-}
-```
-
-- `protocol` — ****MUST**** identify the application protocol containing the role.
-- `contextId` — ****MUST**** identify the [role audience context](#role-audience-context).
-- `role` — ****MUST**** identify the role path for the audience.
-- `epoch` — ****MUST**** be a positive integer.
-- `keyId` — ****MUST**** be the `base64url` encoded SHA-256 JWK Thumbprint ([[spec:RFC7638]]) of `publicKeyJwk`.
-- `publicKeyJwk` — ****MUST**** be the role audience X25519 public key for this epoch.
-
-The `audienceEpoch` record's data ****MUST**** validate against `https://identity.foundation/dwn/json-schemas/encryption/audience-epoch.json`. The record's tags ****MUST**** match the corresponding payload fields.
-
-A role audience key pair for a new epoch ****MUST**** be a fresh X25519 key pair.
-
-A DWN accepting an `audienceEpoch` write ****MUST**** verify that the referenced role path has `$role: true` and `$keyAgreement` in its owning protocol definition, that the writer is authorized to create role records at the referenced role path under the role audience context, and that `keyId` is the `base64url` encoded SHA-256 JWK Thumbprint ([[spec:RFC7638]]) of `publicKeyJwk`. The DWN ****MUST**** reject an `audienceEpoch` write if it stores an accepted `audienceEpoch` for the same `(protocol, contextId, role, epoch)` with a different `keyId` or `publicKeyJwk`.
-
-For `audienceEpoch`, `(protocol, contextId, role, epoch)` is a uniqueness key. If a DWN already stores an accepted `audienceEpoch` for that tuple with the same `keyId` and `publicKeyJwk`, another write for the same tuple is a semantic duplicate. The DWN ****MUST NOT**** store a second accepted epoch for the tuple. Replicated apply ****MAY**** classify the duplicate as `Duplicate`; direct processing ****MAY**** return a duplicate/conflict status consistent with ordinary duplicate `RecordsWrite` handling.
-
-The current audience epoch is the accepted `audienceEpoch` record with the greatest `epoch` value for the same `(protocol, contextId, role)`.
-
-If more than one DID is authorized to create role records for a role audience, those DIDs are also capable of creating `audienceEpoch` records for that audience. Implementations and governance processes should coordinate epoch creation among authorized DIDs because conflicting epochs for the same `(protocol, contextId, role, epoch)` are rejected and can block use of that epoch number. This is a known governance limitation; this version does not define leader election, epoch reservation, or conflict-recovery semantics beyond rejecting conflicting epoch records.
-
-#### Audience Key
-
-An `audienceKey` record's data ****MUST**** be encrypted JSON with the following properties:
-
-```json
-{
-  "protocol": "https://example.com/protocol/chat",
-  "contextId": "<chat-context-id>",
-  "role": "chat/member",
-  "epoch": 7,
-  "keyId": "<base64url-jwk-thumbprint>",
-  "publicKeyJwk": { "kty": "OKP", "crv": "X25519", "x": "<base64url>" },
-  "privateKeyJwk": { "kty": "OKP", "crv": "X25519", "x": "<base64url>", "d": "<base64url>" }
-}
-```
-
-- `protocol` — ****MUST**** identify the protocol containing the delivered role audience key.
-- `contextId` — ****MUST**** identify the [role audience context](#role-audience-context).
-- `role` — ****MUST**** identify the role path whose audience key is delivered.
-- `epoch` — ****MUST**** identify the audience epoch being delivered.
-- `keyId` — ****MUST**** match the `keyId` used in `roleAudience` key-encryption entries for this audience epoch.
-- `publicKeyJwk` — ****MUST**** match the audience epoch public key.
-- `privateKeyJwk` — ****MUST**** be the audience epoch private key.
-
-After decryption, the `audienceKey` record's plaintext ****MUST**** validate against `https://identity.foundation/dwn/json-schemas/encryption/audience-key.json`. The record's tags ****MUST**** match the corresponding payload fields.
-
-Multiple `audienceKey` records ****MAY**** exist for the same `(protocol, contextId, role, epoch, keyId, recipient)` tuple. These records are immutable encrypted deliveries and can be retried or repaired; randomized encryption can make equivalent deliveries have different CIDs. A recipient ****MUST**** treat any decryptable `audienceKey` that passes the verification checks below as satisfying delivery for that tuple and ****SHOULD**** ignore redundant or invalid candidates after recording the verification failure as implementation policy requires.
-
-#### Grant Key
-
-A `grantKey` record's data ****MUST**** be encrypted JSON with the following properties:
+Both `grantKey` (decrypted via `Records.decrypt`) and `wrappedGrantKey` (decrypted from the inline envelope's `ciphertext`) carry the same JSON plaintext:
 
 ```json
 {
   "grantId": "<permission-grant-record-id>",
   "scope": {
-    "scheme": "protocolPath",
-    "protocol": "https://example.com/protocol/chat",
-    "protocolPath": "chat/message"
+    "scheme": "modulePath",
+    "module": "https://example.com/modules/chat",
+    "modulePath": "chat/message"
   },
-  "derivationPath": ["protocolPath", "https://example.com/protocol/chat", "chat", "message"],
-  "keyId": "<base64url-jwk-thumbprint>",
-  "publicKeyJwk": { "kty": "OKP", "crv": "X25519", "x": "<base64url>" },
-  "privateKeyJwk": { "kty": "OKP", "crv": "X25519", "x": "<base64url>", "d": "<base64url>" }
+  "keyMaterial": {
+    "algorithm": "X25519-HKDF-SHA256+A256KW",
+    "derivationScheme": "modulePath",
+    "derivationPath": ["modulePath", "https://example.com/modules/chat", "chat", "message"],
+    "keyId": "<43-char-base64url-thumbprint>",
+    "publicKeyJwk": { "kty": "OKP", "crv": "X25519", "x": "<base64url>" },
+    "privateKeyJwk": { "kty": "OKP", "crv": "X25519", "x": "<base64url>", "d": "<base64url>" }
+  }
 }
 ```
 
-For a protocol-scoped key, `scope.protocolPath` is absent and `derivationPath` is `["protocolPath", "<protocol-uri>"]`.
+For a module-scoped key, `scope.modulePath` is omitted and `keyMaterial.derivationPath` is `["modulePath", "<module-uri>"]`.
 
-- `grantId` — ****MUST**** identify the permission grant whose recipient is the grantee DID.
-- `scope` — ****MUST**** identify the decryption scope of the delivered key. `scope.scheme` ****MUST**** be `"protocolPath"`.
-- `derivationPath` — ****MUST**** identify the derived private key path claimed by the grantor. It is a derivation hint and consistency check; the grantee verifies usable key material by checking `keyId` and `publicKeyJwk` against `privateKeyJwk`.
-- `keyId` — ****MUST**** be the `base64url` encoded SHA-256 JWK Thumbprint ([[spec:RFC7638]]) of `publicKeyJwk`.
-- `publicKeyJwk` — ****MUST**** correspond to `privateKeyJwk`.
-- `privateKeyJwk` — ****MUST**** be the delivered X25519 private key.
+#### `WrappedGrantKeyEnvelope` Schema (`wrapped-grant-key-envelope.json`)
 
-A permission grant covers a delivered `grantKey` when it authorizes read access, its `protocol` is absent or equals `scope.protocol`, and either the grant has no `protocolPath` or `scope.protocolPath` is present and the grant `protocolPath` is equal to or an ancestor of `scope.protocolPath` using boundary-aware subtree matching. A grant with `protocolPath` does not cover a protocol-scoped `grantKey`.
+```json
+{
+  "$id": "https://identity.foundation/dwn/json-schemas/encryption/wrapped-grant-key-envelope.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["format", "keyEncryption", "contentEncryption", "ciphertext"],
+  "properties": {
+    "format": { "const": "enbox/wrapped-grant-key@1" },
+    "keyEncryption": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["algorithm", "keyId", "ephemeralPublicKey", "encryptedKey"],
+      "properties": {
+        "algorithm": { "const": "X25519-HKDF-SHA256+A256KW" },
+        "keyId": { "type": "string", "pattern": "^[A-Za-z0-9_-]{43}$" },
+        "ephemeralPublicKey": { "$ref": "#/$defs/x25519PublicKey" },
+        "encryptedKey": { "$ref": "https://identity.foundation/dwn/json-schemas/defs.json#/$defs/base64url" }
+      }
+    },
+    "contentEncryption": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["algorithm", "initializationVector"],
+      "properties": {
+        "algorithm": { "const": "A256CTR" },
+        "initializationVector": { "$ref": "https://identity.foundation/dwn/json-schemas/defs.json#/$defs/base64url" }
+      }
+    },
+    "ciphertext": { "$ref": "https://identity.foundation/dwn/json-schemas/defs.json#/$defs/base64url" }
+  },
+  "$defs": {
+    "x25519PublicKey": {
+      "allOf": [{ "$ref": "https://identity.foundation/dwn/json-schemas/public-jwk.json" }],
+      "type": "object",
+      "required": ["kty", "crv", "x"],
+      "properties": {
+        "kty": { "const": "OKP" },
+        "crv": { "const": "X25519" },
+        "x": { "$ref": "https://identity.foundation/dwn/json-schemas/defs.json#/$defs/base64url" }
+      }
+    }
+  }
+}
+```
 
-The `grantKey` record's `recipient` is the permission grantee DID. The `grantKey` record's tags ****MUST**** match the payload's `grantId`, `scope.protocol`, optional `scope.protocolPath`, and `keyId`. The `derivationPath` ****MUST**** be consistent with `scope`: for protocol-scoped keys it is exactly `["protocolPath", scope.protocol]`; for path-scoped keys it is exactly `["protocolPath", scope.protocol, ...segments]`, where `...segments` are the slash-delimited segments of `scope.protocolPath`. `scope` is authoritative for permission-grant coverage. If `scope` and `derivationPath` disagree, the `grantKey` ****MUST**** be rejected before use.
+The `wrappedGrantKey` CEK is wrapped to the grantee's root X25519 keyAgreement public key using the `modulePath` HKDF `info` (`JSON.stringify(["X25519-HKDF-SHA256+A256KW","modulePath",granteeRootKeyId])`), and `ciphertext` is the `base64url`-encoded `A256CTR` encryption of UTF-8 `GrantKeyPayload`.
 
-Before using a `grantKey`, the grantee ****MUST**** verify that the decrypted plaintext validates against `https://identity.foundation/dwn/json-schemas/encryption/grant-key.json`, that the tags match the decrypted payload, that `derivationPath` is consistent with `scope`, that `keyId` is the `base64url` encoded SHA-256 JWK Thumbprint ([[spec:RFC7638]]) of `publicKeyJwk`, that `publicKeyJwk` corresponds to `privateKeyJwk`, and that the referenced permission grant is active, names the grantee as recipient, and covers the delivered key scope.
+#### `EncryptionModule` Admission Checks and Grant Key Coverage {#grant-key-coverage}
 
-Multiple `grantKey` records ****MAY**** exist for the same `(grantId, scope, keyId, recipient)` tuple. These records are immutable encrypted deliveries and can be retried, repaired, or redelivered across sync. A grantee ****MUST**** treat any decryptable `grantKey` that passes the verification checks above as satisfying delivery for that tuple and ****SHOULD**** ignore redundant or invalid candidates after recording the verification failure as implementation policy requires.
+When accepting a `grantKey` or `wrappedGrantKey` write on `tenant`, the DWN verifies:
+1. Representation matches path (`grantKey` carries top-level `encryption`; `wrappedGrantKey` omits top-level `encryption`, has `dataSize <= 30,000`, and validates against `wrapped-grant-key-envelope.json`).
+2. Required string tags `grantId`, `module`, `keyId` (and optional `modulePath`) are present.
+3. The referenced grant (`tags.grantId`) exists on `tenant` and is active (neither not-yet-active `timestamp < grant.dateGranted` [`GrantAuthorizationGrantNotYetActive`], expired `timestamp >= grant.dateExpires`, nor revoked) at `message.descriptor.messageTimestamp`.
+4. `Message.getAuthor(message) === grant.grantor` and `descriptor.recipient === grant.grantee`.
+5. **Grant key coverage**:
+   - The grant's scope ****MUST**** be `interface: "Records"`, `method: "Read"` or `"Write"`, with `scope.module` present and **`scope.contextId` absent** (context-scoped grants are rejected).
+   - `grant.scope.module` ****MUST**** equal `tags.module`.
+   - For **`Records.Read`**:
+     - A module-wide grant (`scope.modulePath` omitted) covers the module root key and every `modulePath` in `module`.
+     - A path-scoped grant (`scope.modulePath` set) does NOT cover the module root key, covers every `deliveredModulePath` in its boundary-aware subtree, AND also covers any **local** `$role: true` path with `$keyAgreement` referenced in a `read` action rule anywhere inside `scope.modulePath`'s subtree (enabling delegates to decrypt `$encryption/delivery` records or unseal `$encryption/audience` keys for those roles).
+   - For **`Records.Write`**:
+     - Does NOT cover the module root key or non-role application paths; covers **only** local `$role: true` paths with `$keyAgreement` falling within `scope` (giving write delegates seal coverage to mint and deliver role audiences).
 
-#### Audience Key Distribution
+`EncryptionModule` injects `{ module: "https://identity.foundation/dwn/modules/encryption", "tag.module": filter.module }` shadow filters into module-scoped `MessagesQuery`/`MessagesSubscribe` (when not `metadataOnly` or role-authorized) and contributes to the `enc:<module>` replication fingerprint domain.
 
-When a role record becomes active for a role used as an encrypted read audience, an implementation that controls an audience epoch private key the holder is intended to use ****MUST**** deliver it to the role holder:
+### Decryption Process
 
-1. Verify that the role record assigns the role to the target DID.
-2. Resolve, from the recipient's DWN endpoints, the recipient's installed `ProtocolsConfigure` for the protocol containing the role.
-3. Select the recipient's `$keyAgreement.publicKeyJwk` for the exact role path. The selected declaration ****MUST**** exist.
-4. Write an `audienceKey` record to the DWN that stores the role record, with `recipient` set to the role holder DID and tags identifying the role audience epoch.
-5. Encrypt the `audienceKey` data to the recipient's selected application-protocol public key using a `protocolPath` key-encryption entry.
+To decrypt an encrypted `RecordsWrite`:
 
-`audienceKey` write authorization and key possession are separate checks: the DWN verifies authorization to create role records at the referenced role path, and the recipient verifies that the decrypted private key matches the accepted `audienceEpoch`.
+1. Verify the message signature and `encryptionCid` binding, verify `encryption.algorithm === "A256CTR"`, and verify the ciphertext bytes against `descriptor.dataCid` and `descriptor.dataSize`.
+2. Match a `keyEncryption` entry against available private key material:
+   - **`modulePath`**: Derive candidate private keys from the decryptor's root X25519 key or continue `modulePath` derivation from a verified delivered `grantKey`/`wrappedGrantKey` whose `scope` is equal to or an ancestor of the target path; select the key whose JWK Thumbprint matches `entry.keyId`.
+   - **`roleAudience`**: Obtain the audience private key matching `(entry.module, entry.rolePath, contextId, entry.keyId)` either by decrypting an `$encryption/delivery` record addressed to the role holder (using the role holder's or delegated `grantKey` for `(module, rolePath)`) OR by unsealing `$encryption/audience.sealedPrivateKey` (when holding the tenant's or delegated sealing key for `(module, rolePath)` using the `seal` HKDF `info`).
+3. Compute `Z = X25519(selected_private, entry.ephemeralPublicKey)`. Reject if `Z` is all-zero.
+4. Derive the 32-byte KEK with the matching JSON-array HKDF-SHA-256 `info` and unwrap the CEK with `A256KW`.
+5. Decrypt the ciphertext using `A256CTR` with the CEK and `encryption.initializationVector`.
 
-Before using an `audienceKey`, the recipient ****MUST**** verify that the decrypted plaintext validates against `https://identity.foundation/dwn/json-schemas/encryption/audience-key.json`, that the payload and tags match, that the role record assigns the role to the recipient, that the matching `audienceEpoch` has the same `keyId` and `publicKeyJwk`, that `keyId` is the `base64url` encoded SHA-256 JWK Thumbprint ([[spec:RFC7638]]) of `publicKeyJwk`, and that `privateKeyJwk` corresponds to `publicKeyJwk`.
+### Role Audience Lifecycle
 
-A DWN accepting an `audienceKey` write ****MUST**** verify that the write is encrypted, that it stores the matching `audienceEpoch` record, that it stores an active role record at the referenced protocol and role path whose parent context and recipient match the `audienceKey` record's `contextId` tag and `recipient`, and that the writer is authorized to create role records at the referenced role path under the role audience context. If any verification fails, the DWN ****MUST**** reject the write.
-
-#### Grant Key Distribution
-
-When a grantor creates a read grant for encrypted records, the grantor delivers the required grant keys to the grantee. Initial delivery for connection-based grants can be included in the encrypted connection response. Persisted deliveries are written as `grantKey` records to the grantor's DWN, with `recipient` set to the grantee DID.
-
-A grantor ****MUST NOT**** issue a permission grant for encrypted read access until it can deliver the corresponding grant key. For persisted `grantKey` delivery, the grantor ****MUST**** first resolve the grantee's installed `ProtocolsConfigure` for the granted application protocol and select the grantee's public key for the grant scope. A protocol-scoped grant uses the grantee's top-level protocol `$keyAgreement.publicKeyJwk`. A path-scoped grant uses the grantee's exact protocol path `$keyAgreement.publicKeyJwk`. The selected declaration ****MUST**** exist.
-
-The `grantKey` data ****MUST**** be encrypted using a `protocolPath` key-encryption entry for the grantee's selected application protocol or protocol path public key. A DWN accepting a `grantKey` write ****MUST**** verify that the write is encrypted, that it stores the referenced active permission grant, that the `grantKey` recipient is the grant recipient, that the `grantKey` tags identify a scope covered by the grant, and that the record author is the grantor or is acting on behalf of the grantor through a delegated grant.
-
-Grant revocation is forward-only for delivered key material. A revoked grant no longer authorizes reads, sync, or new `grantKey` delivery; it does not erase private key material already delivered to the grantee.
-
-#### Grant Key Retrieval
-
-A grantee retrieves persisted `grantKey` records from the grantor's DWN. If the grantee learned the grant through a connection response or permission-grant discovery flow, it ****SHOULD**** query the grantor's DWN for Encryption Protocol records at protocol path `grantKey` with `recipient` equal to the grantee DID and tags for the known `grantId` and `protocol`. If the grantee is searching under a path-scoped grant for a key usable for a target protocol path, candidate `protocolPath` tag values include the grant's protocol path, each ancestor of the target path that is equal to or a descendant of the grant's protocol path, and the target path itself. For protocol-scoped grants, candidates also include `grantKey` records with no `protocolPath` tag.
-
-A grantee ****MUST NOT**** rely only on the encrypted application record's `keyEncryption.keyId` when discovering `grantKey` records. A protocol-scoped or ancestor path-scoped `grantKey` can derive the descendant private key used by the encrypted record, so its own `keyId` can differ from the encrypted record's `keyEncryption.keyId`.
-
-For each candidate `grantKey`, the grantee decrypts the record using the grantee's corresponding application protocol/path private key, verifies the plaintext according to [Grant Key](#grant-key), and indexes valid delivered keys by `(grantId, scope, keyId)`. To decrypt a target application record, the grantee selects a valid delivered key whose `scope` is equal to or an ancestor of the target protocol path, continues `protocolPath` derivation to the target path when needed, and uses the derived key only if its public key thumbprint matches the target `keyEncryption.keyId`.
-
-#### Role Audience Lifecycle
-
-For each role path used as an encrypted read audience, a DID authorized to create role records at that path creates an initial `audienceEpoch` record for the role audience before encrypted records are written to that audience. The DID retains the epoch private key and writes an `audienceKey` record for each active role holder.
-
-When a record is readable by a role audience, the writer ****MUST**** select an accepted `audienceEpoch` for the computed `(protocol, contextId, role)` and wrap the record CEK to that epoch's `publicKeyJwk`. Writers ****SHOULD**** select the current audience epoch unless they are intentionally writing backfill or recovery records that target an earlier accepted epoch. Selecting the current epoch applies the latest audience membership boundary. Selecting an earlier epoch can preserve decryptability for holders that have not received a later epoch, but it can also make the record decryptable by holders of that earlier epoch and requires those older private keys to remain available.
-
-A DWN accepting the encrypted write ****MUST**** verify that each `roleAudience` key-encryption entry's `protocol`, `role`, `epoch`, and `keyId` match an accepted `audienceEpoch` for the computed role audience. The selected epoch is part of the encryption binding; later accepted epochs do not invalidate records encrypted to earlier epochs.
-
-To read a role-audience encrypted record, a role holder reads its `audienceKey` record, decrypts it with the role holder's application-protocol private key, verifies it against the matching `audienceEpoch`, and uses the delivered audience private key to unwrap record CEKs for that `(protocol, contextId, role, epoch, keyId)`.
-
-Adding a role holder requires an `audienceKey` delivery for each epoch whose records the holder is intended to decrypt. If the recipient has not installed the application protocol or has no usable `$keyAgreement` declaration, delivery cannot complete and can be retried after the recipient becomes addressable.
-
-An `audienceKey` delivery is missing when an active role holder is intended to decrypt records for an accepted audience epoch and no decryptable, valid `audienceKey` for `(protocol, contextId, role, epoch, keyId, recipient)` is available to that holder. Missing delivery can be detected during role assignment, epoch fan-out, recipient read/decryption failure, sync dependency-closure repair, or periodic audit. A retry writes a new immutable `audienceKey` delivery for the same tuple, encrypted to the recipient's currently resolvable application protocol/path public key. The retry ****MUST**** pass the same admission checks as any other `audienceKey` write. A successful retry is satisfied by any valid delivery for the tuple; older invalid or unreadable delivery attempts do not make the tuple satisfied.
-
-Adding a role holder to an existing epoch gives that holder access to records encrypted to that epoch. To admit a role holder without granting access to records already encrypted to an existing epoch, an authorized DID creates a later audience epoch and delivers that epoch to the active role holders.
-
-Removing a role holder requires a later audience epoch to exclude that holder from records encrypted to the later epoch. Records encrypted to older epochs remain decryptable by holders of the older audience private keys.
-
-`audienceEpoch` records are append-only and can accumulate over the lifetime of a role audience. A DWN or sync implementation ****MUST**** retain accepted `audienceEpoch` records for as long as it retains encrypted records or `audienceKey` records that depend on those epochs. It ****MUST NOT**** archive, compact, or garbage-collect an accepted epoch in a way that makes retained records undecryptable or prevents verification of retained `audienceKey` deliveries. Local archival ****MAY**** move accepted epochs to colder storage only if normal dependency resolution can still retrieve them when needed for decryption, verification, sync repair, or audit.
-
-Permission grantees decrypt records through protocol/path `grantKey` records. Role audience private keys remain tied to role membership and are delivered through `audienceKey` records.
-
-Operationally, implementations that support multiple authorized DIDs for a role audience should keep those DIDs provisioned with the private keys needed to repair missing `audienceKey` deliveries for active role holders.
-
-A proxy re-encryption delivery mode can be added as an extension that lets a DWN perform audience-key fan-out without learning the delivered key material; direct `audienceKey` delivery is the required mechanism in this version.
+1. **Audience creation (minting)**: When an encrypted record readable by a role audience is written and no `$encryption/audience` exists for `(module, rolePath, contextId)`, an authorized actor with seal coverage generates a fresh X25519 audience key pair, seals its 32-byte private key to the role path's `$keyAgreement.publicKeyJwk` using the `seal` HKDF `info`, and writes the `$encryption/audience` record before submitting the encrypted application write. (For self-parented context roots, the writer computes the deterministic `recordId` first to determine `contextId`.)
+2. **Delivery to role holders**: For each active role holder, an actor holding the audience private key (either directly or by unsealing `sealedPrivateKey`) resolves the recipient's `(module, rolePath)` `$keyAgreement.publicKeyJwk` and writes an immutable encrypted `$encryption/delivery` record with `recipient` set to the role holder and `recipientAuthority: "roleHolder"`.
+3. **Delegate decryption of role-audience records**: A delegate of a role holder holding a covering `Records.Read` grant and `grantKey` for `(module, rolePath)` can read the role holder's `$encryption/delivery` record via `canReadDeliveryByDelegatedGrant` and decrypt it; a delegate of the source tenant holding a covering `grantKey` for `(module, rolePath)` can unseal `$encryption/audience.sealedPrivateKey` directly.
+4. **Immutability and deterministic current-audience stability**: Because current-audience projection ranks candidates tenant-signed first, then `dateCreated ASC` (oldest wins), then `recordId ASC`, once a tenant-signed `$encryption/audience` exists for a given `(module, rolePath, contextId)`, writing a newer `$encryption/audience` record for that same tuple does **not** displace the projected current audience for subsequent writes (nor does rotating `$keyAgreement`). All `$encryption/audience` records remain immutable and retrievable by exact `(module, rolePath, contextId, keyId)` lookup so historical records stay decryptable; separating future access after member removal requires a fresh context (or new context root) with a newly minted audience key pair.
 
 ## Normative References
 
 [[spec:RFC3394]]
-~ [Advanced Encryption Standard (AES) Key Wrap Algorithm](https://www.rfc-editor.org/rfc/rfc3394) — Used for wrapping the Content Encryption Key (CEK) in the `X25519-HKDF-SHA256+A256KW` key-encryption algorithm.
+~ [Advanced Encryption Standard (AES) Key Wrap Algorithm](https://www.rfc-editor.org/rfc/rfc3394) — Used for wrapping the Content Encryption Key (CEK) and sealed audience private keys in `X25519-HKDF-SHA256+A256KW`.
 
 [[spec:RFC5869]]
-~ [HMAC-based Extract-and-Expand Key Derivation Function (HKDF)](https://www.rfc-editor.org/rfc/rfc5869) — Used for hierarchical encryption key derivation and KEK derivation.
+~ [HMAC-based Extract-and-Expand Key Derivation Function (HKDF)](https://www.rfc-editor.org/rfc/rfc5869) — Used for hierarchical `modulePath` key derivation and KEK derivation.
 
 [[spec:RFC7515]]
 ~ [JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515) — Used for message authorization and attestation signatures.
@@ -3323,10 +3213,10 @@ A proxy re-encryption delivery mode can be added as an extension that lets a DWN
 ~ [JSON Web Key (JWK)](https://www.rfc-editor.org/rfc/rfc7517) — Used for representing cryptographic keys in encryption and signing.
 
 [[spec:RFC7638]]
-~ [JSON Web Key (JWK) Thumbprint](https://www.rfc-editor.org/rfc/rfc7638) — Used for stable key identifiers in `keyEncryption` entries.
+~ [JSON Web Key (JWK) Thumbprint](https://www.rfc-editor.org/rfc/rfc7638) — Used for 43-character `base64url` `keyId` values in `keyEncryption` and encryption control records.
 
 [[spec:RFC7518]]
-~ [JSON Web Algorithms (JWA)](https://www.rfc-editor.org/rfc/rfc7518) — Defines algorithm identifiers used for signing (EdDSA, ES256K, ES256) and AES Key Wrap.
+~ [JSON Web Algorithms (JWA)](https://www.rfc-editor.org/rfc/rfc7518) — Defines algorithm identifiers used for signing (`EdDSA`, `ES256K`, `ES256`) and AES Key Wrap.
 
 [[spec:RFC7748]]
 ~ [Elliptic Curves for Security](https://www.rfc-editor.org/rfc/rfc7748) — Defines the X25519 Diffie-Hellman function used for key agreement in DWN encryption.
@@ -3334,26 +3224,26 @@ A proxy re-encryption delivery mode can be added as an extension that lets a DWN
 [[spec:RFC8037]]
 ~ [CFRG Elliptic Curve Diffie-Hellman and Signatures in JSON Object Signing and Encryption](https://www.rfc-editor.org/rfc/rfc8037) — Defines OKP JWK members used for X25519 JWK thumbprints.
 
-[[spec:NIST-SP-800-38A]]
-~ [Recommendation for Block Cipher Modes of Operation](https://csrc.nist.gov/pubs/sp/800/38/a/final) — Defines Counter mode used by `A256CTR`.
+[NIST SP 800-38A](https://csrc.nist.gov/pubs/sp/800/38/a/final)
+~ Recommendation for Block Cipher Modes of Operation — Defines Counter mode used by `A256CTR`.
 
 [[spec:RFC3339]]
-~ [Date and Time on the Internet: Timestamps](https://www.rfc-editor.org/rfc/rfc3339) — All timestamps in DWN messages use this format.
+~ [Date and Time on the Internet: Timestamps](https://www.rfc-editor.org/rfc/rfc3339) — Base timestamp standard for DWN microsecond UTC timestamps.
 
 [IPLD CID Specification](https://github.com/multiformats/cid)
-~ Content Identifiers used for message CIDs, Record IDs, Entry IDs, and data CIDs.
+~ Content Identifiers used for message CIDs, Record IDs, Entry IDs, encryption CIDs, and data CIDs.
 
 [DAG-CBOR Codec](https://github.com/ipld/specs/blob/master/block-layer/codecs/dag-cbor.md)
-~ CBOR-based codec used for encoding message descriptors for CID computation.
+~ CBOR-based codec used for encoding message descriptors, messages, and encryption envelopes for CID computation.
 
 [DAG-PB Codec](https://github.com/ipld/specs/blob/master/block-layer/codecs/dag-pb.md)
 ~ Protocol Buffers-based codec (UnixFS) used for computing data CIDs.
 
 [DID Core (W3C)](https://www.w3.org/TR/did-core/)
-~ Decentralized Identifiers specification. DWN uses DIDs for identity, authentication, and authorization.
+~ Decentralized Identifiers specification. DWN uses DIDs for identity, authentication, authorization, and service endpoint discovery.
 
 [IANA Media Types](https://www.iana.org/assignments/media-types/media-types.xhtml)
 ~ Used for the `dataFormat` property in record descriptors.
 
-[JSON Schema](https://json-schema.org/specification)
-~ Used for message validation and protocol type/tag schema enforcement.
+[JSON Schema Draft 2020-12](https://json-schema.org/draft/2020-12/json-schema-core)
+~ Used for all DWN message, module definition, permission, and encryption control schemas.

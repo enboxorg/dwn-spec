@@ -1,0 +1,90 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://identity.foundation/dwn/json-schemas/permission-grant-data.json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "dateExpires",
+    "scope"
+  ],
+  "properties": {
+    "description": {
+      "type": "string"
+    },
+    "dateExpires": {
+      "$ref": "https://identity.foundation/dwn/json-schemas/defs.json#/$defs/date-time"
+    },
+    "requestId": {
+      "type": "string"
+    },
+    "delegated": {
+      "type": "boolean"
+    },
+    "scope": {
+      "$ref": "https://identity.foundation/dwn/json-schemas/permissions/defs.json#/$defs/scope"
+    },
+    "conditions": {
+      "$ref": "https://identity.foundation/dwn/json-schemas/permissions/defs.json#/$defs/conditions"
+    },
+    "connectSession": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "createdAt", "expiresAt"],
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "applicationId": {
+          "type": "string",
+          "maxLength": 512
+        },
+        "appName": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "appIcon": {
+          "type": "string",
+          "maxLength": 2048
+        },
+        "origin": {
+          "type": "string",
+          "maxLength": 512
+        },
+        "userAgent": {
+          "type": "string",
+          "maxLength": 512
+        },
+        "platform": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "language": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "languages": {
+          "type": "array",
+          "maxItems": 16,
+          "items": {
+            "type": "string",
+            "maxLength": 64
+          }
+        },
+        "timezone": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "transport": {
+          "enum": ["relay", "postMessage"]
+        },
+        "createdAt": {
+          "$ref": "https://identity.foundation/dwn/json-schemas/defs.json#/$defs/date-time"
+        },
+        "expiresAt": {
+          "$ref": "https://identity.foundation/dwn/json-schemas/defs.json#/$defs/date-time"
+        }
+      }
+    }
+  }
+}
