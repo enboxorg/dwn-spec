@@ -2,7 +2,13 @@
 
 ### Specification
 
-Latest Draft: TBD (Cloudflare Pages deployment)
+Latest Draft: https://dwn-spec.pages.dev
+
+### Companion Specifications
+
+- **DWN Sync Protocol**: https://dwn-sync-spec.pages.dev (`enboxorg/dwn-sync-spec`)
+- **DWN Transport Protocol**: https://dwn-transport-spec.pages.dev (`enboxorg/dwn-transport-spec`)
+- **Enbox Connect Protocol**: https://web5-connect-spec.pages.dev (`enboxorg/web5-connect-spec`)
 
 ### Implementation
 
