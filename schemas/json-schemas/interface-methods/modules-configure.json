@@ -1,6 +1,6 @@
 {
-  "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "https://identity.foundation/dwn/json-schemas/protocols-configure.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://identity.foundation/dwn/json-schemas/modules-configure.json",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -9,7 +9,7 @@
   ],
   "properties": {
     "authorization": {
-      "$ref": "https://identity.foundation/dwn/json-schemas/general-jws.json"
+      "$ref": "https://identity.foundation/dwn/json-schemas/authorization-delegated-grant.json"
     },
     "descriptor": {
       "type": "object",
@@ -23,7 +23,7 @@
       "properties": {
         "interface": {
           "enum": [
-            "Protocols"
+            "Modules"
           ],
           "type": "string"
         },
@@ -34,10 +34,13 @@
           "type": "string"
         },
         "messageTimestamp": {
-          "$ref": "https://identity.foundation/dwn/json-schemas/defs.json#/definitions/date-time"
+          "$ref": "https://identity.foundation/dwn/json-schemas/defs.json#/$defs/date-time"
         },
         "definition": {
-          "$ref": "https://identity.foundation/dwn/json-schemas/protocol-definition.json"
+          "$ref": "https://identity.foundation/dwn/json-schemas/module-definition.json"
+        },
+        "permissionGrantId": {
+          "type": "string"
         }
       }
     }
