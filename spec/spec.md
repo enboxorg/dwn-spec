@@ -1165,7 +1165,7 @@ A node authorizes a read of a record by the first rule that applies:
 
 1. If the record is at a reserved `$encryption` path, apply [Encryption Control](#encryption-control-read-access) rules and nothing else.
 2. If the message has an `authorDelegatedGrant`, it must be a valid `Records`/`Read` grant whose scope covers the record. Otherwise reject.
-3. If the author is the tenant, or the record is published, accept.
+3. If `includeReplicationSupport` is `true`, evaluate rule 4 before this rule so the invoked role and `roleRecordId` are resolved even when the author is the tenant or the record is published. Otherwise, if the author is the tenant, or the record is published, accept.
 4. If the author invokes a role, accept exactly when the module's `$actions` allow that role to `read` the record.
 5. If the author is the record's author or its recipient, accept.
 6. If the message invokes a `permissionGrantId`, accept exactly when that is a valid `Records`/`Read` grant from the tenant to the author whose scope covers the record.
@@ -1275,10 +1275,10 @@ never returned.
 - **No `authorization`.** Only published records. A query that asks for unpublished records only (`published: false`) is rejected with status `401`.
 - **The tenant** (as author, directly or through a delegate). Every matching record.
 - **Anyone else.** The published matches, plus the unpublished matches that
-  - the requester authored,
-  - are addressed to the requester,
-  - the requester's invoked `permissionGrantId` covers, or
-  - the requester's invoked role may `read`.
+  - the author authored,
+  - are addressed to the author,
+  - the author's invoked `permissionGrantId` covers, or
+  - the author's invoked role may `read`.
 
 A signed query is rejected with status `401` if its signature, its
 `authorDelegatedGrant`, its invoked grant, or its invoked role is not valid for
@@ -1340,10 +1340,10 @@ A squash is a `RecordsWrite` with `squash: true`.
 - When module rules decide the authorization, the rule ****MUST**** grant the `squash` action. Being allowed to `create` does not allow a squash.
 
 When a squash is stored, the node permanently removes every other record at
-the same module path and under the same parent whose newest message is older
-than the squash. All messages and data of those records are removed and no
-tombstones are left. A node that stops part-way through ****MUST**** finish the
-removal when it restarts.
+the same module path and under the same parent whose newest message has a
+`messageTimestamp` strictly earlier than the squash's. All messages and data of
+those records are removed and no tombstones are left. A node that stops
+part-way through ****MUST**** finish the removal when it restarts.
 
 From then on the squash is a floor. A node rejects with status `409` and error
 code `ModuleAuthorizationSquashBackstop` any write at that path and under that
@@ -1409,7 +1409,7 @@ module's [[ref:Latest State]].
   "module": "https://example.com/modules/social",
   "published": true,
   "uses": { "core": "https://example.com/modules/core" },
-  "$keyAgreement": { "publicKeyJwk": { "kty": "OKP", "crv": "X25519", "x": "..." } },
+  "$keyAgreement": { "publicKeyJwk": { "kty": "OKP", "crv": "X25519", "x": "hSDwCYkwp1R0i33ctD73Wg2_Og0mOBr066SpjqqbTmo" } },
   "types": {
     "thread": { "schema": "https://example.com/schemas/thread", "dataFormats": ["application/json"] },
     "reply":  { "dataFormats": ["application/json"], "encryptionRequired": true },
@@ -1420,12 +1420,12 @@ module's [[ref:Latest State]].
       "$actions": [ { "who": "anyone", "can": ["create"] } ],
       "participant": {
         "$role": true,
-        "$keyAgreement": { "publicKeyJwk": { "kty": "OKP", "crv": "X25519", "x": "..." } },
+        "$keyAgreement": { "publicKeyJwk": { "kty": "OKP", "crv": "X25519", "x": "3p7bfXt9wbTTW2HC7OQ1Nz-DQ8hbeGdNrfx-FG-IK08" } },
         "$actions": [ { "who": "author", "of": "thread", "can": ["create", "delete"] } ]
       },
       "reply": {
         "$size": { "max": 5000 },
-        "$keyAgreement": { "publicKeyJwk": { "kty": "OKP", "crv": "X25519", "x": "..." } },
+        "$keyAgreement": { "publicKeyJwk": { "kty": "OKP", "crv": "X25519", "x": "m3HsJL1iLplza9_c3fM4c3B8Q4u8m1p4yQ6wR9vL2nM" } },
         "$actions": [ { "role": "thread/participant", "can": ["create", "read", "update", "delete"] } ]
       }
     }
@@ -1663,9 +1663,8 @@ node consults the `$actions` of the record's path:
    The record's author is the author of its [[ref:Initial Write]].
 
 3. Allow the operation if any rule grants one of those actions to a subject that matches the message:
-   - A rule for `anyone` always matches.
-   - If the message invokes a role, only a `role` rule naming that role matches, and only if the author holds the role: a current role record at the role's path names the author as `recipient`, within the role's context. The context of a nested role is the leading part of the record's `contextId` that identifies the role's parent; for a query it is taken from the filter's `contextId`. A top-level role has no context.
-   - Otherwise, a `recipient` rule without `of` matches if the author is the record's recipient; and an `author` or `recipient` rule with `of` matches if the author is the author, or the recipient, of the record at that path among the record's ancestors and itself.
+   - If the message invokes a role, the author ****MUST**** hold that role (a current role record — or, for replicated ancestry closures, a non-tombstoned ancestry-only initial role write — at the role's path names the author as `recipient` within the role's context); otherwise reject immediately without falling back to other rules. When the role is held, allow if a `role` rule naming that role grants the action. The context of a nested role is the leading part of the record's `contextId` that identifies the role's parent; for a query it is taken from the filter's `contextId`. A top-level role has no context.
+   - Otherwise, a rule for `anyone` always matches; a `recipient` rule without `of` matches if the author is the record's recipient; and an `author` or `recipient` rule with `of` matches if the author is the author, or the recipient, of the record at that path among the record's ancestors and itself.
 4. Otherwise deny.
 
 A message denied here is rejected with status `401`.
@@ -1692,7 +1691,7 @@ becomes the newest for its URI:
 
 - An alias in `uses` ****MAY**** be removed if unused, but ****MUST NOT**** be renamed or pointed at a different module (`ModulesConfigureInvalidUsesUpdate`).
 - A path that continues to exist ****MUST NOT**** change between being a record path and being an attachment point.
-- An attachment point that continues to exist, or that still has records stored beneath it, ****MUST**** keep its name, its `$ref`, and the record path and ancestry it resolves to. A new attachment point ****MUST NOT**** be introduced at a path that already has records beneath it.
+- An attachment point ****MUST NOT**** be renamed to a different key targeting the same physical parent, and an attachment point that continues to exist or still has records stored beneath it ****MUST**** keep its `$ref` and the record path and ancestry it resolves to. A new attachment point ****MUST NOT**** be introduced at a path that already has records beneath it.
 - For every installed module that depends on this one, directly or through other modules: every path of that module must still resolve; every attachment point must resolve to a target with the same module, path, ancestry, role and squash status, schema, data formats, and encryption requirement; and every `of` and `role` reference must resolve to the same record or role as before.
 
 A definition that breaks one of these is rejected with status `400`
@@ -1732,7 +1731,7 @@ module.
 }
 ```
 
-- `filter` — ****OPTIONAL****. When present it ****MUST**** contain `module`, a normalized module URI.
+- `filter` — ****OPTIONAL****. When present it ****MUST**** contain `module`, a normalized module URI (and ****MAY**** also include `recipient`).
 - `permissionGrantId` — ****OPTIONAL****.
 - `authorization` — ****OPTIONAL****.
 
@@ -2499,14 +2498,14 @@ the record's tags, that `privateKeyJwk` and `publicKeyJwk` are a pair with that
 
 A control record may be written by whoever may assign the role it concerns:
 
-- the tenant;
-- a DID that invokes, by `permissionGrantId`, a valid `Records`/`Write` grant from the tenant whose scope covers the role path; or
+- the tenant (including via `ownerSignature` or `ownerDelegatedGrant`);
+- a DID that invokes, by `permissionGrantId`, a valid `Records`/`Write` grant from the tenant that is not narrowed to a `contextId` and whose scope covers the role path; or
 - a DID to which the role path's `$actions` grant `create`, evaluated as for a role record written in that role context.
 
 A delegate may write on behalf of any of these under a valid `Records`/`Write`
-delegated grant whose scope covers the role path. Any other write is rejected
-with status `401`. These rules replace the ordinary
-[write authorization](#write-authorization) for control records.
+delegated grant that is not narrowed to a `contextId` and whose scope covers the
+role path. Any other write is rejected with status `401`. These rules replace
+the ordinary [write authorization](#write-authorization) for control records.
 
 #### Encryption Control Read Access
 
@@ -2515,7 +2514,7 @@ Control records are never published. Beyond that:
 - **The tenant** may read all of them.
 - **An unsigned request** may read none.
 - **A delivery record** may be read by its recipient and by its author. It may also be read by a requester who invokes a valid `Records`/`Read` grant that is not narrowed to a context, where the delivery's recipient is that grant's grantor or grantee and the grant [covers](#grant-key-coverage) the role path. This lets a role holder's delegate fetch the role holder's key.
-- **An audience record** may be read by any signed requester who identifies it exactly: by `recordId` in a `RecordsRead`, or in any method by a filter with `module`, `modulePath: "$encryption/audience"`, and tags `module`, `rolePath`, `contextId`, and optionally `keyId`. Listing audience records with any other filter requires a valid `Records`/`Read` grant covering the role path, or the authority to write control records for that role.
+- **An audience record** may be read by any signed requester who identifies it exactly: by `recordId` in a `RecordsRead`, or in any method by a filter with `module`, `modulePath: "$encryption/audience"`, and tags `module`, `rolePath`, `contextId`, and optionally `keyId`. Listing audience records with any other filter requires a valid `Records`/`Read` grant not narrowed to a `contextId` covering the role path, or the authority to write control records for that role.
 
 Several audience records can exist for the same role and context. A query,
 count, or subscription that is not an exact lookup by `recordId` or by all four
@@ -2589,7 +2588,10 @@ or path private key, in a record of the built-in **Encryption module**,
 ```
 
 Although the definition lets anyone create these records, a node accepts one
-only under the conditions listed below, which tie it to a grant.
+only under the conditions listed below, which tie it to a grant. (The `pattern`
+keyword on `keyId` in this built-in definition is descriptive only; it is not
+evaluated at runtime and is forbidden in user-installed `ModulesConfigure`
+definitions, and as a built-in core module it does not carry `$keyAgreement`.)
 
 The two types carry the same key in two packagings:
 
@@ -2717,32 +2719,13 @@ A write or delete that simply loses to newer state is answered with status
 
 ### Normative References
 
-[[spec:RFC2119]]
-~ [Key words for use in RFCs to Indicate Requirement Levels](https://www.rfc-editor.org/rfc/rfc2119).
+[[spec]]
 
-[[spec:RFC3394]]
-~ [Advanced Encryption Standard (AES) Key Wrap Algorithm](https://www.rfc-editor.org/rfc/rfc3394).
+[RFC 7517 — JSON Web Key (JWK)](https://www.rfc-editor.org/rfc/rfc7517)
+~ M. Jones. May 2015.
 
-[[spec:RFC5869]]
-~ [HMAC-based Extract-and-Expand Key Derivation Function (HKDF)](https://www.rfc-editor.org/rfc/rfc5869).
-
-[[spec:RFC7515]]
-~ [JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515).
-
-[[spec:RFC7517]]
-~ [JSON Web Key (JWK)](https://www.rfc-editor.org/rfc/rfc7517).
-
-[[spec:RFC7638]]
-~ [JSON Web Key (JWK) Thumbprint](https://www.rfc-editor.org/rfc/rfc7638).
-
-[[spec:RFC7748]]
-~ [Elliptic Curves for Security](https://www.rfc-editor.org/rfc/rfc7748).
-
-[[spec:RFC8032]]
-~ [Edwards-Curve Digital Signature Algorithm (EdDSA)](https://www.rfc-editor.org/rfc/rfc8032).
-
-[[spec:RFC8037]]
-~ [CFRG Elliptic Curve Diffie-Hellman (ECDH) and Signatures in JSON Object Signing and Encryption (JOSE)](https://www.rfc-editor.org/rfc/rfc8037).
+[RFC 8037 — CFRG Elliptic Curve Diffie-Hellman (ECDH) and Signatures in JOSE](https://www.rfc-editor.org/rfc/rfc8037)
+~ I. Liusvaara. January 2017.
 
 [NIST SP 800-38A](https://csrc.nist.gov/pubs/sp/800/38/a/final)
 ~ Recommendation for Block Cipher Modes of Operation: Methods and Techniques.
