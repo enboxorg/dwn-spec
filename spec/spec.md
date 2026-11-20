@@ -91,8 +91,9 @@ unless the message carries an `authorDelegatedGrant`, in which case the author
 is the signer of that grant (the grantor).
 
 [[def:Requester]]
-~ The DID whose own authority a request exercises. It is the [[ref:Signer]]
-when the message is signed by a delegate, and the [[ref:Author]] otherwise.
+~ The [[ref:Signer]] of a message: the DID whose own authority a request
+exercises (distinct from the [[ref:Author]] when the message carries an
+`authorDelegatedGrant`).
 
 [[def:Recipient]]
 ~ The DID named in the `recipient` property of a `RecordsWrite` descriptor.
@@ -120,7 +121,9 @@ the record, because it fixes the record's immutable properties.
 [[def:Latest State]]
 ~ The single message that currently represents a record (its newest
 `RecordsWrite`, or its `RecordsDelete`) or a module (its newest
-`ModulesConfigure`). Queries only return latest-state messages.
+`ModulesConfigure`). `RecordsQuery`, `RecordsCount`, and `ModulesQuery` return
+only latest-state messages; the [[ref:Message Feed]] also contains retained
+historical messages.
 
 [[def:Context ID]]
 ~ The path of [[ref:Record IDs]] from a root record down to a given record,
@@ -179,9 +182,6 @@ for equality only and ****SHOULD**** be random UUIDs.
 `{ streamId, epoch, position, messageCid? }`. See
 [Progress Tokens](#progress-tokens).
 
-[[def:Service Endpoint, Service Endpoints]]
-~ A URL, published in a DID document, at which a node serves that DID.
-
 ## Topology
 
 <img src="images/topology.svg" style="display: block; margin: 0 auto; padding: 1em 0; width: 100%; max-width: 1000px;" />
@@ -190,366 +190,89 @@ for equality only and ****SHOULD**** be random UUIDs.
 
 | Layer | Defined by | Description |
 |-------|------------|-------------|
-| **Identity** | DID methods | DID resolution. The reference implementation resolves `did:dht`, `did:jwk`, `did:key`, and `did:web` |
+| **Identity** | DID methods | DID resolution ([[spec:DID-CORE]]). The reference implementation resolves `did:dht`, `did:jwk`, `did:key` (`Ed25519` and `secp256k1`), and `did:web` |
 | **Signing** | This document | General JWS with `Ed25519`, `secp256k1`, or `P-256` keys |
 | **Encryption** | This document | `A256CTR` content encryption, `X25519-HKDF-SHA256+A256KW` key wrapping, hierarchical key derivation, role audiences |
 | **Interfaces** | This document | `Records`, `Modules`, and `Messages` |
 | **Authorization** | This document | Tenant authority, delegation, permission grants, and module rules |
 | **Storage** | This document (behavior only) | Message and data storage with a commit-ordered [[ref:Message Feed]] |
-| **Transport** | [DWN Transport Protocol](https://dwn-transport-spec.pages.dev) | JSON-RPC over HTTP and WebSocket |
-| **Replication** | [DWN Sync Protocol](https://dwn-sync-spec.pages.dev) | Convergence of several nodes serving one DID |
-| **Delegation handshake** | [Enbox Connect Protocol](https://web5-connect-spec.pages.dev) | Wallet-to-application grant issuance |
+| **Transport** | [DWN Transport Protocol](https://dwn-transport-spec.pages.dev) | DID `#dwn` service endpoint discovery, JSON-RPC over HTTP and WebSocket, registration, and local node profile |
+| **Replication** | [DWN Sync Protocol](https://dwn-sync-spec.pages.dev) | Convergence of several nodes serving one DID, and shared-context following |
+| **Delegation handshake** | [Enbox Connect Protocol](https://web5-connect-spec.pages.dev) | Wallet-to-application grant and key issuance |
 
-## Module Examples
+## Protocol Parameters
 
-A [[ref:Module]] tells a node how to handle one application's data. The owner
-of a node installs a module definition, and from then on the node validates
-every record written under that module against it: the record's type and
-format, where it sits in the hierarchy, who is allowed to write, read, or
-delete it, and whether it must be encrypted. Two applications that use the same
-module URI share the same data, with the same rules, on any node.
+The following protocol parameters and bounds are fixed for interoperable nodes:
 
-The examples below show the main features. The normative rules are in
-[Module Definitions](#module-definitions).
+| Parameter | Value | Description |
+|-----------|-------|-------------|
+| `OBJECT_CID_CODEC` | CIDv1 (`0x01`), `dag-cbor` (`0x71`), `sha2-256` (`0x12`, 32 bytes), base32 | Format of object, descriptor, entry, record, and message CIDs |
+| `DATA_RAW_CID_CODEC` | CIDv1 (`0x01`), `raw` (`0x55`), `sha2-256` (`0x12`, 32 bytes), base32 | Data CID format when `0 <= dataSize <= 262,144` bytes |
+| `DATA_UNIXFS_CID_CODEC` | CIDv1 (`0x01`), `dag-pb` (`0x70`), `sha2-256` (`0x12`, 32 bytes), base32 | Data CID format when `dataSize > 262,144` bytes (`DATA_CHUNK_SIZE = 262,144`, `MAX_DAG_PB_LINKS = 174`) |
+| `INLINE_DATA_MAX_SIZE` | `30,000` bytes | Largest `dataSize` stored inline as `encodedData` |
+| `MAX_RECORD_NESTING_DEPTH` | `10` | Maximum depth of `structure` and maximum segments in a [[ref:Context ID]] |
+| `MAX_CONTEXT_ID_LENGTH` | `600` characters | Maximum character length of a `contextId` or `modulePath` scope |
+| `MAX_RECORD_LIMIT` | `1,000` | Largest allowed `$recordLimit.max` |
+| `MAX_RECORD_TAGS` | `10` | Maximum tags on one record, and maximum items in one array-valued tag |
+| `MAX_MODULE_USES` | `10` | Maximum entries in a module definition's `uses` map |
+| `CONTENT_ENCRYPTION_ALGORITHM` | `A256CTR` | Content encryption cipher (32-byte CEK, 16-byte big-endian modulo-$2^{128}$ counter) |
+| `KEY_WRAP_ALGORITHM` | `X25519-HKDF-SHA256+A256KW` | Ephemeral X25519 ECDH + HKDF-SHA-256 + RFC 3394 AES-256 Key Wrap |
+| `PERMISSIONS_MODULE_URI` | `https://identity.foundation/dwn/permissions` | Built-in Permissions module URI |
+| `ENCRYPTION_MODULE_URI` | `https://identity.foundation/dwn/modules/encryption` | Built-in Encryption module URI |
 
-<tab-panels selected-index="0">
-<nav>
-  <button type="button">Simple Module</button>
-  <button type="button">Module With Roles</button>
-  <button type="button">Module With Tags</button>
-  <button type="button">Encryption-Required Module</button>
-  <button type="button">Collaborative Document (Squash)</button>
-  <button type="button">Composed Extension Module</button>
-</nav>
+## Common Functions
 
-<section>
+The procedures below are defined once and referenced throughout this document.
 
-In this example, a DWN owner can write images and metadata to their own DWN:
-1. Images can be `image/png`, `image/jpeg` or `image/gif`, max `500MB`.
-2. Image Metadata must be a child of an Image, max `100KB`.
+### Timestamps
 
-::: example Simple Module - Image Storage
+Every timestamp in a message is a UTC instant with microsecond precision:
+`YYYY-MM-DDTHH:MM:SS.ffffffZ`. Any other form, including a different fractional
+precision or a non-`Z` offset, fails schema validation with status `400`.
 
-```json
-{
-  "module": "https://example.com/modules/image-storage",
-  "published": true,
-  "types": {
-    "image": {
-      "schema": "https://example.com/schemas/image",
-      "dataFormats": ["image/png", "image/jpeg", "image/gif"]
-    },
-    "metadata": {
-      "schema": "https://example.com/schemas/metadata",
-      "dataFormats": ["application/json"]
-    }
-  },
-  "structure": {
-    "image": {
-      "$size": { "max": 500000000 },
-      "metadata": {
-        "$size": { "max": 100000 }
-      }
-    }
-  }
-}
-```
-:::
-</section>
+In addition to matching the pattern above, `descriptor.messageTimestamp`,
+`RecordsWrite` `dateCreated` and `datePublished`, and `Permissions` `grant`
+`dateExpires` (when written) ****MUST**** name a real calendar date and time
+(the leap second `23:59:60` is accepted); invalid calendar dates are rejected
+with status `400`. Because the format is fixed-width UTC, timestamps are
+compared as strings.
 
-<section>
+### Module and Schema URIs
 
-Extends the Image Storage module with roles for collaborative access:
-1. Viewers can `read` images and metadata (covering read, query, subscribe, and count).
-2. Writers can `create` images and `update`/`delete` their own images (note that `update`/`delete` rules must also grant `create`).
-3. The author of an image can manage its metadata.
+To normalize a `module` or `schema` URI string `u`:
 
-::: example Module With Roles - Image Sharing
+1. If `u` matches `^[^:]+:(\/{2})?[^/].*`, let `raw = u`; otherwise let `raw = "http://" + u`.
+2. Parse `raw` using the [WHATWG URL](https://url.spec.whatwg.org/) parser. If parsing fails, reject with status `400`.
+3. Set the URL's `search` and `hash` to the empty string, serialize `href`, and remove every trailing `/` character.
 
-```json
-{
-  "module": "https://example.com/modules/image-sharing",
-  "published": true,
-  "types": {
-    "image": {
-      "schema": "https://example.com/schemas/image",
-      "dataFormats": ["image/png", "image/jpeg", "image/gif"]
-    },
-    "metadata": {
-      "schema": "https://example.com/schemas/metadata",
-      "dataFormats": ["application/json"]
-    },
-    "viewer": {
-      "dataFormats": ["application/json"]
-    },
-    "writer": {
-      "dataFormats": ["application/json"]
-    }
-  },
-  "structure": {
-    "viewer": { "$role": true },
-    "writer": { "$role": true },
-    "image": {
-      "$size": { "max": 500000000 },
-      "$actions": [
-        { "role": "viewer", "can": ["read"] },
-        { "role": "writer", "can": ["create", "update", "delete"] }
-      ],
-      "metadata": {
-        "$size": { "max": 100000 },
-        "$actions": [
-          { "role": "viewer", "can": ["read"] },
-          { "who": "author", "of": "image", "can": ["create", "update", "delete"] }
-        ]
-      }
-    }
-  }
-}
-```
-:::
-</section>
+Every `module` or `schema` URI in a message ****MUST**** already equal its
+normalized form; otherwise the message is rejected with status `400` (on
+`RecordsRead`, `filter.module` and `filter.schema` are matched literally
+without pre-normalization).
 
-<section>
+### Content Identifiers
 
-Demonstrates `$tags` for enforcing structured metadata on records:
+All [[ref:CID]] strings use CIDv1 encoded in lowercase unpadded RFC 4648
+`base32` (multibase prefix `b`). Three CID constructions are used:
 
-::: example Module With Tags - Task Management
+1. **Object CID.** Encodes a JSON object using canonical [DAG-CBOR](https://ipld.io/specs/codecs/dag-cbor/spec/) and hashes the bytes with SHA-256 (`0x12`, 32-byte digest) into a CIDv1 (`0x01`) with codec `dag-cbor` (`0x71`):
+   - Map keys ****MUST**** be sorted by UTF-8 byte length ascending, then bytewise UTF-8 (RFC 8949 §4.2.1 deterministic map ordering — not lexicographical character order).
+   - JSON numbers with zero fractional part (`1`, `1.0`, `0`, `-0`) within the IEEE-754 safe integer range ****MUST**** be encoded as CBOR integers (major type 0 or 1; `-0` encodes as `0x00`). Fractional numbers encode as 64-bit IEEE-754 `float64` (`0xfb`).
+   - `undefined`, `NaN`, and `Infinity` are forbidden; absent optional properties ****MUST**** be omitted rather than set to `null`.
+2. **Message CID.** The Object CID of the message with **only its top-level `encodedData` property removed**. If the message embeds `authorDelegatedGrant` or `ownerDelegatedGrant` inside `authorization`, the embedded grant's `encodedData` remains intact when computing the outer message's CID; when computing `delegatedGrantId` of that grant on its own, the grant is top-level so its `encodedData` is removed.
+3. **Data CID.** Identifies a record's stored data bytes:
+   - When `0 <= dataSize <= 262,144` bytes (including `0` bytes, whose CID is `bafkreihdwdcefgh4dqkjv67uzcmw7ojee6xedzdetojuzjevtenxquvyku`), the Data CID is a CIDv1 with codec `raw` (`0x55`) over `SHA-256(bytes)`.
+   - When `dataSize > 262,144` bytes, the Data CID is the root CIDv1 with codec `dag-pb` (`0x70`) and SHA-256 of a balanced [UnixFS](https://github.com/ipfs/specs/blob/main/UNIXFS.md) v1 file tree:
+     - Input bytes are split into fixed `262,144`-byte chunks (the final chunk holds the remainder), each hashed as a `raw` (`0x55`) CIDv1 leaf block.
+     - Leaves are grouped left-to-right into `dag-pb` parent nodes of at most `174` children, repeating level by level until one root remains, so that **every leaf sits at the same depth** (for example, 175 chunks produce a root with two `dag-pb` children of 174 leaves and 1 leaf).
+     - Each `dag-pb` `PBNode` serializes protobuf field `2` (`Links`) **before** field `1` (`Data`). Every `PBLink` contains field `1` (`Hash`: the 36-byte binary CIDv1 without multibase prefix), field `2` (`Name`: empty string `""`, wire bytes `0x12 0x00`, always present), and field `3` (`Tsize`: varint cumulative serialized byte length of the child block plus all blocks beneath it).
+     - `PBNode.Data` is a UnixFS message with field `1` (`Type = 2`, `File`, wire bytes `0x08 0x02`), field `3` (`filesize`: varint logical data bytes beneath this node), and field `4` (`blocksizes`: unpacked proto2 repeated `uint64`, tag `0x20` per child link, giving each child's logical data byte count).
 
-```json
-{
-  "module": "https://example.com/modules/tasks",
-  "published": true,
-  "types": {
-    "task": {
-      "schema": "https://example.com/schemas/task",
-      "dataFormats": ["application/json"]
-    }
-  },
-  "structure": {
-    "task": {
-      "$tags": {
-        "$requiredTags": ["status"],
-        "$allowUndefinedTags": false,
-        "status": {
-          "type": "string",
-          "enum": ["todo", "in-progress", "done"]
-        },
-        "priority": {
-          "type": "number",
-          "minimum": 1,
-          "maximum": 5
-        }
-      },
-      "$actions": [
-        { "who": "anyone", "can": ["create", "update", "delete"] }
-      ]
-    }
-  }
-}
-```
-:::
-</section>
+### Lexicographical Ordering
 
-<section>
-
-Demonstrates `encryptionRequired` on a module type to enforce record-level encryption with `$keyAgreement` on the module root, encrypted paths, and roles granted `read`:
-
-::: example Encryption-Required Module - Secure Messaging
-
-```json
-{
-  "module": "https://example.com/modules/secure-chat",
-  "published": true,
-  "$keyAgreement": {
-    "publicKeyJwk": { "kty": "OKP", "crv": "X25519", "x": "hSDwCYkwp1R0i33ctD73Wg2_Og0mOBr066SpjqqbTmo" }
-  },
-  "types": {
-    "thread": {
-      "dataFormats": ["application/json"]
-    },
-    "message": {
-      "schema": "https://example.com/schemas/message",
-      "dataFormats": ["application/json"],
-      "encryptionRequired": true
-    },
-    "participant": {
-      "dataFormats": ["application/json"]
-    }
-  },
-  "structure": {
-    "thread": {
-      "$actions": [
-        { "who": "anyone", "can": ["create"] }
-      ],
-      "participant": {
-        "$role": true,
-        "$keyAgreement": {
-          "publicKeyJwk": { "kty": "OKP", "crv": "X25519", "x": "3p7bfXt9wbTTW2HC7OQ1Nz-DQ8hbeGdNrfx-FG-IK08" }
-        },
-        "$actions": [
-          { "who": "author", "of": "thread", "can": ["create", "delete"] }
-        ]
-      },
-      "message": {
-        "$keyAgreement": {
-          "publicKeyJwk": { "kty": "OKP", "crv": "X25519", "x": "m3HsJL1iLplza9_c3fM4c3B8Q4u8m1p4yQ6wR9vL2nM" }
-        },
-        "$actions": [
-          { "role": "thread/participant", "can": ["create", "read"] }
-        ]
-      }
-    }
-  }
-}
-```
-:::
-</section>
-
-<section>
-
-Demonstrates `$squash`, `$immutable`, and `$recordLimit` for a collaborative document editing module. Multiple collaborators write immutable patch records. A designated editor role explicitly holds `squash` authority to compact older patches into a consolidated snapshot.
-
-::: example Collaborative Document (Squash) - Multi-Party Editing
-
-```json
-{
-  "module": "https://example.com/modules/collab-doc",
-  "published": true,
-  "types": {
-    "document": {
-      "schema": "https://example.com/schemas/document-meta",
-      "dataFormats": ["application/json"]
-    },
-    "collaborator": {
-      "dataFormats": ["application/json"]
-    },
-    "editor": {
-      "dataFormats": ["application/json"]
-    },
-    "patch": {
-      "dataFormats": [
-        "application/merge-patch+json",
-        "application/json",
-        "application/x-automerge",
-        "application/x-loro"
-      ]
-    }
-  },
-  "structure": {
-    "document": {
-      "$actions": [
-        { "who": "anyone", "can": ["create", "update", "delete"] }
-      ],
-      "collaborator": {
-        "$role": true,
-        "$actions": [
-          { "who": "author", "of": "document", "can": ["create", "delete"] }
-        ]
-      },
-      "editor": {
-        "$role": true,
-        "$actions": [
-          { "who": "author", "of": "document", "can": ["create", "delete"] }
-        ]
-      },
-      "patch": {
-        "$immutable": true,
-        "$squash": true,
-        "$recordLimit": { "max": 1000 },
-        "$actions": [
-          { "role": "document/collaborator", "can": ["create", "read"] },
-          { "role": "document/editor", "can": ["create", "read", "squash"] }
-        ]
-      }
-    }
-  }
-}
-```
-:::
-
-In this module:
-1. Anyone can create a document and update or delete their own document. The document author manages collaborator and editor roles.
-2. Collaborators write immutable patch records.
-3. Editors explicitly hold the `squash` action and can create a snapshot record that atomically purges all older patches.
-4. `$recordLimit: { "max": 1000 }` caps the read-time visible window at 1000 patches per document, ordered deterministically by `(dateCreated ASC, recordId ASC)`.
-5. After a squash, queries return the snapshot plus any post-snapshot patches — everything needed to reconstruct current state.
-6. The DWN never interprets patch or snapshot content — merge logic is entirely application-level.
-
-</section>
-
-<section>
-
-Demonstrates module composition using `uses` and root-level `$ref` attachment to extend an existing notes module with encrypted discussion comments:
-
-::: example Composed Extension Module - Note Discussion
-
-```json
-{
-  "module": "https://example.com/modules/notes/discussion/v1",
-  "published": true,
-  "uses": {
-    "core": "https://example.com/modules/notes/core/v1"
-  },
-  "$keyAgreement": {
-    "publicKeyJwk": { "kty": "OKP", "crv": "X25519", "x": "hSDwCYkwp1R0i33ctD73Wg2_Og0mOBr066SpjqqbTmo" }
-  },
-  "types": {
-    "comment": {
-      "dataFormats": ["application/json"],
-      "encryptionRequired": true
-    }
-  },
-  "structure": {
-    "note": {
-      "$ref": "core:notebook/note",
-      "comment": {
-        "$keyAgreement": {
-          "publicKeyJwk": { "kty": "OKP", "crv": "X25519", "x": "3p7bfXt9wbTTW2HC7OQ1Nz-DQ8hbeGdNrfx-FG-IK08" }
-        },
-        "$actions": [
-          { "role": "core:notebook/editor", "can": ["create", "read", "update", "delete"] }
-        ]
-      }
-    }
-  }
-}
-```
-:::
-
-</section>
-</tab-panels>
-
-
-## Service Endpoints
-
-A DID advertises the [[ref:Nodes]] that serve it with a service entry in its
-DID document:
-
-```json
-{
-  "id": "did:example:alice#dwn",
-  "type": "DecentralizedWebNode",
-  "serviceEndpoint": [
-    "https://dwn.example.com",
-    "https://dwn-backup.example.com"
-  ]
-}
-```
-
-- `id` ****MUST**** be `<did>#dwn`. Resolvers also recognize the relative forms `#dwn` and `dwn`.
-- `type` ****MUST**** be `DecentralizedWebNode`.
-- `serviceEndpoint` ****MUST**** be a URL string or a non-empty array of URL strings. Each URL ****MUST**** use the `http:` or `https:` scheme and ****MUST NOT**** contain a query or a fragment. Trailing `/` characters are not significant, and repeated URLs count once.
-
-Several endpoints mean several nodes serving the same DID. They are kept in
-agreement by the [DWN Sync Protocol](https://dwn-sync-spec.pages.dev); how a
-client talks to an endpoint is defined by the
-[DWN Transport Protocol](https://dwn-transport-spec.pages.dev).
-
-A DID does not need a service entry to take part in the system. A DID that only
-signs as a delegate, only attests, or is only used against a node the
-application reaches directly (for example a local node) has nothing to
-advertise. A resolver therefore reports a missing service entry as a distinct
-outcome rather than as an invalid DID.
+Wherever strings (timestamps, CIDs, record IDs, grant IDs, or string tag bounds)
+are ordered or compared, comparison uses UTF-16 code-unit order (identical to
+ASCII and UTF-8 byte order for all ASCII strings such as timestamps and CIDs).
 
 ## Message Model
 
@@ -596,57 +319,19 @@ carries a property the schema does not define, is rejected with status `400`.
 | `Messages` | `Query`     | Page through the [[ref:Message Feed]] |
 | `Messages` | `Subscribe` | Receive the [[ref:Message Feed]] as it grows |
 
-### Common Rules
+### Inline Data
 
-#### Timestamps
-
-Every timestamp in a message is a UTC instant written with exactly six
-fractional digits: `YYYY-MM-DDTHH:MM:SS.ffffffZ`. It ****MUST**** name a real
-calendar date and time; the leap second `23:59:60` is accepted. Any other form,
-including a different precision or a non-`Z` offset, is rejected with status
-`400`. Because the format is fixed-width, timestamps are compared as strings.
-
-#### Module and Schema URIs
-
-A `module` or `schema` URI ****MUST**** be in normalized form: its
-[WHATWG URL](https://url.spec.whatwg.org/) serialization with the query and
-fragment removed and every trailing `/` removed. A value written without a
-scheme is treated as `http://` followed by that value. A message whose `module`
-or `schema` is not already normalized is rejected with status `400`.
-
-#### Content Identifiers
-
-Three kinds of [[ref:CID]] appear in messages:
-
-- **Object CIDs** identify JSON values such as a descriptor. The value is encoded as [DAG-CBOR](https://ipld.io/specs/codecs/dag-cbor/spec/) and hashed with SHA-256 into a version 1 CID.
-- The **message CID** identifies a message. It is the object CID of the message with its `encodedData` property (if any) removed.
-- The **data CID** identifies a record's data bytes. Data of 262,144 bytes or less is identified by a version 1 CID with the `raw` codec over the SHA-256 of the bytes. Larger data is identified by the root of a [UnixFS](https://github.com/ipfs/specs/blob/main/UNIXFS.md) file: a DAG-PB version 1 CID with SHA-256, built from fixed 262,144-byte chunks stored as raw leaves in a balanced tree with at most 174 links per node.
-
-All CIDs are written in their default base32 string form.
-
-#### Inline Data
-
-A node keeps the data of a record whose `dataSize` is **30,000 bytes or less**
-together with the message, and returns it as a base64url `encodedData` property
-wherever it returns that message in a query, feed, or subscription. Larger data
-is kept separately and is only returned by a read.
+A node keeps the data of a record whose `dataSize` is **`30,000` bytes or less**
+(`INLINE_DATA_MAX_SIZE`) together with the message, and returns it as an
+unpadded base64url `encodedData` property (the empty string `""` when
+`dataSize` is `0`) wherever it returns that message in a query, feed, or
+subscription. Larger data is kept separately and is returned only by a read.
 
 `encodedData` is never part of a message's CID or of anything that is signed. A
-client ****MUST NOT**** send `encodedData` inside a `RecordsWrite`; record data
-is supplied alongside the message by the transport. The one exception is a
-permission grant embedded in another message's `authorization`, which is always
-sent with its `encodedData` (see [Delegation](#delegation)).
-
-#### Limits
-
-| Limit | Value |
-|-------|-------|
-| Record nesting depth, and segments in a [[ref:Context ID]] | 10 |
-| Length of a [[ref:Context ID]] | 600 characters |
-| Inline data threshold | 30,000 bytes |
-| Largest `$recordLimit.max` | 1000 |
-| Tags on one record | 10 |
-| Items in one array-valued tag | 10 |
+client ****MUST NOT**** send top-level `encodedData` inside a `RecordsWrite`;
+record data is supplied alongside the message by the transport. The one
+exception is a permission grant embedded in another message's `authorization`,
+which is always sent with its `encodedData` (see [Delegation](#delegation)).
 
 ### Message Authorization
 
@@ -664,7 +349,7 @@ sent with its `encodedData` (see [Delegation](#delegation)).
 | Property | Allowed on | Meaning |
 |----------|------------|---------|
 | `signature` | every signed message | The [[ref:Signer]]'s signature over the message. ****REQUIRED**** whenever `authorization` is present |
-| `authorDelegatedGrant` | all `Records` methods, `ModulesConfigure`, `MessagesQuery`, `MessagesSubscribe` | The [[ref:Delegated Grant]] under which the signer acts for the [[ref:Author]] |
+| `authorDelegatedGrant` | all `Records` methods, `ModulesConfigure`, `MessagesQuery`, `MessagesSubscribe` | The [[ref:Delegated Grant]] under which the signer acts for the [[ref:Author]] (on `MessagesQuery` and `MessagesSubscribe`, used only when acting for a role holder in a [role-authorized feed](#role-authorized-feeds)) |
 | `ownerSignature` | `RecordsWrite` | The tenant's signature adopting a record that someone else authored |
 | `ownerDelegatedGrant` | `RecordsWrite` | The [[ref:Delegated Grant]] under which `ownerSignature` was made by a delegate of the tenant |
 
@@ -675,25 +360,29 @@ sent with its `encodedData` (see [Delegation](#delegation)).
 Each signature is an [[spec:RFC7515]] General JWS with these constraints:
 
 - `signatures` ****MUST**** contain exactly one entry.
-- The entry's `protected` header ****MUST**** contain `kid`, the DID URL of a verification method of the signing DID, and `alg`.
+- The entry's `protected` header ****MUST**** contain `kid`, the DID URL (`<did>#<fragment>`) of a verification method of the signing DID, and a string `alg`.
 - `payload` ****MUST**** be the base64url encoding of a JSON object: the [signature payload](#signature-payloads).
 - The signature is computed over the ASCII string `<protected>.<payload>`.
 
 To verify a signature a node resolves the DID that precedes `#` in `kid`,
-selects the verification method whose `id` matches `kid`, and verifies with
-that method's `publicKeyJwk`. The verification method ****MUST**** have type
-`JsonWebKey` or `JsonWebKey2020`. The algorithm follows from the key's curve:
+searches top-level `didDocument.verificationMethod` for the first entry whose
+`id` matches `kid` (either equal to `kid` or as a relative `#<fragment>` suffix
+of `kid`), validates that entry against `jwk-verification-method.json`
+(`id`, `type` equal to `JsonWebKey` or `JsonWebKey2020`, `controller`,
+`publicKeyJwk`, and no additional properties), and verifies the signature
+bytes against `publicKeyJwk.crv`:
 
-| Key curve | `alg` | Signature |
-|-----------|-------|-----------|
-| `Ed25519` | `EdDSA` | Ed25519 ([[spec:RFC8032]]) over the signing input |
-| `secp256k1` | `ES256K` | ECDSA over the SHA-256 of the signing input, as the 64-byte concatenation of `r` and `s` |
-| `P-256` | `ES256` | ECDSA over the SHA-256 of the signing input, as the 64-byte concatenation of `r` and `s` (a verifier also accepts DER) |
+| Key curve | `alg` | Signature encoding & verification |
+|-----------|-------|-----------------------------------|
+| `Ed25519` | `EdDSA` | 64-byte Ed25519 signature ([[spec:RFC8032]]), verified with ZIP-215 cofactored verification rules |
+| `secp256k1` | `ES256K` | 64-byte ECDSA `r \|\| s` over `SHA-256(signingInput)`. Signers emit low-`S`; verifiers ****MUST**** accept both low-`S` and high-`S` (`DER` is rejected) |
+| `P-256` | `ES256` | 64-byte ECDSA `r \|\| s` over `SHA-256(signingInput)` (or ASN.1 `DER` when decoded length is not 64 bytes). Signers emit low-`S` `r \|\| s`; verifiers ****MUST**** accept both low-`S` and high-`S` |
 
 If the DID cannot be resolved or has no matching key, the message is rejected
 with status `401` and error code `GeneralJwsVerifierGetPublicKeyNotFound`; the
 reply's `status.info.publicKeyFailure` is `didResolution` or
-`verificationMethodNotFound`.
+`verificationMethodNotFound` (along with `didResolutionError` and `errorCause`
+when reported by the resolver).
 
 #### Signature Payloads
 
@@ -786,7 +475,8 @@ A node processes a message addressed to a tenant as follows.
 3. Process the message as its method defines. Unless a method states otherwise the order is: validate the message's internal consistency (`400`), verify its signatures (`401`), authorize it (`401`), then act on it.
 
 The checks that apply to authorization, in the order a node considers them, are
-the same for every method that changes or reveals tenant data:
+the same across `Records` and `Modules` methods (`Messages` methods check the
+[[ref:Signer]] directly; see [Authorizing Messages Requests](#authorizing-messages-requests)):
 
 1. **The tenant itself.** A message whose [[ref:Author]] is the tenant is authorized.
 2. **A permission grant.** A message that invokes a grant from the tenant is authorized if the grant is valid and its scope covers the operation.
@@ -797,10 +487,10 @@ read a published record) and state the exact order where it matters.
 
 ### Replies
 
-Every reply contains a `status`. Replies to successful `RecordsWrite`,
-`RecordsDelete`, and `ModulesConfigure` messages also contain `position`, the
-[[ref:Progress Token]] at which the message entered the [[ref:Message Feed]].
-Method-specific properties are defined with each method.
+Every reply contains a `status`. Replies to accepted `RecordsWrite` (`202` and
+`204`), `RecordsDelete` (`202`), and `ModulesConfigure` (`202`) messages also
+contain `position`, the [[ref:Progress Token]] at which the message entered the
+[[ref:Message Feed]]. Method-specific properties are defined with each method.
 
 ```json
 {
@@ -814,19 +504,19 @@ Method-specific properties are defined with each method.
 ```
 
 - `code` — an integer from the table below.
-- `detail` — a human-readable description. When `errorCode` is present, `detail` begins with the error code followed by `: `.
-- `errorCode` — ****OPTIONAL****. A stable machine-readable name for the failure. See [Error Codes](#error-codes) for the ones clients depend on.
+- `detail` — a human-readable description. Whenever `errorCode` is set, `detail` ****MUST**** begin with `"<errorCode>: "` (both `status.errorCode` and the `"<errorCode>: "` prefix are relied on by clients and replication).
+- `errorCode` — ****OPTIONAL**** in general, and ****REQUIRED**** for the conditions in [Error Codes](#error-codes).
 - `info` — ****OPTIONAL****. A flat object of string, number, or boolean values that accompany an `errorCode`.
 
 | Code | Meaning | Returned for |
 |------|---------|--------------|
 | `200` | The read, query, count, or subscription succeeded | `Read`, `Query`, `Count`, `Subscribe` |
 | `202` | The message was accepted and stored | `Write`, `Delete`, `Configure` |
-| `204` | An initial write was accepted without its data | `Write` |
+| `204` | An initial write was accepted without its data (`isLatestBaseState: false`) | `Write` |
 | `400` | The message is malformed, inconsistent, or not valid for the current state | any |
 | `401` | The message is not authenticated or not authorized, or the tenant is not active | any |
-| `404` | The requested record or message does not exist, is deleted, or is not visible to the requester | `Read`, `Delete` |
-| `409` | The message lost to newer or equal state, or is already stored | `Write`, `Delete`, `Configure` |
+| `404` | No matching record or message exists, or a broad `RecordsRead` found no readable match, or a `RecordsRead` matched a readable deleted record | `Read`, `Delete` |
+| `409` | A `Write` or `Delete` lost to newer or equal state, or the identical message CID is already stored (`Write`, `Delete`, `Configure`) | `Write`, `Delete`, `Configure` |
 | `410` | The record's data is not held by this node, or a [[ref:Progress Token]] can no longer be resumed | `RecordsRead`, `MessagesQuery`, `Subscribe` |
 | `500` | The node failed internally | any |
 | `501` | The node does not support subscriptions | `Subscribe` |
@@ -888,7 +578,7 @@ For each record a node keeps at most:
 
 - the [[ref:Initial Write]], without its data once it has been superseded;
 - the [[ref:Latest State]], which is the newest `RecordsWrite` or a `RecordsDelete`; and
-- when the latest state is a `RecordsDelete`, the newest `RecordsWrite` that preceded it, without its data. It preserves the tags and publication state that the deleted record had, so the tombstone stays visible to the same filters.
+- when the latest state is a `RecordsDelete`, the newest `RecordsWrite` stored for the record, without its data. It preserves the tags and publication state of the record's newest write (including a replicated write whose timestamp is newer than the delete), so the tombstone stays visible to the same filters across arrival orders.
 
 Every other superseded message is discarded when it is replaced, together with
 any data no remaining message refers to. Replacing the latest state is atomic:
@@ -933,15 +623,15 @@ wherever the [[ref:Message Feed]] is read.
 - `descriptor` — ****REQUIRED****. See the table below.
 - `authorization` — ****REQUIRED****.
 - `attestation` — ****OPTIONAL****. See [Attestation](#attestation).
-- `encryption` — present exactly when the record's type requires encryption. See [Encryption](#encryption).
+- `encryption` — present when and only when the record's type sets `encryptionRequired: true` or `modulePath` is `$encryption/delivery`. See [Encryption](#encryption).
 
 | Descriptor property | Required | May change in an update | Description |
 |---------------------|----------|-------------------------|-------------|
 | `module` | yes | no | Normalized URI of the record's module |
-| `modulePath` | yes | no | The record's [[ref:Module Path]]. Type names in a path consist of ASCII letters |
+| `modulePath` | yes | no | The record's [[ref:Module Path]], matching `^[a-zA-Z]+(\/[a-zA-Z]+)*$` (or `$encryption/audience` or `$encryption/delivery`) |
 | `dataFormat` | yes | yes | Media type of the data. For an encrypted record, the media type of the plaintext |
 | `dataCid` | yes | yes | Data CID of the stored bytes (the ciphertext, for an encrypted record) |
-| `dataSize` | yes | yes | Length of the stored bytes |
+| `dataSize` | yes | yes | Non-negative byte length of the stored bytes |
 | `dateCreated` | yes | no | When the record was created |
 | `messageTimestamp` | yes | yes | When this write was made. On an initial write it ****MUST**** equal `dateCreated` |
 | `parentId` | for nested paths | no | [[ref:Record ID]] of the parent record |
@@ -960,14 +650,16 @@ An update that differs is rejected with status `400`
 
 #### Record Data
 
-The transport delivers a record's data next to its `RecordsWrite`. A node
+The transport delivers a record's data stream next to its `RecordsWrite`. A node
 checks the bytes it receives against `dataCid` and `dataSize` and rejects a
-mismatch with status `400`.
+mismatch with status `400`. An empty (`0`-byte) record supplied with an empty
+data stream (`dataSize: 0`) is a complete write (`202`, stored with
+`encodedData: ""`).
 
-A write ****MAY**** arrive without data:
+A write ****MAY**** arrive with **no data stream**:
 
-- An **initial write without data** is stored but is not the record's [[ref:Latest State]]: the record cannot be read or queried yet. The node replies `204`. Submitting the identical message again, this time with data, completes the record and replies `202`. Completion is only possible while that initial write is the only message stored for the record.
-- An **update without data** is accepted only when its `dataCid` and `dataSize` equal those of the record's current write and the node holds that data; the record then keeps its data. Otherwise the update is rejected with status `400`.
+- An **initial write without a data stream** is stored in the feed (`isLatestBaseState: false`) and is not yet the record's [[ref:Latest State]]: the record cannot be read or queried yet, though it serves as an ancestor for child records. The node replies `204` with `position`. Submitting the identical message again, this time with a valid data stream, completes the record at a new feed `position` and replies `202` (or `400` if the supplied data fails integrity or payload validation). Completion is only possible while that initial write is the only message stored for the record.
+- An **update without a data stream** is accepted only when its `dataCid` and `dataSize` equal those of the record's current write and the node holds that data; the record then keeps its data. Otherwise the update is rejected with status `400`.
 
 #### Validation Against the Module
 
@@ -996,7 +688,7 @@ the first rule that applies:
 
 1. If the message has an `ownerSignature` whose owner is not the tenant, reject it.
 2. If the record is at a reserved `$encryption` path, apply [Encryption Control](#encryption-control) authorization and nothing else.
-3. If the message has an `authorDelegatedGrant` or an `ownerDelegatedGrant`, each must be a valid `Records`/`Write` grant whose scope covers the record. Reject the message if either is not.
+3. If the message has an `authorDelegatedGrant` or an `ownerDelegatedGrant`, each must be a valid `Records`/`Write` grant whose scope and conditions cover the record. Reject the message if either is not.
 4. If the message has an `ownerSignature` (whose owner is the tenant), accept it.
 5. If the author is the tenant, accept it.
 6. If the message invokes a `permissionGrantId`, accept it exactly when that is a valid `Records`/`Write` grant from the tenant to the author whose scope and conditions cover the record.
@@ -1010,17 +702,17 @@ A node processes a `RecordsWrite` in this order and stops at the first step
 that produces a reply.
 
 1. Check the message's internal consistency: the signature payloads, the attestation, the `encryption` envelope, the timestamps, the URI normalization, the delegated-grant bindings, and the rules above for `messageTimestamp` and for a root `contextId`. On failure reply `400`.
-2. If a message with the same message CID is already stored for the record, either complete it with the supplied data as described in [Record Data](#record-data) and reply `202`, or reply `409`.
+2. If a message with the same message CID is already stored for the record, either validate the supplied data (`400` on failure) and complete a sole dataless initial write as described in [Record Data](#record-data) (`202` with new `position`), or reply `409`.
 3. If the write is an update and the record's initial write is not stored, reply `400` (`RecordsWriteGetInitialWriteNotFound`).
-4. Validate the write against its module. On failure reply `400`.
+4. Validate the write against its module structure, type, encryption entries, parent, role uniqueness, size, tags, immutability, and squash eligibility (or, at `$encryption/*` paths, inline size, tags, role, and audience existence). On failure reply `400`.
 5. Verify the signatures and authorize the write. On failure reply `401`.
-6. If the write is an update, compare it with the initial write. If a property that may not change differs, reply `400`.
-7. If the path allows squash and the write is not newer than the path's current squash record, reply `409` (see [Squash](#squash)).
+6. If the write is an update, compare it with the initial write. If a property that may not change differs, reply `400` (`RecordsWriteImmutablePropertyChanged`).
+7. If the path allows squash and the write's `messageTimestamp` is not strictly later than that of the newest live squash record at the same path and parent, reply `409` (`ModuleAuthorizationSquashBackstop`; see [Squash](#squash)).
 8. If the write is not newer than every message stored for the record, reply `409`.
-9. If the record's latest state is a `RecordsDelete`, reply `400` (`RecordsWriteNotAllowedAfterDelete`). A deleted record cannot be written again.
-10. Validate and store the data as described in [Record Data](#record-data). On failure reply `400`.
-11. Store the write as the record's latest state, discarding what it supersedes. Reply `204` for an initial write without data and `202` otherwise, with `position`.
-12. If the write is a squash, purge the records it supersedes. If the write revokes a permission grant, remove the messages the revocation invalidates (see [Revoking a Grant](#revoking-a-grant)).
+9. If the newest message stored for the record is a `RecordsDelete`, reply `400` (`RecordsWriteNotAllowedAfterDelete`). A deleted record cannot be written again.
+10. Run built-in module and `$encryption` pre-checks, validate the data stream against `dataCid`, `dataSize`, and built-in/control payload schemas (`400` on failure), and atomically store the message (`isLatestBaseState: false` for a dataless initial write, `isLatestBaseState: true` otherwise), discarding what it supersedes.
+11. If `squash` is `true`, durably purge the sibling records it supersedes. If the write revokes a permission grant, remove the messages the revocation invalidates (see [Revoking a Grant](#revoking-a-grant)).
+12. Reply `204` with `position` for an initial write without a data stream, or `202` with `position` otherwise.
 
 Because step 8 compares message CIDs when timestamps are equal, a re-signed
 copy of an initial write (for example one to which the tenant added an
@@ -1209,7 +901,7 @@ matches when it satisfies all of them.
 | `module` | string | in that module (normalized URI) |
 | `modulePath` | string | at exactly that [[ref:Module Path]] |
 | `contextId` | string | whose [[ref:Context ID]] is within that value |
-| `parentId` | string, or array of distinct strings | whose parent is (one of) the given record(s) |
+| `parentId` | string, or non-empty array of distinct strings | whose parent is (one of) the given record(s) |
 | `author` | DID, or array of DIDs | authored by (one of) the given DID(s) |
 | `recipient` | DID, or array of DIDs | addressed to (one of) the given DID(s) |
 | `attester` | DID | attested by that DID |
@@ -1223,19 +915,21 @@ matches when it satisfies all of them.
 | `datePublished` | date range | published in the range |
 | `dateUpdated` | date range | whose current write was made in the range |
 
-- A **date range** is `{ "from": <timestamp>, "to": <timestamp> }` with at least one bound. `from` is inclusive and `to` is exclusive.
+- A **date range** is `{ "from": <timestamp>, "to": <timestamp> }` with at least one bound. `from` is inclusive (`>=`) and `to` is exclusive (`<`).
 - A **number range** or **string range** is an object with at least one of `gt`, `gte`, `lt`, `lte`. `gt` and `gte` cannot be combined, nor can `lt` and `lte`.
 - A **tag filter** is an exact value (string, number, or boolean), a prefix `{ "startsWith": "<string>" }`, or a number or string range. A filter on an array-valued tag matches when any item matches.
 - An empty array for `author` or `recipient` is ignored.
 
-The following combinations are rejected with status `400`:
+The following combinations are rejected with status `400` on `RecordsQuery`,
+`RecordsCount`, and `RecordsSubscribe` (items 1 and 2 also apply to
+`RecordsRead`):
 
-- `datePublished` together with `published: false`. A `datePublished` filter implies `published: true`.
-- A query that combines `published: false` with a `published…` sort.
-- A `contextId` with more than 10 segments.
-- A `modulePath` with more than one segment, unless the filter also has a `parentId` or a `contextId`. A query for nested records must say which parent or context it is about. (This does not apply to the reserved `$encryption` paths.)
-- A query that invokes a role without a `modulePath` in its filter.
-- A `module` or `schema` that is not normalized.
+1. `datePublished` together with `published: false` (enforced by schema). A `datePublished` filter implies `published: true`.
+2. `published: false` combined with a `published…` sort (on methods that take `dateSort`).
+3. A `contextId` with more than 10 segments.
+4. A `modulePath` with more than one segment, unless the filter also has a `parentId` or a `contextId`. A query for nested records must say which parent or context it is about. (This does not apply to the reserved `$encryption` paths or to the `RecordsSubscribe` snapshot exception below.)
+5. Invoking a `moduleRole` without a `modulePath` in `filter` (by contrast, a point `RecordsRead` with `{ "recordId": "…" }` ****MAY**** invoke a `moduleRole` without `modulePath`).
+6. A `module` or `schema` that is not normalized.
 
 #### Sorting
 
@@ -1245,14 +939,18 @@ The following combinations are rejected with status `400`:
 | `publishedAscending`, `publishedDescending` | by `datePublished`; only published records are returned |
 | `updatedAscending`, `updatedDescending` | by `messageTimestamp` of the current write |
 
+Records with equal sort timestamps are tie-broken by `messageCid` **in the same
+direction** (`ascending` or `descending`) as `dateSort`.
+
 #### Pagination
 
 - `pagination.limit` — the largest number of entries to return, at least 1. Without it, every match is returned.
 - `pagination.cursor` — the `cursor` from the previous page's reply.
 
-A pagination cursor is an object `{ "messageCid": "<cid>", "value": <string or number> }`
-naming the last entry of a page and its sort value. A client ****MUST****
-treat it as opaque and return it unchanged.
+A pagination cursor is an object `{ "messageCid": "<cid>", "value": "<timestamp>" }`
+naming the last entry of a page and its sort value. The next page starts
+strictly after `(value, messageCid)` in the sort's direction. A client
+****MUST**** treat it as opaque and return it unchanged.
 
 #### Query Reply
 
@@ -1339,17 +1037,23 @@ A squash is a `RecordsWrite` with `squash: true`.
 - The write ****MUST**** be an initial write. Otherwise it is rejected with status `400` (`ModuleAuthorizationSquashNotInitialWrite`).
 - When module rules decide the authorization, the rule ****MUST**** grant the `squash` action. Being allowed to `create` does not allow a squash.
 
-When a squash is stored, the node permanently removes every other record at
-the same module path and under the same parent whose newest message has a
-`messageTimestamp` strictly earlier than the squash's. All messages and data of
-those records are removed and no tombstones are left. A node that stops
-part-way through ****MUST**** finish the removal when it restarts.
+When a squash is stored, the node permanently removes every other record (both
+live records and tombstones) at the same module path and under the same parent
+whose newest message has a `messageTimestamp` strictly earlier than (`<`) the
+squash's. All messages and data of those records are removed and no tombstones
+are left. A node that stops part-way through ****MUST**** finish the removal
+when it restarts.
 
-From then on the squash is a floor. A node rejects with status `409` and error
-code `ModuleAuthorizationSquashBackstop` any write at that path and under that
-parent whose `messageTimestamp` is not later than that of the newest squash
-record there. The reply's `status.info.squashFloorTimestamp` gives the floor.
-A later squash replaces an earlier one in the same way.
+Because `squash` is immutable and valid only on an initial write, a squash
+record cannot be updated in place (`400`); it is superseded by writing a newer
+squash record or removed with `RecordsDelete`.
+
+While a live squash record exists, it acts as a temporal floor. A node rejects
+with status `409` and error code `ModuleAuthorizationSquashBackstop` any write
+at that path and under that parent whose `messageTimestamp` is less than or
+equal to (`<=`) that of the newest live squash record there. The reply's
+`status.info.squashFloorTimestamp` gives the floor. Deleting the squash record
+removes its floor.
 
 Nodes that receive the squash through replication perform the same removal, so
 the removed records need no individual deletes.
@@ -1437,19 +1141,19 @@ module's [[ref:Latest State]].
 |----------|----------|-------------|
 | `module` | yes | The module's normalized URI |
 | `published` | yes | Whether the definition can be listed without authorization |
-| `types` | yes | The record types, by name. A name ****MUST NOT**** begin with `$` |
+| `types` | yes | The record types, by name. Names ****MUST NOT**** begin with `$`, and names used in `RecordsWrite` paths ****MUST**** consist of ASCII letters (`[a-zA-Z]+`) |
 | `structure` | yes | Where each type may appear, as nested [rule sets](#rule-sets) |
-| `uses` | no | Other modules this one builds on, by alias (see [Composition](#composition)) |
+| `uses` | no | Up to 10 other modules this one builds on, by alias (see [Composition](#composition)) |
 | `$keyAgreement` | when any type is encrypted | The module's encryption public key (see [Encryption](#encryption)) |
 
 The name `$encryption` is reserved. A definition that uses it as a type name or
-anywhere in `structure` is rejected.
+anywhere in `structure` is rejected (`ModulesConfigureReservedEncryptionControlPath`).
 
 #### Types
 
 Each entry of `types` describes one record type:
 
-- `schema` — ****OPTIONAL****. Records of this type ****MUST**** declare this `schema`.
+- `schema` — ****OPTIONAL****. Normalized URI. Records of this type ****MUST**** declare this `schema`.
 - `dataFormats` — ****OPTIONAL****. A non-empty array. Records of this type ****MUST**** declare one of these as their `dataFormat`.
 - `encryptionRequired` — ****OPTIONAL****. When `true`, every record of this type ****MUST**** be encrypted. When absent or `false`, no record of this type may be.
 
@@ -1461,20 +1165,22 @@ A type with neither `schema` nor `dataFormats` accepts any.
 holds that type's rule set at that position; the key's position gives the
 [[ref:Module Path]]. A record written at path `thread/reply` is a `reply` whose
 parent is a `thread`. The tree may be at most 10 levels deep, and every key
-****MUST**** name an entry of `types` (except [attachment points](#composition)).
+****MUST**** name an entry of `types` (except [attachment points](#composition),
+whose keys ****MUST**** also consist of ASCII letters `[a-zA-Z]+` so child
+paths remain writable).
 
 A rule set may contain these directives:
 
 | Directive | Value | Effect |
 |-----------|-------|--------|
-| `$actions` | array of rules | Who may do what to records at this path. See [Action Rules](#action-rules) |
-| `$role` | `true` | Records at this path are role records. See [Roles](#roles) |
-| `$size` | `{ "min": n, "max": n }` | Bounds on `dataSize`, in bytes. `max` ****MUST NOT**** be less than `min` |
-| `$tags` | object | Constraints on the record's `tags`. See [Tag Rules](#tag-rules) |
-| `$immutable` | `true` | Records at this path cannot be updated. They can still be deleted |
-| `$recordLimit` | `{ "max": n }` | Only the first `n` records under each parent are visible. See [Record Limits](#record-limits) |
+| `$actions` | non-empty array of rules | Who may do what to records at this path. See [Action Rules](#action-rules) |
+| `$role` | boolean (`true`) | When `true`, records at this path are role records. See [Roles](#roles) |
+| `$size` | `{ "min"?: n, "max"?: n }` | Non-negative bounds on `dataSize`, in bytes (`min` defaults to `0`). When both are present, `max` ****MUST NOT**** be less than `min` |
+| `$tags` | non-empty object | Constraints on the record's `tags`. See [Tag Rules](#tag-rules) |
+| `$immutable` | boolean (`true`) | When `true`, records at this path cannot be updated. They can still be deleted |
+| `$recordLimit` | `{ "max": n }` | Only the first `n` (`1`..`1000`) live records under each parent are visible. See [Record Limits](#record-limits) |
 | `$squash` | `true` | Records at this path can be squashed. See [Squash](#squash) |
-| `$keyAgreement` | `{ "publicKeyJwk": … }` | The encryption public key for this path. ****REQUIRED**** on every path whose type is encrypted |
+| `$keyAgreement` | `{ "publicKeyJwk": … }` | The encryption public key for this path. ****REQUIRED**** on every path whose type is encrypted, and on every role path granted `read` on an encrypted path |
 | `$delivery` | `"direct"` or `"subscribe"` | A routing hint for servers. It has no effect on how a node processes messages; see the [DWN Transport Protocol](https://dwn-transport-spec.pages.dev) |
 | `$ref` | `"alias:path"` | Makes this key an attachment point into another module. See [Composition](#composition) |
 
@@ -1542,7 +1248,7 @@ To act under a role, an author names it in the signature payload's
 
 #### Tag Rules
 
-`$tags` constrains the `tags` of records at a path:
+`$tags` is a non-empty object that constrains the `tags` of records at a path:
 
 - `$requiredTags` — an array of tag names that ****MUST**** be present.
 - `$allowUndefinedTags` — when `true`, tags not described here are allowed. The default is `false`.
@@ -1550,28 +1256,31 @@ To act under a role, an author names it in the signature payload's
 
 A tag schema uses a small subset of JSON Schema: `type` (`string`, `number`,
 `integer`, `boolean`, or `array`), `enum`, `minimum`, `maximum`,
-`exclusiveMinimum`, `exclusiveMaximum`, `minLength`, `maxLength`, and, for
-arrays, `items`, `contains`, `minItems`, `maxItems`, `uniqueItems`,
-`minContains`, and `maxContains`. `items` and `contains` describe strings,
-numbers, or integers. Regular-expression `pattern` is not supported and is not
-evaluated.
+`exclusiveMinimum`, `exclusiveMaximum`, `minLength`, `maxLength` (measured in
+UTF-16 code units), and, for arrays, `items`, `contains`, `minItems`,
+`maxItems`, `uniqueItems`, `minContains`, and `maxContains`. `items` and
+`contains` describe strings, numbers, or integers. Regular-expression `pattern`
+is not supported and is not evaluated.
 
 #### Record Limits
 
-`$recordLimit: { "max": n }` limits how many records at a path are visible
+`$recordLimit: { "max": n }` limits how many live records at a path are visible
 under each parent. `n` ****MUST**** be an integer from 1 to 1000.
 
 The limit does not reject or remove anything when a record is written. It
 applies when records are read:
 
-1. Take the live records at the path and group them by parent. Records at a top-level path form one group.
+1. Take the live (`isLatestBaseState: true`) `RecordsWrite` messages at the path and group them by parent (deleted tombstones do not occupy slots). Records at a top-level path form one group.
 2. Order each group by `dateCreated`, oldest first, breaking ties by `recordId` in ascending order.
 3. Only the first `n` records of each group are visible.
 
-`RecordsRead`, `RecordsQuery`, `RecordsCount`, and `RecordsSubscribe` behave as
-though the other records did not exist, and they apply this before any filter,
-sort, or pagination. Updating a record does not change its place. Deleting a
-visible record makes the next one visible.
+`RecordsRead` (for live records), `RecordsQuery`, `RecordsCount`, and
+`RecordsSubscribe` snapshots filter out non-occupant writes before applying any
+query filter, sort, or pagination; during live `RecordsSubscribe` delivery,
+non-occupant `RecordsWrite` events are dropped (`RecordsDelete` events are
+still delivered, and deleting an occupant makes the `(n+1)`-th record visible to
+subsequent reads/queries without emitting a synthetic `RecordsWrite` event).
+Updating a record does not change its place.
 
 The limit that applies is taken from the definition in force at the
 `messageTimestamp` of the read, query, count, or subscribe message.
@@ -1580,7 +1289,7 @@ The limit that applies is taken from the definition in force at the
 
 A module can extend records defined by another module.
 
-`uses` names the other modules under local aliases:
+`uses` names up to 10 other modules under local aliases:
 
 ```json
 "uses": { "core": "https://example.com/modules/notes/core/v1" }
@@ -1591,7 +1300,8 @@ A module can extend records defined by another module.
 - Every module named in `uses` ****MUST**** already be installed.
 
 Anywhere a rule names a path (`of`, `role`), it can name a path in a used
-module as `alias:path`, for example `core:notebook/editor`.
+module as `alias:path` (for example `core:notebook/editor`), or in `of` name a
+local `$ref` attachment key directly.
 
 A top-level key of `structure` can be an **attachment point**: a key whose rule
 set has `$ref` naming a record path in a used module, with local types nested
@@ -1731,7 +1441,7 @@ module.
 }
 ```
 
-- `filter` — ****OPTIONAL****. When present it ****MUST**** contain `module`, a normalized module URI (and ****MAY**** also include `recipient`).
+- `filter` — ****OPTIONAL****. When present it ****MUST**** contain `module`, a normalized module URI.
 - `permissionGrantId` — ****OPTIONAL****.
 - `authorization` — ****OPTIONAL****.
 
@@ -1745,7 +1455,291 @@ module.
 - If the message is unsigned, is signed by someone with no grant, or invokes an otherwise valid grant whose `module` differs from the filter's, only definitions with `published: true` are returned.
 - Any other failure, such as an invalid signature or an expired or revoked grant, is rejected with status `401`.
 
-The built-in modules are not listed.
+The built-in modules are not listed unless explicitly configured.
+
+### Module Examples
+
+<tab-panels selected-index="0">
+<nav>
+  <button type="button">Simple Module</button>
+  <button type="button">Module With Roles</button>
+  <button type="button">Module With Tags</button>
+  <button type="button">Encryption-Required Module</button>
+  <button type="button">Collaborative Document (Squash)</button>
+  <button type="button">Composed Extension Module</button>
+</nav>
+
+<section>
+
+::: example Simple Module - Image Storage
+
+```json
+{
+  "module": "https://example.com/modules/image-storage",
+  "published": true,
+  "types": {
+    "image": {
+      "schema": "https://example.com/schemas/image",
+      "dataFormats": ["image/png", "image/jpeg", "image/gif"]
+    },
+    "metadata": {
+      "schema": "https://example.com/schemas/metadata",
+      "dataFormats": ["application/json"]
+    }
+  },
+  "structure": {
+    "image": {
+      "$size": { "max": 500000000 },
+      "metadata": {
+        "$size": { "max": 100000 }
+      }
+    }
+  }
+}
+```
+:::
+</section>
+
+<section>
+
+::: example Module With Roles - Image Sharing
+
+```json
+{
+  "module": "https://example.com/modules/image-sharing",
+  "published": true,
+  "types": {
+    "image": {
+      "schema": "https://example.com/schemas/image",
+      "dataFormats": ["image/png", "image/jpeg", "image/gif"]
+    },
+    "metadata": {
+      "schema": "https://example.com/schemas/metadata",
+      "dataFormats": ["application/json"]
+    },
+    "viewer": {
+      "dataFormats": ["application/json"]
+    },
+    "writer": {
+      "dataFormats": ["application/json"]
+    }
+  },
+  "structure": {
+    "viewer": { "$role": true },
+    "writer": { "$role": true },
+    "image": {
+      "$size": { "max": 500000000 },
+      "$actions": [
+        { "role": "viewer", "can": ["read"] },
+        { "role": "writer", "can": ["create", "update", "delete"] }
+      ],
+      "metadata": {
+        "$size": { "max": 100000 },
+        "$actions": [
+          { "role": "viewer", "can": ["read"] },
+          { "who": "author", "of": "image", "can": ["create", "update", "delete"] }
+        ]
+      }
+    }
+  }
+}
+```
+:::
+</section>
+
+<section>
+
+::: example Module With Tags - Task Management
+
+```json
+{
+  "module": "https://example.com/modules/tasks",
+  "published": true,
+  "types": {
+    "task": {
+      "schema": "https://example.com/schemas/task",
+      "dataFormats": ["application/json"]
+    }
+  },
+  "structure": {
+    "task": {
+      "$tags": {
+        "$requiredTags": ["status"],
+        "$allowUndefinedTags": false,
+        "status": {
+          "type": "string",
+          "enum": ["todo", "in-progress", "done"]
+        },
+        "priority": {
+          "type": "number",
+          "minimum": 1,
+          "maximum": 5
+        }
+      },
+      "$actions": [
+        { "who": "anyone", "can": ["create", "update", "delete"] }
+      ]
+    }
+  }
+}
+```
+:::
+</section>
+
+<section>
+
+::: example Encryption-Required Module - Secure Messaging
+
+```json
+{
+  "module": "https://example.com/modules/secure-chat",
+  "published": true,
+  "$keyAgreement": {
+    "publicKeyJwk": { "kty": "OKP", "crv": "X25519", "x": "hSDwCYkwp1R0i33ctD73Wg2_Og0mOBr066SpjqqbTmo" }
+  },
+  "types": {
+    "thread": {
+      "dataFormats": ["application/json"]
+    },
+    "message": {
+      "schema": "https://example.com/schemas/message",
+      "dataFormats": ["application/json"],
+      "encryptionRequired": true
+    },
+    "participant": {
+      "dataFormats": ["application/json"]
+    }
+  },
+  "structure": {
+    "thread": {
+      "$actions": [
+        { "who": "anyone", "can": ["create"] }
+      ],
+      "participant": {
+        "$role": true,
+        "$keyAgreement": {
+          "publicKeyJwk": { "kty": "OKP", "crv": "X25519", "x": "3p7bfXt9wbTTW2HC7OQ1Nz-DQ8hbeGdNrfx-FG-IK08" }
+        },
+        "$actions": [
+          { "who": "author", "of": "thread", "can": ["create", "delete"] }
+        ]
+      },
+      "message": {
+        "$keyAgreement": {
+          "publicKeyJwk": { "kty": "OKP", "crv": "X25519", "x": "m3HsJL1iLplza9_c3fM4c3B8Q4u8m1p4yQ6wR9vL2nM" }
+        },
+        "$actions": [
+          { "role": "thread/participant", "can": ["create", "read"] }
+        ]
+      }
+    }
+  }
+}
+```
+:::
+</section>
+
+<section>
+
+::: example Collaborative Document (Squash) - Multi-Party Editing
+
+```json
+{
+  "module": "https://example.com/modules/collab-doc",
+  "published": true,
+  "types": {
+    "document": {
+      "schema": "https://example.com/schemas/document-meta",
+      "dataFormats": ["application/json"]
+    },
+    "collaborator": {
+      "dataFormats": ["application/json"]
+    },
+    "editor": {
+      "dataFormats": ["application/json"]
+    },
+    "patch": {
+      "dataFormats": [
+        "application/merge-patch+json",
+        "application/json",
+        "application/x-automerge",
+        "application/x-loro"
+      ]
+    }
+  },
+  "structure": {
+    "document": {
+      "$actions": [
+        { "who": "anyone", "can": ["create", "update", "delete"] }
+      ],
+      "collaborator": {
+        "$role": true,
+        "$actions": [
+          { "who": "author", "of": "document", "can": ["create", "delete"] }
+        ]
+      },
+      "editor": {
+        "$role": true,
+        "$actions": [
+          { "who": "author", "of": "document", "can": ["create", "delete"] }
+        ]
+      },
+      "patch": {
+        "$immutable": true,
+        "$squash": true,
+        "$recordLimit": { "max": 1000 },
+        "$actions": [
+          { "role": "document/collaborator", "can": ["create", "read"] },
+          { "role": "document/editor", "can": ["create", "read", "squash"] }
+        ]
+      }
+    }
+  }
+}
+```
+:::
+
+</section>
+
+<section>
+
+::: example Composed Extension Module - Note Discussion
+
+```json
+{
+  "module": "https://example.com/modules/notes/discussion/v1",
+  "published": true,
+  "uses": {
+    "core": "https://example.com/modules/notes/core/v1"
+  },
+  "$keyAgreement": {
+    "publicKeyJwk": { "kty": "OKP", "crv": "X25519", "x": "hSDwCYkwp1R0i33ctD73Wg2_Og0mOBr066SpjqqbTmo" }
+  },
+  "types": {
+    "comment": {
+      "dataFormats": ["application/json"],
+      "encryptionRequired": true
+    }
+  },
+  "structure": {
+    "note": {
+      "$ref": "core:notebook/note",
+      "comment": {
+        "$keyAgreement": {
+          "publicKeyJwk": { "kty": "OKP", "crv": "X25519", "x": "3p7bfXt9wbTTW2HC7OQ1Nz-DQ8hbeGdNrfx-FG-IK08" }
+        },
+        "$actions": [
+          { "role": "core:notebook/editor", "can": ["create", "read", "update", "delete"] }
+        ]
+      }
+    }
+  }
+}
+```
+:::
+
+</section>
+</tab-panels>
 
 
 ## Messages Interface
@@ -1804,7 +1798,7 @@ with status `410` and an `error` object:
 | `stream_mismatch` | has a `streamId` that is not this tenant's |
 | `epoch_mismatch` | was issued in a different epoch |
 | `token_too_new` | has a position beyond the head of the feed |
-| `message_mismatch` | names a `messageCid` that is not the one now at that position |
+| `message_mismatch` | names a `messageCid` while **another** message now occupies `position` with a different `messageCid`. If the entry at `position` was removed or moved (vacating `position`), there is no mismatch and resumption succeeds |
 | `token_too_old` | is older than the node can replay. Reserved; a node that keeps its whole feed never returns it |
 
 `requested` is the token presented; `oldestAvailable` and `latestAvailable` are
@@ -1814,10 +1808,9 @@ tokens for the oldest position the node can replay from and for the head.
 
 A Messages request is authorized in one of three ways.
 
-**As the tenant.** A request signed by the tenant itself has access to the
-whole feed.
+**As the tenant.** A request signed directly by the tenant itself (`signer === tenant`, with no `authorDelegatedGrant`) has access to the whole feed.
 
-**With permission grants.** Any other [[ref:Requester]] invokes one or more
+**With permission grants.** Any other [[ref:Requester]] (including a delegate of the tenant) invokes one or more
 `Messages`/`Read` grants issued by the tenant to the requester, by listing
 their IDs in `permissionGrantIds`. Every listed grant ****MUST**** be valid; if
 any is not, the request is rejected with status `401`. What a grant gives
@@ -1830,9 +1823,10 @@ access to depends on its scope:
 | `module` with `modulePath` or `contextId` | Only the module's records within that path or context | **Not included** |
 
 A grant narrowed to a path or context exposes messages but never record data,
-module configurations, or records of the built-in modules. A request that
-relies on such a grant for any part of what it asks is served entirely without
-record data.
+module configurations, or records of the built-in modules. On `MessagesQuery`
+and `MessagesSubscribe`, if any filter of the request is covered only by path-
+or context-narrowed grants, the entire request is served without record data and
+without auxiliary filter expansion.
 
 **With a role.** See [Role-Authorized Feeds](#role-authorized-feeds).
 
@@ -1913,7 +1907,7 @@ entry must satisfy:
 | `modulePath` | of records at exactly that module path |
 | `modulePathPrefix` | of records whose module path is within that value. Cannot be combined with `modulePath` |
 | `contextIdPrefix` | of records whose context ID is within that value |
-| `messageTimestamp` | made in that date range |
+| `messageTimestamp` | made in that date range (`from` inclusive, `to` exclusive) |
 
 A grant-authorized request is rejected with status `401` unless every filter is
 covered by one of its grants: the filter's `module` must equal the grant's
@@ -1921,13 +1915,15 @@ covered by one of its grants: the filter's `module` must equal the grant's
 `modulePathPrefix`) or `contextIdPrefix` must be within the grant's
 `modulePath` or `contextId` when the grant has one.
 
-For a request with full access (the tenant, or grants that are not narrowed to
-a path or context), a filter that names a `module` also brings in the messages
-a replica needs alongside that module's records:
+For a non-role request served with data (the tenant, or grants where no filter
+relies solely on a path- or context-narrowed grant), each filter that names a
+non-built-in `module` also expands (as additional `OR` branches, regardless of
+`interface` or `method` on the primary filter, inheriting `filter.messageTimestamp`
+when present) to match:
 
-- the Permissions module records about that module,
-- the Encryption module records for that module, and
-- when the filter narrows by path or context, the module's `ModulesConfigure` messages.
+- Permissions module records carrying `tags.module == filter.module`,
+- Encryption module records carrying `tags.module == filter.module`, and
+- when the filter sets `modulePath`, `modulePathPrefix`, or `contextIdPrefix`, that module's `ModulesConfigure` messages.
 
 #### Feed Reply
 
@@ -2004,8 +2000,9 @@ includes module configurations or built-in module records, and the reserved
 `$encryption` paths cannot be requested. The reply contains `roleRecordId`, the
 [[ref:Record ID]] of the role record that authorized it. Entries for
 `RecordsDelete` messages carry `initialWrite`, the deleted record's initial
-write. A role-authorized `MessagesSubscribe` reply has no `head` or
-`fingerprint`, and the subscription ends as soon as the role record is deleted.
+write (without `encodedData`, and omitted when `cidsOnly` is `true`). A
+role-authorized `MessagesSubscribe` reply has no `head` or `fingerprint`, and
+the subscription ends when the role record is deleted.
 
 Requests that fail these rules are rejected with status `401`.
 
@@ -2276,7 +2273,7 @@ author's signature covers it through `encryptionCid` (see
 
 | Purpose | Identifier | Definition |
 |---------|------------|------------|
-| Content encryption | `A256CTR` | AES-256 in counter mode ([NIST SP 800-38A](https://csrc.nist.gov/pubs/sp/800/38/a/final)) with a 32-byte CEK. The 16-byte initialization vector is the initial counter block, and the whole block is the counter |
+| Content encryption | `A256CTR` | AES-256 in counter mode ([NIST SP 800-38A](https://csrc.nist.gov/pubs/sp/800/38/a/final)) with a 32-byte CEK. The 16-byte initialization vector is the initial counter block, incremented as a **128-bit big-endian unsigned integer modulo $2^{128}$** per 16-byte block |
 | Key wrapping | `X25519-HKDF-SHA256+A256KW` | Described below |
 
 To wrap a 32-byte key `K` to a recipient's X25519 public key:
@@ -2342,11 +2339,15 @@ characters.
 ### Module Keys
 
 Every identity has a root X25519 key: the key of the first `keyAgreement`
-verification method in its DID document. If that key is an Ed25519 key, the
-corresponding X25519 key is used.
+verification method in its DID document. If that key is an `Ed25519` key, it is
+converted to `X25519` first:
 
-From the root private key an identity derives one key for each module, and one
-for each path within it, by walking a derivation path one segment at a time:
+- **Public key:** the Montgomery birational map $u = (1 + y)(1 - y)^{-1} \pmod{2^{255} - 19}$ ([[spec:RFC7748]]).
+- **Private key:** `h = SHA-512(ed25519Seed)`, taking the first 32 bytes `h[0..31]` clamped per [[spec:RFC8032]] (`h[0] &= 248; h[31] &= 127; h[31] |= 64`).
+
+From the 32-byte root private key an identity derives one key for each module,
+and one for each path within it, by walking a derivation path one segment at a
+time:
 
 ```
 key = root private key (32 bytes)
@@ -2354,7 +2355,11 @@ for each segment of the derivation path:
     key = HKDF-SHA-256(IKM = key, salt = empty, info = UTF-8(segment), L = 32)
 ```
 
-Each result is an X25519 private key. Segments ****MUST NOT**** be empty.
+Segments ****MUST NOT**** be empty. **Intermediate 32-byte `HKDF-SHA-256`
+outputs (and `privateKeyJwk.d` in grant key payloads) are kept unclamped** and
+fed verbatim as `IKM` into subsequent child derivation steps; [[spec:RFC7748]]
+scalar clamping is applied only inside X25519 public-key and ECDH shared-secret
+operations.
 
 | Key | Derivation path |
 |-----|-----------------|
@@ -2380,7 +2385,7 @@ A node rejects with status `400` an encrypted record whose `keyEncryption` does
 not contain, at least:
 
 1. **The path key.** A `modulePath` entry whose `keyId` is the key ID of the `$keyAgreement` of the record's path. This lets the tenant, and anyone the tenant gives the path key to, read the record.
-2. **One role audience per reading role.** For each rule at the record's path that grants `read` to a role, a `roleAudience` entry naming that role's module and path, whose `keyId` belongs to an [audience record](#audience-records) stored on the tenant's node for that role and the record's [role context](#role-context). This lets the role's holders read the record.
+2. **One role audience per reading role.** For each rule at the record's path that grants `read` to a role, a `roleAudience` entry naming that role's owning module URI (`module`) and local path in that module (`rolePath`, without any `uses` alias prefix), whose `keyId` belongs to a stored [audience record](#audience-records) on the tenant's node for that role and the record's [role context](#role-context) (matching any stored audience for that tuple, including rotated-away historical audiences). This lets the role's holders read the record.
 
 Other parties named by `author` or `recipient` rules are not given key entries.
 
@@ -2418,19 +2423,22 @@ receives has the expected `keyId` before using it.
 ### Encryption Control
 
 Role audiences are managed with two kinds of records stored under the
-application's own module URI, at reserved module paths that no definition can
+**role-defining module's** URI (even when the role is referenced from a
+composing module via `uses`), at reserved module paths that no definition can
 declare:
 
 - `$encryption/audience` — publishes an audience's public key, and its private key sealed for the tenant.
 - `$encryption/delivery` — hands the audience's private key to one holder of the role.
 
-Both kinds obey these rules, and a write that breaks one is rejected with
-status `400`:
+Both kinds are **root-level** `RecordsWrite` messages (`descriptor.parentId`
+omitted and top-level `contextId` equal to `recordId`, despite the two-segment
+`modulePath`). Both obey these rules, and a write that breaks one is rejected
+with status `400`:
 
 - They are immutable and cannot be deleted.
 - They ****MUST NOT**** be published.
 - Their data ****MUST**** accompany the write and be at most 30,000 bytes.
-- They carry the string tags `module`, `rolePath`, `contextId`, and `keyId`, which identify the audience. `module` ****MUST**** equal the record's own `module`; `rolePath` ****MUST**** be a role path of that module that has a `$keyAgreement`; and `contextId` ****MUST**** be a [role context](#role-context) for that role.
+- They carry the string tags `module`, `rolePath`, `contextId`, and `keyId`, which identify the audience. `module` ****MUST**** equal the record's own `descriptor.module`; `rolePath` ****MUST**** be a local role path of that module that has a `$keyAgreement`; and `tags.contextId` ****MUST**** be a [role context](#role-context) for that role (`""` for a top-level role, or the role's parent `contextId` for a nested role — distinct from the control record's own top-level `contextId`).
 
 #### Audience Records
 
@@ -2669,27 +2677,33 @@ They are identical to the schemas the reference implementation validates
 against, and are normative for the shape of messages. Rules that a schema
 cannot express are stated in this document.
 
-| Area | Schema files |
-|------|--------------|
+| Area | Schema files (under `schemas/json-schemas/`) |
+|------|----------------------------------------------|
 | Shared definitions | `definitions.json`, `general-jws.json`, `jwk-verification-method.json`, `jwk/general-jwk.json`, `jwk/public-jwk.json` |
 | Authorization | `authorization.json`, `authorization-delegated-grant.json`, `authorization-owner.json`, `signature-payloads/generic-signature-payload.json`, `signature-payloads/records-write-signature-payload.json` |
-| Records | `interface-methods/records-write.json`, `records-write-unidentified.json`, `records-write-data-encoded.json`, `records-delete.json`, `records-read.json`, `records-query.json`, `records-count.json`, `records-subscribe.json`, `records-filter.json`, `number-range-filter.json`, `string-range-filter.json`, `pagination-cursor.json` |
-| Modules | `interface-methods/modules-configure.json`, `modules-query.json`, `module-definition.json`, `module-rule-set.json` |
-| Messages | `interface-methods/messages-read.json`, `messages-query.json`, `messages-subscribe.json`, `messages-filter.json`, `progress-token.json` |
-| Permissions | `permissions/permission-request-data.json`, `permission-grant-data.json`, `permission-revocation-data.json`, `permission-scope.json`, `permissions-definitions.json`, `scopes.json` |
+| Records | `interface-methods/records-write.json`, `interface-methods/records-write-unidentified.json`, `interface-methods/records-write-data-encoded.json`, `interface-methods/records-delete.json`, `interface-methods/records-read.json`, `interface-methods/records-query.json`, `interface-methods/records-count.json`, `interface-methods/records-subscribe.json`, `interface-methods/records-filter.json`, `interface-methods/number-range-filter.json`, `interface-methods/string-range-filter.json`, `interface-methods/pagination-cursor.json` |
+| Modules | `interface-methods/modules-configure.json`, `interface-methods/modules-query.json`, `interface-methods/module-definition.json`, `interface-methods/module-rule-set.json` |
+| Messages | `interface-methods/messages-read.json`, `interface-methods/messages-query.json`, `interface-methods/messages-subscribe.json`, `interface-methods/messages-filter.json`, `interface-methods/progress-token.json` |
+| Permissions | `permissions/permission-request-data.json`, `permissions/permission-grant-data.json`, `permissions/permission-revocation-data.json`, `permissions/permission-scope.json`, `permissions/permissions-definitions.json`, `permissions/scopes.json` |
 | Encryption | `encryption/audience.json`, `encryption/wrapped-grant-key-envelope.json` |
 
 `records-write.json` is the schema for a `RecordsWrite` sent to a node.
 `records-write-data-encoded.json` is the same message with a required
 `encodedData`, used for permission grants embedded in `authorization`.
 
+Implementers loading these schemas ****MUST**** note two validator rules:
+
+1. **Register by `$id`, not file path.** Cross-schema `$ref` URIs resolve against each file's `$id` (`https://identity.foundation/dwn/json-schemas/...`), which does not always mirror the subdirectory path (for example `definitions.json` has `$id` `.../defs.json`, `permission-revocation-data.json` has `.../permission-revoke-data.json`, and `interface-methods/*.json` use root-level `$id`s).
+2. **Draft 2020-12 `unevaluatedProperties` and legacy `dependencies`.** `records-write.json` and `records-write-data-encoded.json` rely on Draft 2020-12 `unevaluatedProperties: false`, while `authorization-owner.json`, `records-write-unidentified.json`, `records-filter.json`, `number-range-filter.json`, and `string-range-filter.json` also use the Draft-07 `dependencies` keyword. Validators in languages whose Draft 2020-12 mode ignores `dependencies` ****MUST**** enable `dependencies` or enforce those property-dependency rules explicitly.
+
 ### Error Codes
 
-`status.errorCode` names the exact reason a message was refused. Most codes are
-diagnostic. The ones below are relied on by clients, and by replication to
-tell a message that is merely early from one that is wrong, so an
-implementation ****MUST**** return them, with the given status, in the given
-situation.
+`status.errorCode` (and the matching `"<errorCode>: "` prefix of `status.detail`)
+names the exact reason a message was refused. Most codes are diagnostic. The
+ones below are relied on by clients, and by replication to tell a message that
+is merely early from one that is wrong, so an implementation ****MUST****
+return them (in both `status.errorCode` and the `"<errorCode>: "` prefix of
+`status.detail`), with the given status, in the given situation.
 
 | `errorCode` | Status | Situation |
 |-------------|--------|-----------|
@@ -2699,14 +2713,15 @@ situation.
 | `GrantAuthorizationGrantExpired` | `401` | A grant is used at or after `dateExpires` |
 | `GrantAuthorizationGrantRevoked` | `401` | A grant is used at or after its revocation |
 | `ModuleAuthorizationMatchingRoleRecordNotFound` | `401` | The author does not hold the role it invoked |
-| `ModuleAuthorizationParentNotFoundConstructingRecordChain` | `401` | An ancestor of the record is not stored |
-| `ModuleAuthorizationModuleNotFound` | `400` | The record's module is not installed |
-| `ModulesConfigureComposedModuleNotInstalled` | `400` | A module named in `uses` is not installed |
-| `ModuleAuthorizationParentRecordNotFound` | `400` | The record's parent is not stored, or has been pruned |
+| `ModuleAuthorizationParentNotFoundConstructingRecordChain` | `401` | An ancestor of the record is not stored (`detail` includes `ID <recordId>`) |
+| `ModuleAuthorizationModuleNotFound` | `400` / `401` | The record's module is not installed (`400` on `RecordsWrite`; `401` when encountered during `Delete`, point `Read`, or role-authorized `Query`/`Count`/`Subscribe`) |
+| `ModulesConfigureComposedModuleNotInstalled` | `400` | A module named in `uses` is not installed (`detail` includes `composed module '<uri>'`) |
+| `ModuleAuthorizationParentRecordNotFound` | `400` | The record's parent is not stored, or has been pruned (`detail` includes `parent record '<recordId>' in module '<uri>'`) |
 | `RecordsWriteGetInitialWriteNotFound` | `400` | An update arrived for a record whose initial write is not stored |
 | `RecordsWriteMissingDataInPrevious`, `RecordsWriteMissingEncodedDataInPrevious` | `400` | An update without data arrived, and the node does not hold the data it refers to |
 | `RecordsWriteDataCidMismatch`, `RecordsWriteDataSizeMismatch` | `400` | The data does not match `dataCid` or `dataSize` |
 | `RecordsWriteNotAllowedAfterDelete` | `400` | A write arrived for a deleted record |
+| `RecordsReadReplicationSupportUnsupported` | `400` | A `RecordsRead` requested `includeReplicationSupport: true` without a valid context-scoped role or within the support bundle bounds |
 | `ModuleAuthorizationEncryptionRoleAudienceMissing` | `400` | A `roleAudience` key entry names an audience the node does not hold |
 | `EncryptionControlValidateDeliveryAudienceMissing` | `400` | A delivery record names an audience the node does not hold |
 | `EncryptionControlValidateDeliveryRecipientRoleRecordMissing` | `400` | A delivery record's recipient does not hold the role |
@@ -2727,6 +2742,15 @@ A write or delete that simply loses to newer state is answered with status
 [RFC 8037 — CFRG Elliptic Curve Diffie-Hellman (ECDH) and Signatures in JOSE](https://www.rfc-editor.org/rfc/rfc8037)
 ~ I. Liusvaara. January 2017.
 
+[RFC 8949 — Concise Binary Object Representation (CBOR)](https://www.rfc-editor.org/rfc/rfc8949)
+~ C. Bormann, P. Hoffman. December 2020.
+
+[FIPS 186-5 — Digital Signature Standard (DSS)](https://csrc.nist.gov/pubs/fips/186-5/final)
+~ National Institute of Standards and Technology. February 2023. (`P-256` ECDSA.)
+
+[SEC 2: Recommended Elliptic Curve Domain Parameters, Version 2.0](https://www.secg.org/sec2-v2.pdf)
+~ Certicom Research. January 2010. (`secp256k1` curve parameters.)
+
 [NIST SP 800-38A](https://csrc.nist.gov/pubs/sp/800/38/a/final)
 ~ Recommendation for Block Cipher Modes of Operation: Methods and Techniques.
 
@@ -2741,9 +2765,6 @@ A write or delete that simply loses to newer state is answered with status
 
 [WHATWG URL](https://url.spec.whatwg.org/)
 ~ URL parsing and serialization, used to normalize module and schema URIs.
-
-[DID Core](https://www.w3.org/TR/did-core/)
-~ Decentralized Identifiers, DID documents, and service endpoints.
 
 [JSON Schema Draft 2020-12](https://json-schema.org/draft/2020-12/json-schema-core)
 ~ The schema language of the files in `schemas/json-schemas/`.
