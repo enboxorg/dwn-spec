@@ -545,7 +545,7 @@ message is rejected with status `400`.
 
 #### Delegation, Owner Signatures, and Attestations
 
-- **Delegation:** To act on a grantor's behalf, a delegate embeds the complete grant record (including `encodedData`) in `authorDelegatedGrant` and sets `delegatedGrantId` in the signature payload to that grant's message CID. Both fields ****MUST**** appear together, the grant ****MUST**** have `delegated: true`, and its `recipient` ****MUST**** be the signer (`400` otherwise). The node verifies the grant's signature, validity window, revocation status, and scope (`401` on failure). A delegated grant establishes *who the author is*; the author must still satisfy the operation's authorization rules on the tenant's node. `ownerDelegatedGrant` works identically for `ownerSignature`.
+- **Delegation:** To act on a grantor's behalf, a delegate embeds the complete grant record (including `encodedData`) in `authorDelegatedGrant` and sets `delegatedGrantId` in the signature payload to that grant's message CID. Both fields ****MUST**** appear together, the grant ****MUST**** have `delegated: true`, and its `recipient` ****MUST**** be the signer (`400` otherwise). The node verifies the grant's signature, validity window, revocation status, and scope (`401` on failure). A delegated grant establishes *who the author is*; the author must still satisfy the operation's authorization rules on the tenant's node. Accordingly, `authorDelegatedGrant` may be combined with `permissionGrantId` or `moduleRole` (both checks run independently: delegation establishes `author`, then normal authorization evaluates the grant or role for that `author`). For `ModulesQuery` and tenant-feed `Messages` requests, delegates authorize directly via `permissionGrantId` or `permissionGrantIds` rather than embedding `authorDelegatedGrant`. `ownerDelegatedGrant` works identically for `ownerSignature`.
 - **Owner Signature:** A tenant may attach `ownerSignature` to a `RecordsWrite` authored by another DID to store it in the tenant's own node. If the owner (or grantor of `ownerDelegatedGrant`) is the tenant, the write is authorized; otherwise it is rejected with `401`. Adding `ownerSignature` changes the message CID without changing the record's `recordId` or author.
 - **Attestation:** A `RecordsWrite` ****MAY**** include an optional third-party `attestation` — a single-signature General JWS whose payload is `{ "descriptorCid": "<cid>" }`. Attestations do not confer write authority, but can be queried via the `attester` filter.
 
@@ -583,6 +583,22 @@ When `status.errorCode` is present, `status.detail` ****MUST**** start with
 | `500` | Internal node error |
 | `501` | Subscriptions are not supported by this node |
 
+Every reply carries `status` plus the method-specific top-level fields below (query methods always return `entries: []` when no results match):
+
+| Method | Success Status | Additional Reply Properties | Structured Error / Non-200 Properties |
+|--------|----------------|-----------------------------|---------------------------------------|
+| `RecordsWrite` | `202`, `204` | `position` | — |
+| `RecordsRead` | `200` | `entry` (`{ recordsWrite, initialWrite?, data }`), `roleRecordId?`, `support?` (omits `entry.data`) | `404` deleted: `entry` (`{ recordsDelete, initialWrite }`), `roleRecordId?`, `support?`; `410`: `entry` (`{ recordsWrite }`) |
+| `RecordsQuery` | `200` | `entries` (`[]` if empty), `cursor?` | — |
+| `RecordsCount` | `200` | `count` | — |
+| `RecordsSubscribe` | `200` | `subscription` (`{ id }`), `entries?` & `cursor?` (snapshot mode only) | `410`: `error` (`ProgressGap`) |
+| `RecordsDelete` | `202` | `position` | — |
+| `ModulesConfigure` | `202` | `position` | — |
+| `ModulesQuery` | `200` | `entries` (`[]` if empty) | — |
+| `MessagesRead` | `200` | `entry` (`{ messageCid, message, data? }`) | — |
+| `MessagesQuery` | `200` | `entries` (`[]` if empty), `cursor`, `drained`, `fingerprint?`, `roleRecordId?` | `410`: `error` (`ProgressGap`) |
+| `MessagesSubscribe` | `200` | `subscription` (`{ id }`), `head?`, `fingerprint?`, `roleRecordId?` | `410`: `error` (`ProgressGap`) |
+
 ## Interfaces
 
 ### Records Interface
@@ -611,7 +627,7 @@ The Records interface manages application records. Every record belongs to a
   2. the current latest state (newest `RecordsWrite` or `RecordsDelete`), and
   3. when deleted, the newest retained `RecordsWrite` (without data) so filters and tombstones agree regardless of arrival order.
 
-  All other superseded messages and unreferenced data are discarded atomically.
+  A stored `RecordsDelete` tombstone is indexed with the record's immutable fields from `initialWrite` (`module`, `modulePath`, `recipient`, `schema`, `parentId`, `dateCreated`, `contextId`), the mutable visibility fields (`tags`, `published`, `datePublished`) from the newest retained `RecordsWrite`, and the delete's own `author` and `descriptor`. All other superseded messages and unreferenced data are discarded atomically.
 
 #### `RecordsWrite`
 
@@ -980,9 +996,9 @@ the message's, or the earliest stored configuration if all are later).
 | `$actions` | rule array | Access rules for records at this path (no `$actions` restricts writes to tenant/grants) |
 | `$role` | `true` | Marks records at this path as role assignments |
 | `$size` | `{ min?, max? }` | Byte bounds on `dataSize` (`max >= min >= 0`) |
-| `$tags` | object | Tag validation: `$requiredTags`, `$allowUndefinedTags` (default `false`), and per-tag JSON Schema subset (`type`, `enum`, numeric/length bounds, `items`/`contains`/array bounds — regex `pattern` is not supported) |
+| `$tags` | object | Tag validation: `$requiredTags`, `$allowUndefinedTags` (default `false`), and a fixed per-tag JSON Schema subset (no regex `pattern`; exact allowed types and keywords defined in `module-rule-set.json`) |
 | `$immutable` | `true` | Records cannot be updated (may still be deleted) |
-| `$recordLimit` | `{ max }` | Caps visible live records per parent to `max` (`1`–`1000`), ordered by `(dateCreated ASC, recordId ASC)` |
+| `$recordLimit` | `{ max }` | Projects read/query/count/subscribe visibility per parent to the oldest `max` (`1`–`1000`) live records ordered by `(dateCreated ASC, recordId ASC)`; writes beyond `max` are still accepted (`202`) and become visible if an older occupant is deleted |
 | `$squash` | `true` | Enables [Squash Writes](#squash-writes) at this path |
 | `$keyAgreement` | `{ publicKeyJwk }` | Required on every encrypted path and every role path granted `read` on an encrypted path |
 | `$delivery` | `"direct" \| "subscribe"` | Optional server delivery hint (see [DWN Transport Protocol](https://dwn-transport-spec.pages.dev)) |
@@ -1025,7 +1041,7 @@ another module's record:
 Newer configurations under an existing URI must preserve data integrity:
 - **Encryption policy immutability:** `encryptionRequired` cannot change for any path that already holds conflicting records (`400`, `ModulesConfigureEncryptionPolicyImmutable`).
 - **Structural compatibility:** Aliases in `uses` cannot be renamed or repointed (`ModulesConfigureInvalidUsesUpdate`); paths cannot switch between record path and `$ref` attachment point; attachment points cannot be renamed for the same physical parent or introduced where records already exist; and no existing dependent module may break (`ModulesConfigureIncompatibleContractUpdate`).
-- **Re-validation:** After storing any configuration, the node re-checks stored records of that module against their governing definition and removes records that conclusively violate structural rules (without tombstones).
+- **Re-validation:** After storing any configuration, the node re-checks each stored record's **initial write** against the configuration governing its `messageTimestamp` and purges all messages of that record (without tombstones) if it conclusively violates the definition's structural, schema/`dataFormat`, `$size`, `$tags`, `$squash`, role-recipient, encryption/audience-seal, or non-tenant `$actions` rules. External or mutable conditions (DID resolution, missing parents, or role/grant lookups) are never grounds for purging.
 
 #### `ModulesQuery`
 
@@ -1155,10 +1171,12 @@ Pages through the tenant's [[ref:Message Feed]].
 - `cidsOnly` — ****OPTIONAL**** boolean; omits `message`, `initialWrite`, and `encodedData`.
 - `permissionGrantIds` — ****OPTIONAL****.
 
-For non-role requests served with data, each filter naming a `module`
-automatically expands (inheriting `messageTimestamp` if set) to also include
-Permissions and Encryption module records tagged with `module`, plus that
-module's `ModulesConfigure` messages when narrowed by path/context.
+For tenant and full-access (non-role, non-metadata-only) `MessagesQuery` and
+`MessagesSubscribe` requests, each filter naming `module` automatically ORs in
+up to three auxiliary filters (inheriting `messageTimestamp` if set):
+1. Permissions module records tagged `module: <uri>`;
+2. Encryption module records tagged `module: <uri>`; and
+3. if the filter also sets `modulePath`, `modulePathPrefix`, or `contextIdPrefix`, `ModulesConfigure` messages for `<uri>`.
 
 **Reply (`200`):** `entries` (`{ seq, messageCid, isLatestBaseState, module?, message?, encodedData?, initialWrite? }`),
 high-water `cursor` (position `"0"` on an empty feed), `drained` (`true` when
@@ -1566,7 +1584,7 @@ All CIDs use CIDv1 encoded as lowercase unpadded base32 ([[spec:RFC4648]]):
 - **Object & Message CIDs:** Canonical [DAG-CBOR](https://ipld.io/specs/codecs/dag-cbor/spec/) ([RFC 8949](https://www.rfc-editor.org/rfc/rfc8949) deterministic map ordering: keys sorted by UTF-8 byte length then bytewise UTF-8; safe integers encoded as CBOR integers; absent optional fields omitted rather than `null`) hashed with SHA-256 (`dag-cbor` codec `0x71`). For a **Message CID**, remove only top-level `encodedData` (leaving any embedded delegated grant's `encodedData` intact; when computing `delegatedGrantId` of that grant on its own, its `encodedData` is top-level and removed).
 - **Data CIDs:**
   - For `0 <= dataSize <= 262,144` bytes: CIDv1 with codec `raw` (`0x55`) over `SHA-256(bytes)` (empty payload: `bafkreihdwdcefgh4dqkjv67uzcmw7ojee6xedzdetojuzjevtenxquvyku`).
-  - For `dataSize > 262,144` bytes: balanced [UnixFS](https://github.com/ipfs/specs/blob/main/UNIXFS.md) v1 `dag-pb` (`0x70`) file tree with fixed `262,144`-byte raw leaves (`0x55`) and at most `174` children per internal node.
+  - For `dataSize > 262,144` bytes: balanced [UnixFS](https://github.com/ipfs/specs/blob/main/UNIXFS.md) v1 [DAG-PB](https://ipld.io/specs/codecs/dag-pb/spec/) (`0x70`) file tree with fixed `262,144`-byte raw leaves (`0x55`) and at most `174` children per internal node (see `test-vectors/cids.json`).
 
 ### JSON Schemas
 
@@ -1648,6 +1666,9 @@ Ordinary conflict losses reply `409` (`Conflict`) with no `errorCode`.
 
 [DAG-CBOR](https://ipld.io/specs/codecs/dag-cbor/spec/)
 ~ Canonical CBOR codec for IPLD object CIDs.
+
+[DAG-PB](https://ipld.io/specs/codecs/dag-pb/spec/)
+~ Protobuf codec for IPLD UnixFS file trees.
 
 [UnixFS](https://github.com/ipfs/specs/blob/main/UNIXFS.md)
 ~ File chunking format for multi-chunk Data CIDs.
