@@ -1586,6 +1586,16 @@ Draft 2020-12 `unevaluatedProperties`.
 | Permissions | `permissions/permission-request-data.json`, `permissions/permission-grant-data.json`, `permissions/permission-revocation-data.json`, `permissions/permission-scope.json`, `permissions/permissions-definitions.json`, `permissions/scopes.json` |
 | Encryption | `encryption/audience.json`, `encryption/wrapped-grant-key-envelope.json` |
 
+### Conformance Test Vectors
+
+Language-agnostic, deterministic JSON test vectors live in
+[`test-vectors/`](https://github.com/enboxorg/dwn-spec/tree/main/test-vectors)
+(using offline `did:jwk` keys from `identities.json`), covering DAG-CBOR &
+UnixFS CIDs, timestamps & URI normalization, JWS signatures (`EdDSA`, `ES256K`,
+`ES256`), `A256CTR` & `X25519-HKDF-SHA256+A256KW` encryption, hierarchical HKDF
+key derivation, and end-to-end stateful scenarios for `Records`, `Modules`,
+`Permissions`, and `Messages`.
+
 ### Error Codes
 
 Clients and replication rely on the following `status.errorCode` values (and

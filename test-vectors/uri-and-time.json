@@ -1,0 +1,127 @@
+{
+  "suite": "dwn-spec/uri-and-time",
+  "spec": "https://dwn-spec.pages.dev#common-formats",
+  "description": "Microsecond UTC calendar timestamp validation and WHATWG canonical module/schema URI validation.",
+  "timestamps": [
+    {
+      "value": "2026-06-01T00:00:00.000000Z",
+      "expectedValid": true,
+      "note": "Standard microsecond UTC timestamp"
+    },
+    {
+      "value": "2024-02-29T23:59:59.999999Z",
+      "expectedValid": true,
+      "note": "Leap day in leap year 2024"
+    },
+    {
+      "value": "2000-02-29T12:34:56.000001Z",
+      "expectedValid": true,
+      "note": "Century leap year 2000"
+    },
+    {
+      "value": "2025-02-29T00:00:00.000000Z",
+      "expectedValid": false,
+      "note": "Non-leap year Feb 29 must be rejected"
+    },
+    {
+      "value": "2100-02-29T00:00:00.000000Z",
+      "expectedValid": false,
+      "note": "Non-leap century year 2100 Feb 29 must be rejected"
+    },
+    {
+      "value": "2026-04-31T00:00:00.000000Z",
+      "expectedValid": false,
+      "note": "April has 30 days"
+    },
+    {
+      "value": "2026-06-01T00:00:00.000Z",
+      "expectedValid": false,
+      "note": "Millisecond precision (only 3 fractional digits) rejected"
+    },
+    {
+      "value": "2026-06-01T00:00:00Z",
+      "expectedValid": false,
+      "note": "Missing fractional microseconds rejected"
+    },
+    {
+      "value": "2026-06-01T00:00:00.000000+00:00",
+      "expectedValid": false,
+      "note": "Numeric timezone offset instead of Z rejected"
+    },
+    {
+      "value": "2026-06-01T24:00:00.000000Z",
+      "expectedValid": false,
+      "note": "Hour 24 rejected"
+    },
+    {
+      "value": "2026-06-01T00:00:60.000000Z",
+      "expectedValid": false,
+      "note": "Second 60 (leap second) rejected"
+    }
+  ],
+  "uris": [
+    {
+      "value": "https://example.com/modules/chat",
+      "expectedValid": true,
+      "note": "Canonical HTTPS module URI"
+    },
+    {
+      "value": "http://example.com:8080/v1",
+      "expectedValid": true,
+      "note": "Non-default port preserved"
+    },
+    {
+      "value": "https://example.com",
+      "expectedValid": true,
+      "note": "Origin without trailing slash"
+    },
+    {
+      "value": "https://example.com/modules/chat/",
+      "expectedValid": false,
+      "normalized": "https://example.com/modules/chat",
+      "note": "Trailing slash rejected"
+    },
+    {
+      "value": "https://example.com/",
+      "expectedValid": false,
+      "normalized": "https://example.com",
+      "note": "Root trailing slash rejected"
+    },
+    {
+      "value": "HTTPS://EXAMPLE.COM/modules/chat",
+      "expectedValid": false,
+      "normalized": "https://example.com/modules/chat",
+      "note": "Uppercase scheme/host rejected"
+    },
+    {
+      "value": "https://example.com:443/modules/chat",
+      "expectedValid": false,
+      "normalized": "https://example.com/modules/chat",
+      "note": "Default port :443 rejected"
+    },
+    {
+      "value": "https://example.com/modules/chat?v=1",
+      "expectedValid": false,
+      "normalized": "https://example.com/modules/chat",
+      "note": "Query string rejected"
+    },
+    {
+      "value": "https://example.com/modules/chat#section",
+      "expectedValid": false,
+      "normalized": "https://example.com/modules/chat",
+      "note": "Fragment rejected"
+    },
+    {
+      "value": "https://example.com/a/../modules/chat",
+      "expectedValid": false,
+      "normalized": "https://example.com/modules/chat",
+      "note": "Unresolved dot-segment rejected"
+    },
+    {
+      "value": "example.com/modules/chat",
+      "expectedValid": false,
+      "normalized": "http://example.com/modules/chat",
+      "note": "Missing scheme rejected"
+    }
+  ]
+}

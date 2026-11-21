@@ -1,0 +1,266 @@
+{
+  "suite": "dwn-spec/signatures",
+  "spec": "https://dwn-spec.pages.dev#message-authorization",
+  "description": "General JWS signing and verification across EdDSA (Ed25519), ES256K (secp256k1), and ES256 (P-256), plus negative tampering and key-resolution vectors.",
+  "vectors": [
+    {
+      "id": "valid-ed25519-eddsa",
+      "description": "Valid EdDSA (Ed25519) General JWS on RecordsQuery signed by offline did:jwk.",
+      "tenant": "did:jwk:eyJjcnYiOiJFZDI1NTE5Iiwia3R5IjoiT0tQIiwieCI6Ii1nLThSZkhZMjRfUk8zc01MQUFNdFlNeUxXdFJqT0tSbWJtRmNtTmREV00iLCJraWQiOiJMS3BzMVp6V09QektCRnAxOUpIWWs1ZUp3VV9BOHJmazk3ODBVNFFGMWRzIn0",
+      "signerIdentity": "alice",
+      "curve": "Ed25519",
+      "algorithm": "EdDSA",
+      "message": {
+        "descriptor": {
+          "interface": "Records",
+          "method": "Query",
+          "messageTimestamp": "2026-06-01T00:00:00.000000Z",
+          "filter": {
+            "module": "https://example.com/modules/notes"
+          }
+        },
+        "authorization": {
+          "signature": {
+            "payload": "eyJkZXNjcmlwdG9yQ2lkIjoiYmFmeXJlaWh6bGdhZHhtYWtkM3luY3N3M2RhcnVzajd6cWVmejZ4ZHM2cHV0eHlucGN1aDc2dmE2amkifQ",
+            "signatures": [
+              {
+                "protected": "eyJraWQiOiJkaWQ6andrOmV5SmpjbllpT2lKRlpESTFOVEU1SWl3aWEzUjVJam9pVDB0UUlpd2llQ0k2SWkxbkxUaFNaa2haTWpSZlVrOHpjMDFNUVVGTmRGbE5lVXhYZEZKcVQwdFNiV0p0Um1OdFRtUkVWMDBpTENKcmFXUWlPaUpNUzNCek1WcDZWMDlRZWt0Q1JuQXhPVXBJV1dzMVpVcDNWVjlCT0hKbWF6azNPREJWTkZGR01XUnpJbjAjMCIsImFsZyI6IkVkRFNBIn0",
+                "signature": "_PsvftYbOAhWnwGK_tqRU5TDfnS6pIHWxxpywNSXIolIvasvGzWZmiMuWkkENuuZw03sJFFUXctqlm7Z-KTXCw"
+              }
+            ]
+          }
+        }
+      },
+      "decodedProtected": {
+        "kid": "did:jwk:eyJjcnYiOiJFZDI1NTE5Iiwia3R5IjoiT0tQIiwieCI6Ii1nLThSZkhZMjRfUk8zc01MQUFNdFlNeUxXdFJqT0tSbWJtRmNtTmREV00iLCJraWQiOiJMS3BzMVp6V09QektCRnAxOUpIWWs1ZUp3VV9BOHJmazk3ODBVNFFGMWRzIn0#0",
+        "alg": "EdDSA"
+      },
+      "decodedPayload": {
+        "descriptorCid": "bafyreihzlgadxmakd3yncsw3darusj7zqefz6xds6putxynpcuh76va6ji"
+      },
+      "jwsSigningInputAscii": "eyJraWQiOiJkaWQ6andrOmV5SmpjbllpT2lKRlpESTFOVEU1SWl3aWEzUjVJam9pVDB0UUlpd2llQ0k2SWkxbkxUaFNaa2haTWpSZlVrOHpjMDFNUVVGTmRGbE5lVXhYZEZKcVQwdFNiV0p0Um1OdFRtUkVWMDBpTENKcmFXUWlPaUpNUzNCek1WcDZWMDlRZWt0Q1JuQXhPVXBJV1dzMVpVcDNWVjlCT0hKbWF6azNPREJWTkZGR01XUnpJbjAjMCIsImFsZyI6IkVkRFNBIn0.eyJkZXNjcmlwdG9yQ2lkIjoiYmFmeXJlaWh6bGdhZHhtYWtkM3luY3N3M2RhcnVzajd6cWVmejZ4ZHM2cHV0eHlucGN1aDc2dmE2amkifQ",
+      "expect": {
+        "status": {
+          "code": 200
+        }
+      }
+    },
+    {
+      "id": "valid-secp256k1-es256k",
+      "description": "Valid ES256K (secp256k1) General JWS on RecordsQuery signed by offline did:jwk.",
+      "tenant": "did:jwk:eyJrdHkiOiJFQyIsImNydiI6InNlY3AyNTZrMSIsIngiOiJOZmMzXzNKUmtDcUphNzFPRE9HRVhpMV8tTnEtQy1SYXRRckl4VWhiNjVBIiwieSI6IjdHblRLd2pMbGZfeEFVczBJS3dQbktLVlNTYWF6MnZGQUUwZzFRSkctNTQiLCJraWQiOiJjNWVlRWp6aGRaa0k5MVc5WU9RdDZNSXRUdzhha3pJV3d5MTlVRU1zcTBNIn0",
+      "signerIdentity": "secp256k1User",
+      "curve": "secp256k1",
+      "algorithm": "ES256K",
+      "message": {
+        "descriptor": {
+          "interface": "Records",
+          "method": "Query",
+          "messageTimestamp": "2026-06-01T00:00:00.000000Z",
+          "filter": {
+            "module": "https://example.com/modules/notes"
+          }
+        },
+        "authorization": {
+          "signature": {
+            "payload": "eyJkZXNjcmlwdG9yQ2lkIjoiYmFmeXJlaWh6bGdhZHhtYWtkM3luY3N3M2RhcnVzajd6cWVmejZ4ZHM2cHV0eHlucGN1aDc2dmE2amkifQ",
+            "signatures": [
+              {
+                "protected": "eyJraWQiOiJkaWQ6andrOmV5SnJkSGtpT2lKRlF5SXNJbU55ZGlJNkluTmxZM0F5TlRack1TSXNJbmdpT2lKT1ptTXpYek5LVW10RGNVcGhOekZQUkU5SFJWaHBNVjh0VG5FdFF5MVNZWFJSY2tsNFZXaGlOalZCSWl3aWVTSTZJamRIYmxSTGQycE1iR1pmZUVGVmN6QkpTM2RRYmt0TFZsTlRZV0Y2TW5aR1FVVXdaekZSU2tjdE5UUWlMQ0pyYVdRaU9pSmpOV1ZsUldwNmFHUmFhMGs1TVZjNVdVOVJkRFpOU1hSVWR6aGhhM3BKVjNkNU1UbFZSVTF6Y1RCTkluMCMwIiwiYWxnIjoiRVMyNTZLIn0",
+                "signature": "O2EKhXoK85_yPIwiLYQwyU7vvT9WsTjj3v3nEXb7L8AdY3wT_RwIeCVj4JH8k9DMVMn1BmQCyAsUIpswBDelEQ"
+              }
+            ]
+          }
+        }
+      },
+      "decodedProtected": {
+        "kid": "did:jwk:eyJrdHkiOiJFQyIsImNydiI6InNlY3AyNTZrMSIsIngiOiJOZmMzXzNKUmtDcUphNzFPRE9HRVhpMV8tTnEtQy1SYXRRckl4VWhiNjVBIiwieSI6IjdHblRLd2pMbGZfeEFVczBJS3dQbktLVlNTYWF6MnZGQUUwZzFRSkctNTQiLCJraWQiOiJjNWVlRWp6aGRaa0k5MVc5WU9RdDZNSXRUdzhha3pJV3d5MTlVRU1zcTBNIn0#0",
+        "alg": "ES256K"
+      },
+      "decodedPayload": {
+        "descriptorCid": "bafyreihzlgadxmakd3yncsw3darusj7zqefz6xds6putxynpcuh76va6ji"
+      },
+      "jwsSigningInputAscii": "eyJraWQiOiJkaWQ6andrOmV5SnJkSGtpT2lKRlF5SXNJbU55ZGlJNkluTmxZM0F5TlRack1TSXNJbmdpT2lKT1ptTXpYek5LVW10RGNVcGhOekZQUkU5SFJWaHBNVjh0VG5FdFF5MVNZWFJSY2tsNFZXaGlOalZCSWl3aWVTSTZJamRIYmxSTGQycE1iR1pmZUVGVmN6QkpTM2RRYmt0TFZsTlRZV0Y2TW5aR1FVVXdaekZSU2tjdE5UUWlMQ0pyYVdRaU9pSmpOV1ZsUldwNmFHUmFhMGs1TVZjNVdVOVJkRFpOU1hSVWR6aGhhM3BKVjNkNU1UbFZSVTF6Y1RCTkluMCMwIiwiYWxnIjoiRVMyNTZLIn0.eyJkZXNjcmlwdG9yQ2lkIjoiYmFmeXJlaWh6bGdhZHhtYWtkM3luY3N3M2RhcnVzajd6cWVmejZ4ZHM2cHV0eHlucGN1aDc2dmE2amkifQ",
+      "expect": {
+        "status": {
+          "code": 200
+        }
+      }
+    },
+    {
+      "id": "valid-p256-es256",
+      "description": "Valid ES256 (P-256) General JWS on RecordsQuery signed by offline did:jwk.",
+      "tenant": "did:jwk:eyJrdHkiOiJFQyIsImNydiI6IlAtMjU2IiwieCI6IjdGUE9tTVZINVVtc25SMy1TUlJsNjEzYTRNUGczY0RMNmh6N0Y3WUxxcVEiLCJ5IjoiRUdZc25NUGZwSUR1WldZTThrLWx5Y3BjQTlHNk1LSUVnTnpEdlhod0d2RSIsImtpZCI6IjJnU21Hc2VjMDR0OWFkSlRGQktFQjY2X19uZ2lBYk9MOUpFU0xPRzViWk0ifQ",
+      "signerIdentity": "p256User",
+      "curve": "P-256",
+      "algorithm": "ES256",
+      "message": {
+        "descriptor": {
+          "interface": "Records",
+          "method": "Query",
+          "messageTimestamp": "2026-06-01T00:00:00.000000Z",
+          "filter": {
+            "module": "https://example.com/modules/notes"
+          }
+        },
+        "authorization": {
+          "signature": {
+            "payload": "eyJkZXNjcmlwdG9yQ2lkIjoiYmFmeXJlaWh6bGdhZHhtYWtkM3luY3N3M2RhcnVzajd6cWVmejZ4ZHM2cHV0eHlucGN1aDc2dmE2amkifQ",
+            "signatures": [
+              {
+                "protected": "eyJraWQiOiJkaWQ6andrOmV5SnJkSGtpT2lKRlF5SXNJbU55ZGlJNklsQXRNalUySWl3aWVDSTZJamRHVUU5dFRWWklOVlZ0YzI1U015MVRVbEpzTmpFellUUk5VR2N6WTBSTU5taDZOMFkzV1V4eGNWRWlMQ0o1SWpvaVJVZFpjMjVOVUdad1NVUjFXbGRaVFRockxXeDVZM0JqUVRsSE5rMUxTVVZuVG5wRWRsaG9kMGQyUlNJc0ltdHBaQ0k2SWpKblUyMUhjMlZqTURSME9XRmtTbFJHUWt0RlFqWTJYMTl1WjJsQllrOU1PVXBGVTB4UFJ6VmlXazBpZlEjMCIsImFsZyI6IkVTMjU2In0",
+                "signature": "jsx4iBlsiKzC9Z5rN_6e6iasz3S-x0Yu0EGemgINWahvOjkDqIMeA7zraKJxf3m5KCAs7wfCfsErZc0z-Lt1Ug"
+              }
+            ]
+          }
+        }
+      },
+      "decodedProtected": {
+        "kid": "did:jwk:eyJrdHkiOiJFQyIsImNydiI6IlAtMjU2IiwieCI6IjdGUE9tTVZINVVtc25SMy1TUlJsNjEzYTRNUGczY0RMNmh6N0Y3WUxxcVEiLCJ5IjoiRUdZc25NUGZwSUR1WldZTThrLWx5Y3BjQTlHNk1LSUVnTnpEdlhod0d2RSIsImtpZCI6IjJnU21Hc2VjMDR0OWFkSlRGQktFQjY2X19uZ2lBYk9MOUpFU0xPRzViWk0ifQ#0",
+        "alg": "ES256"
+      },
+      "decodedPayload": {
+        "descriptorCid": "bafyreihzlgadxmakd3yncsw3darusj7zqefz6xds6putxynpcuh76va6ji"
+      },
+      "jwsSigningInputAscii": "eyJraWQiOiJkaWQ6andrOmV5SnJkSGtpT2lKRlF5SXNJbU55ZGlJNklsQXRNalUySWl3aWVDSTZJamRHVUU5dFRWWklOVlZ0YzI1U015MVRVbEpzTmpFellUUk5VR2N6WTBSTU5taDZOMFkzV1V4eGNWRWlMQ0o1SWpvaVJVZFpjMjVOVUdad1NVUjFXbGRaVFRockxXeDVZM0JqUVRsSE5rMUxTVVZuVG5wRWRsaG9kMGQyUlNJc0ltdHBaQ0k2SWpKblUyMUhjMlZqTURSME9XRmtTbFJHUWt0RlFqWTJYMTl1WjJsQllrOU1PVXBGVTB4UFJ6VmlXazBpZlEjMCIsImFsZyI6IkVTMjU2In0.eyJkZXNjcmlwdG9yQ2lkIjoiYmFmeXJlaWh6bGdhZHhtYWtkM3luY3N3M2RhcnVzajd6cWVmejZ4ZHM2cHV0eHlucGN1aDc2dmE2amkifQ",
+      "expect": {
+        "status": {
+          "code": 200
+        }
+      }
+    },
+    {
+      "id": "invalid-signature-tampered",
+      "description": "Altering a single character of the JWS signature fails verification with 401.",
+      "tenant": "did:jwk:eyJjcnYiOiJFZDI1NTE5Iiwia3R5IjoiT0tQIiwieCI6Ii1nLThSZkhZMjRfUk8zc01MQUFNdFlNeUxXdFJqT0tSbWJtRmNtTmREV00iLCJraWQiOiJMS3BzMVp6V09QektCRnAxOUpIWWs1ZUp3VV9BOHJmazk3ODBVNFFGMWRzIn0",
+      "message": {
+        "descriptor": {
+          "interface": "Records",
+          "method": "Query",
+          "messageTimestamp": "2026-06-01T00:00:00.000000Z",
+          "filter": {
+            "module": "https://example.com/modules/notes"
+          }
+        },
+        "authorization": {
+          "signature": {
+            "payload": "eyJkZXNjcmlwdG9yQ2lkIjoiYmFmeXJlaWh6bGdhZHhtYWtkM3luY3N3M2RhcnVzajd6cWVmejZ4ZHM2cHV0eHlucGN1aDc2dmE2amkifQ",
+            "signatures": [
+              {
+                "protected": "eyJraWQiOiJkaWQ6andrOmV5SmpjbllpT2lKRlpESTFOVEU1SWl3aWEzUjVJam9pVDB0UUlpd2llQ0k2SWkxbkxUaFNaa2haTWpSZlVrOHpjMDFNUVVGTmRGbE5lVXhYZEZKcVQwdFNiV0p0Um1OdFRtUkVWMDBpTENKcmFXUWlPaUpNUzNCek1WcDZWMDlRZWt0Q1JuQXhPVXBJV1dzMVpVcDNWVjlCT0hKbWF6azNPREJWTkZGR01XUnpJbjAjMCIsImFsZyI6IkVkRFNBIn0",
+                "signature": "APsvftYbOAhWnwGK_tqRU5TDfnS6pIHWxxpywNSXIolIvasvGzWZmiMuWkkENuuZw03sJFFUXctqlm7Z-KTXCw"
+              }
+            ]
+          }
+        }
+      },
+      "expect": {
+        "status": {
+          "code": 401
+        }
+      }
+    },
+    {
+      "id": "invalid-descriptor-cid-mismatch",
+      "description": "Modifying descriptor after signing causes descriptorCid mismatch (400).",
+      "tenant": "did:jwk:eyJjcnYiOiJFZDI1NTE5Iiwia3R5IjoiT0tQIiwieCI6Ii1nLThSZkhZMjRfUk8zc01MQUFNdFlNeUxXdFJqT0tSbWJtRmNtTmREV00iLCJraWQiOiJMS3BzMVp6V09QektCRnAxOUpIWWs1ZUp3VV9BOHJmazk3ODBVNFFGMWRzIn0",
+      "message": {
+        "descriptor": {
+          "interface": "Records",
+          "method": "Query",
+          "messageTimestamp": "2026-06-01T00:00:01.000000Z",
+          "filter": {
+            "module": "https://example.com/modules/notes"
+          }
+        },
+        "authorization": {
+          "signature": {
+            "payload": "eyJkZXNjcmlwdG9yQ2lkIjoiYmFmeXJlaWh6bGdhZHhtYWtkM3luY3N3M2RhcnVzajd6cWVmejZ4ZHM2cHV0eHlucGN1aDc2dmE2amkifQ",
+            "signatures": [
+              {
+                "protected": "eyJraWQiOiJkaWQ6andrOmV5SmpjbllpT2lKRlpESTFOVEU1SWl3aWEzUjVJam9pVDB0UUlpd2llQ0k2SWkxbkxUaFNaa2haTWpSZlVrOHpjMDFNUVVGTmRGbE5lVXhYZEZKcVQwdFNiV0p0Um1OdFRtUkVWMDBpTENKcmFXUWlPaUpNUzNCek1WcDZWMDlRZWt0Q1JuQXhPVXBJV1dzMVpVcDNWVjlCT0hKbWF6azNPREJWTkZGR01XUnpJbjAjMCIsImFsZyI6IkVkRFNBIn0",
+                "signature": "_PsvftYbOAhWnwGK_tqRU5TDfnS6pIHWxxpywNSXIolIvasvGzWZmiMuWkkENuuZw03sJFFUXctqlm7Z-KTXCw"
+              }
+            ]
+          }
+        }
+      },
+      "expect": {
+        "status": {
+          "code": 400
+        }
+      }
+    },
+    {
+      "id": "invalid-unknown-kid-fragment",
+      "description": "Valid did:jwk with non-existent #fragment returns 401 GeneralJwsVerifierGetPublicKeyNotFound with publicKeyFailure=\"verificationMethodNotFound\".",
+      "tenant": "did:jwk:eyJjcnYiOiJFZDI1NTE5Iiwia3R5IjoiT0tQIiwieCI6Ii1nLThSZkhZMjRfUk8zc01MQUFNdFlNeUxXdFJqT0tSbWJtRmNtTmREV00iLCJraWQiOiJMS3BzMVp6V09QektCRnAxOUpIWWs1ZUp3VV9BOHJmazk3ODBVNFFGMWRzIn0",
+      "message": {
+        "descriptor": {
+          "interface": "Records",
+          "method": "Query",
+          "messageTimestamp": "2026-06-01T00:00:00.000000Z",
+          "filter": {
+            "module": "https://example.com/modules/notes"
+          }
+        },
+        "authorization": {
+          "signature": {
+            "payload": "eyJkZXNjcmlwdG9yQ2lkIjoiYmFmeXJlaWh6bGdhZHhtYWtkM3luY3N3M2RhcnVzajd6cWVmejZ4ZHM2cHV0eHlucGN1aDc2dmE2amkifQ",
+            "signatures": [
+              {
+                "protected": "eyJraWQiOiJkaWQ6andrOmV5SmpjbllpT2lKRlpESTFOVEU1SWl3aWEzUjVJam9pVDB0UUlpd2llQ0k2SWkxbkxUaFNaa2haTWpSZlVrOHpjMDFNUVVGTmRGbE5lVXhYZEZKcVQwdFNiV0p0Um1OdFRtUkVWMDBpTENKcmFXUWlPaUpNUzNCek1WcDZWMDlRZWt0Q1JuQXhPVXBJV1dzMVpVcDNWVjlCT0hKbWF6azNPREJWTkZGR01XUnpJbjAjbm9uZXhpc3RlbnQiLCJhbGciOiJFZERTQSJ9",
+                "signature": "mCO62aL2B5UHk2VLQ8JUzRaHQwP6F9x-CfBpwoN9MFoH2hn7ifcWV27GO6TXTv5_w7wQ1rb8ZCap7400cAbVAw"
+              }
+            ]
+          }
+        }
+      },
+      "expect": {
+        "status": {
+          "code": 401,
+          "errorCode": "GeneralJwsVerifierGetPublicKeyNotFound",
+          "info": {
+            "publicKeyFailure": "verificationMethodNotFound"
+          }
+        }
+      }
+    },
+    {
+      "id": "invalid-unresolvable-did",
+      "description": "Unresolvable DID method returns 401 GeneralJwsVerifierGetPublicKeyNotFound with publicKeyFailure=\"didResolution\".",
+      "tenant": "did:jwk:eyJjcnYiOiJFZDI1NTE5Iiwia3R5IjoiT0tQIiwieCI6Ii1nLThSZkhZMjRfUk8zc01MQUFNdFlNeUxXdFJqT0tSbWJtRmNtTmREV00iLCJraWQiOiJMS3BzMVp6V09QektCRnAxOUpIWWs1ZUp3VV9BOHJmazk3ODBVNFFGMWRzIn0",
+      "message": {
+        "descriptor": {
+          "interface": "Records",
+          "method": "Query",
+          "messageTimestamp": "2026-06-01T00:00:00.000000Z",
+          "filter": {
+            "module": "https://example.com/modules/notes"
+          }
+        },
+        "authorization": {
+          "signature": {
+            "payload": "eyJkZXNjcmlwdG9yQ2lkIjoiYmFmeXJlaWh6bGdhZHhtYWtkM3luY3N3M2RhcnVzajd6cWVmejZ4ZHM2cHV0eHlucGN1aDc2dmE2amkifQ",
+            "signatures": [
+              {
+                "protected": "eyJraWQiOiJkaWQ6dW5zdXBwb3J0ZWQ6YWxpY2UjMCIsImFsZyI6IkVkRFNBIn0",
+                "signature": "WzSbnIdYoMpwO61L0i-Vcu4m1pTb1gxtV0J_GPFIQrn9L3ic0xfVN-3x1Vzj07Tur6JXXPYYYB2nXjEtbN7iDw"
+              }
+            ]
+          }
+        }
+      },
+      "expect": {
+        "status": {
+          "code": 401,
+          "errorCode": "GeneralJwsVerifierGetPublicKeyNotFound",
+          "info": {
+            "publicKeyFailure": "didResolution",
+            "didResolutionError": "methodNotSupported"
+          }
+        }
+      }
+    }
+  ]
+}

@@ -4,6 +4,11 @@
 
 Latest Draft: https://dwn-spec.pages.dev
 
+### Conformance Artifacts
+
+- **JSON Schemas (Draft 2020-12):** [`schemas/json-schemas/`](./schemas/json-schemas/)
+- **Conformance Test Vectors:** [`test-vectors/`](./test-vectors/)
+
 ### Companion Specifications
 
 - **DWN Sync Protocol**: https://dwn-sync-spec.pages.dev (`enboxorg/dwn-sync-spec`)

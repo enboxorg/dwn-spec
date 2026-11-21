@@ -1,0 +1,270 @@
+{
+  "suite": "dwn-spec/cids",
+  "spec": "https://dwn-spec.pages.dev#content-identifier-encoding",
+  "description": "Canonical DAG-CBOR encoding, Message CIDs (including embedded delegated grants), Record/Entry IDs, and Data CIDs across the 262,144-byte raw/UnixFS dag-pb chunk boundary.",
+  "dagCbor": [
+    {
+      "id": "dag-cbor-simple-sorted-keys",
+      "description": "Keys sorted by UTF-8 byte length first, then bytewise UTF-8 (RFC 8949 / DAG-CBOR).",
+      "input": {
+        "z": 1,
+        "aa": 2,
+        "b": true,
+        "ab": false,
+        "nested": {
+          "longerKey": "hi",
+          "k": 0
+        }
+      },
+      "dagCborHex": "a56162f5617a0162616102626162f4666e6573746564a2616b00696c6f6e6765724b6579626869",
+      "cid": "bafyreihhjs5nqrnpaz5wied5vpapa6yooi6v5igimg3mm72xqwgmx7bcoi"
+    },
+    {
+      "id": "dag-cbor-multibyte-utf8-key-length",
+      "description": "Multi-byte UTF-8 key \"é\" (2 UTF-8 bytes) sorts AFTER ASCII \"z\" (1 UTF-8 byte) and BEFORE \"aaa\" (3 UTF-8 bytes), even though \"é\" is 1 Unicode code point.",
+      "input": {
+        "aaa": 3,
+        "é": 2,
+        "z": 1,
+        "ab": 4
+      },
+      "dagCborHex": "a4617a016261620462c3a9026361616103",
+      "cid": "bafyreibmzfqusaydvqywn73vbtmzutr3gjereg25kd6aq6s6ilridgextq"
+    },
+    {
+      "id": "dag-cbor-arrays-and-empty-structures",
+      "description": "Arrays preserve element order; empty arrays, empty objects, empty strings, and zero integers encode deterministically.",
+      "input": {
+        "list": [
+          3,
+          1,
+          2
+        ],
+        "emptyList": [],
+        "emptyObj": {},
+        "emptyStr": "",
+        "zero": 0
+      },
+      "dagCborHex": "a5646c69737483030102647a65726f0068656d7074794f626aa068656d7074795374726069656d7074794c69737480",
+      "cid": "bafyreieddd6pg6r6ymtem3wkazgjxb77gp4w2co5unrfn3fdodsiteaqji"
+    }
+  ],
+  "messageAndRecordIds": [
+    {
+      "id": "records-write-initial",
+      "description": "Initial RecordsWrite: Entry ID equals recordId; adding/removing top-level encodedData leaves messageCid unchanged.",
+      "author": "did:jwk:eyJjcnYiOiJFZDI1NTE5Iiwia3R5IjoiT0tQIiwieCI6Ii1nLThSZkhZMjRfUk8zc01MQUFNdFlNeUxXdFJqT0tSbWJtRmNtTmREV00iLCJraWQiOiJMS3BzMVp6V09QektCRnAxOUpIWWs1ZUp3VV9BOHJmazk3ODBVNFFGMWRzIn0",
+      "message": {
+        "recordId": "bafyreiaj6yxj3mnph22bcenzmgwekviv6t6wqgh7f5qu7fbgslek5h7z6u",
+        "descriptor": {
+          "interface": "Records",
+          "method": "Write",
+          "module": "https://example.com/modules/notes",
+          "modulePath": "note",
+          "dataCid": "bafkreigewcixq4mi3wsquaubgrndyhekkmnr7hfi5nvneww7d7zks7n64i",
+          "dataSize": 11,
+          "dateCreated": "2026-06-01T00:00:00.000000Z",
+          "messageTimestamp": "2026-06-01T00:00:00.000000Z",
+          "dataFormat": "text/plain"
+        },
+        "contextId": "bafyreiaj6yxj3mnph22bcenzmgwekviv6t6wqgh7f5qu7fbgslek5h7z6u",
+        "authorization": {
+          "signature": {
+            "payload": "eyJyZWNvcmRJZCI6ImJhZnlyZWlhajZ5eGozbW5waDIyYmNlbnptZ3dla3ZpdjZ0NndxZ2g3ZjVxdTdmYmdzbGVrNWg3ejZ1IiwiZGVzY3JpcHRvckNpZCI6ImJhZnlyZWlocHEzb21iaXhkcmpmNmp6Y201NTNzem1ucWNra3ptZWk2cWhybGxpdTZ0NnhlNWw2NDVhIiwiY29udGV4dElkIjoiYmFmeXJlaWFqNnl4ajNtbnBoMjJiY2Vuem1nd2Vrdml2NnQ2d3FnaDdmNXF1N2ZiZ3NsZWs1aDd6NnUifQ",
+            "signatures": [
+              {
+                "protected": "eyJraWQiOiJkaWQ6andrOmV5SmpjbllpT2lKRlpESTFOVEU1SWl3aWEzUjVJam9pVDB0UUlpd2llQ0k2SWkxbkxUaFNaa2haTWpSZlVrOHpjMDFNUVVGTmRGbE5lVXhYZEZKcVQwdFNiV0p0Um1OdFRtUkVWMDBpTENKcmFXUWlPaUpNUzNCek1WcDZWMDlRZWt0Q1JuQXhPVXBJV1dzMVpVcDNWVjlCT0hKbWF6azNPREJWTkZGR01XUnpJbjAjMCIsImFsZyI6IkVkRFNBIn0",
+                "signature": "Qopqfxeg12xPqpbAxed7VFDPeHoHafwxTTrbAsV6eKqhPtgkgh2lR3zrlIMFvua3nxN22dfsi2augIk38ZmsCA"
+              }
+            ]
+          }
+        }
+      },
+      "encodedData": "SGVsbG8sIERXTiE",
+      "expectedMessageCid": "bafyreie5j55f4n4se7kcojeoe2n4qbvowvd7jli35qg33zpgbcwuc2zco4",
+      "expectedEntryId": "bafyreiaj6yxj3mnph22bcenzmgwekviv6t6wqgh7f5qu7fbgslek5h7z6u",
+      "expectedRecordId": "bafyreiaj6yxj3mnph22bcenzmgwekviv6t6wqgh7f5qu7fbgslek5h7z6u",
+      "isInitialWrite": true
+    },
+    {
+      "id": "records-write-update",
+      "description": "Update RecordsWrite: Entry ID differs from recordId; recordId stays fixed to the initial write Entry ID.",
+      "author": "did:jwk:eyJjcnYiOiJFZDI1NTE5Iiwia3R5IjoiT0tQIiwieCI6Ii1nLThSZkhZMjRfUk8zc01MQUFNdFlNeUxXdFJqT0tSbWJtRmNtTmREV00iLCJraWQiOiJMS3BzMVp6V09QektCRnAxOUpIWWs1ZUp3VV9BOHJmazk3ODBVNFFGMWRzIn0",
+      "message": {
+        "recordId": "bafyreiaj6yxj3mnph22bcenzmgwekviv6t6wqgh7f5qu7fbgslek5h7z6u",
+        "descriptor": {
+          "interface": "Records",
+          "method": "Write",
+          "module": "https://example.com/modules/notes",
+          "modulePath": "note",
+          "dataCid": "bafkreifkzghqumijwrapc7c7bz5rfgnbfpgetwfjuqyobwgmd4mhbivvee",
+          "dataSize": 19,
+          "dateCreated": "2026-06-01T00:00:00.000000Z",
+          "messageTimestamp": "2026-06-01T00:05:00.000000Z",
+          "dataFormat": "text/plain"
+        },
+        "contextId": "bafyreiaj6yxj3mnph22bcenzmgwekviv6t6wqgh7f5qu7fbgslek5h7z6u",
+        "authorization": {
+          "signature": {
+            "payload": "eyJyZWNvcmRJZCI6ImJhZnlyZWlhajZ5eGozbW5waDIyYmNlbnptZ3dla3ZpdjZ0NndxZ2g3ZjVxdTdmYmdzbGVrNWg3ejZ1IiwiZGVzY3JpcHRvckNpZCI6ImJhZnlyZWlmY21lZWw1a3h3eWx4d2F0NXZmdXRwbTM1b2Rhc3AzcnZpaXA2M3FtMjNtN2k2cGVmMnFtIiwiY29udGV4dElkIjoiYmFmeXJlaWFqNnl4ajNtbnBoMjJiY2Vuem1nd2Vrdml2NnQ2d3FnaDdmNXF1N2ZiZ3NsZWs1aDd6NnUifQ",
+            "signatures": [
+              {
+                "protected": "eyJraWQiOiJkaWQ6andrOmV5SmpjbllpT2lKRlpESTFOVEU1SWl3aWEzUjVJam9pVDB0UUlpd2llQ0k2SWkxbkxUaFNaa2haTWpSZlVrOHpjMDFNUVVGTmRGbE5lVXhYZEZKcVQwdFNiV0p0Um1OdFRtUkVWMDBpTENKcmFXUWlPaUpNUzNCek1WcDZWMDlRZWt0Q1JuQXhPVXBJV1dzMVpVcDNWVjlCT0hKbWF6azNPREJWTkZGR01XUnpJbjAjMCIsImFsZyI6IkVkRFNBIn0",
+                "signature": "AXVhfh3yCY7xZ_ZN_PzQhdYe9BeaiJoa20e6P0DEH6gZf38jy-VWlrYjU_NASF5fFr_DXzowO6Nj1PmzvJcMDg"
+              }
+            ]
+          }
+        }
+      },
+      "expectedMessageCid": "bafyreigrz34iqzhfxf7ttwacvsjr5k7xx4npbvwfm3vdkw6oqwrdmydelm",
+      "expectedEntryId": "bafyreifymdr454iet4qr357jfgu5vemf623qbgu6q2rfrnkky2xrvby4vm",
+      "expectedRecordId": "bafyreiaj6yxj3mnph22bcenzmgwekviv6t6wqgh7f5qu7fbgslek5h7z6u",
+      "isInitialWrite": false
+    },
+    {
+      "id": "records-write-with-embedded-delegated-grant",
+      "description": "Message CID removes ONLY top-level encodedData, keeping authorization.authorDelegatedGrant.encodedData intact. Computing delegatedGrantId over the grant on its own removes the grant top-level encodedData.",
+      "author": "did:jwk:eyJjcnYiOiJFZDI1NTE5Iiwia3R5IjoiT0tQIiwieCI6Ii1nLThSZkhZMjRfUk8zc01MQUFNdFlNeUxXdFJqT0tSbWJtRmNtTmREV00iLCJraWQiOiJMS3BzMVp6V09QektCRnAxOUpIWWs1ZUp3VV9BOHJmazk3ODBVNFFGMWRzIn0",
+      "signer": "did:jwk:eyJjcnYiOiJFZDI1NTE5Iiwia3R5IjoiT0tQIiwieCI6IkczWExORl9NSkUwNHhTY1c3Ny1xeEllYnhBS1BScTMxTHI4TjJ4S0ZmaXMiLCJraWQiOiJYbm5qek5ITWpLQzk4dE1md2RZWUZybWI4NVp6Y08xS2Y4NGxEVE5STWFFIn0",
+      "message": {
+        "recordId": "bafyreiax7b22diaysoyumi6owjsxcm24m5hrmfpsdpxfpsgptldrei2clu",
+        "descriptor": {
+          "interface": "Records",
+          "method": "Write",
+          "module": "https://example.com/modules/notes",
+          "modulePath": "note",
+          "dataCid": "bafkreigewcixq4mi3wsquaubgrndyhekkmnr7hfi5nvneww7d7zks7n64i",
+          "dataSize": 11,
+          "dateCreated": "2026-06-01T00:10:00.000000Z",
+          "messageTimestamp": "2026-06-01T00:10:00.000000Z",
+          "dataFormat": "text/plain"
+        },
+        "contextId": "bafyreiax7b22diaysoyumi6owjsxcm24m5hrmfpsdpxfpsgptldrei2clu",
+        "authorization": {
+          "signature": {
+            "payload": "eyJyZWNvcmRJZCI6ImJhZnlyZWlheDdiMjJkaWF5c295dW1pNm93anN4Y20yNG01aHJtZnBzZHB4ZnBzZ3B0bGRyZWkyY2x1IiwiZGVzY3JpcHRvckNpZCI6ImJhZnlyZWljb3p0dG1ldmlsdTdubnJhZ2tjamxzd3ZuM2puaXI2aHB5a2hmZXlnNHlrcWR5cnkzY3dlIiwiY29udGV4dElkIjoiYmFmeXJlaWF4N2IyMmRpYXlzb3l1bWk2b3dqc3hjbTI0bTVocm1mcHNkcHhmcHNncHRsZHJlaTJjbHUiLCJkZWxlZ2F0ZWRHcmFudElkIjoiYmFmeXJlaWRhazVybzdzY21zazdjdnNqamFpNHF1M2FyMmRjeTJ2Z3N5ZWt1eXlrN3VtZmlyazR3dWUifQ",
+            "signatures": [
+              {
+                "protected": "eyJraWQiOiJkaWQ6andrOmV5SmpjbllpT2lKRlpESTFOVEU1SWl3aWEzUjVJam9pVDB0UUlpd2llQ0k2SWtjeldFeE9SbDlOU2tVd05IaFRZMWMzTnkxeGVFbGxZbmhCUzFCU2NUTXhUSEk0VGpKNFMwWm1hWE1pTENKcmFXUWlPaUpZYm01cWVrNUlUV3BMUXprNGRFMW1kMlJaV1VaeWJXSTROVnA2WTA4eFMyWTROR3hFVkU1U1RXRkZJbjAjMCIsImFsZyI6IkVkRFNBIn0",
+                "signature": "-cwjUSG1MrnIyGvN6OogGfNk0TZmzeN2FVrkEJIV-5gxGIubcRbEG6atnA2Co4D_E_pWL2OUpaXYvJbzMzjhBw"
+              }
+            ]
+          },
+          "authorDelegatedGrant": {
+            "recordId": "bafyreid7pp3tkdtboiobhxuorkse6ee23c5plrqi7lk2kmscvtnb6zfcxa",
+            "descriptor": {
+              "interface": "Records",
+              "method": "Write",
+              "module": "https://identity.foundation/dwn/permissions",
+              "modulePath": "grant",
+              "recipient": "did:jwk:eyJjcnYiOiJFZDI1NTE5Iiwia3R5IjoiT0tQIiwieCI6IkczWExORl9NSkUwNHhTY1c3Ny1xeEllYnhBS1BScTMxTHI4TjJ4S0ZmaXMiLCJraWQiOiJYbm5qek5ITWpLQzk4dE1md2RZWUZybWI4NVp6Y08xS2Y4NGxEVE5STWFFIn0",
+              "tags": {
+                "module": "https://example.com/modules/notes"
+              },
+              "dataCid": "bafkreifcefphhftddjxl7gddh4uj5yc475pi4genkgfx754ncelfjvjtm4",
+              "dataSize": 156,
+              "dateCreated": "2026-06-01T00:00:00.000000Z",
+              "messageTimestamp": "2026-06-01T00:00:00.000000Z",
+              "dataFormat": "application/json"
+            },
+            "contextId": "bafyreid7pp3tkdtboiobhxuorkse6ee23c5plrqi7lk2kmscvtnb6zfcxa",
+            "authorization": {
+              "signature": {
+                "payload": "eyJyZWNvcmRJZCI6ImJhZnlyZWlkN3BwM3RrZHRib2lvYmh4dW9ya3NlNmVlMjNjNXBscnFpN2xrMmttc2N2dG5iNnpmY3hhIiwiZGVzY3JpcHRvckNpZCI6ImJhZnlyZWlmank3eTZ1enNuYWJjZ2RkNHU1eGZxajN5ZGJkMnpwNnhtcm0yZXA1M21lYWp1Y3Z6cjd1IiwiY29udGV4dElkIjoiYmFmeXJlaWQ3cHAzdGtkdGJvaW9iaHh1b3Jrc2U2ZWUyM2M1cGxycWk3bGsya21zY3Z0bmI2emZjeGEifQ",
+                "signatures": [
+                  {
+                    "protected": "eyJraWQiOiJkaWQ6andrOmV5SmpjbllpT2lKRlpESTFOVEU1SWl3aWEzUjVJam9pVDB0UUlpd2llQ0k2SWkxbkxUaFNaa2haTWpSZlVrOHpjMDFNUVVGTmRGbE5lVXhYZEZKcVQwdFNiV0p0Um1OdFRtUkVWMDBpTENKcmFXUWlPaUpNUzNCek1WcDZWMDlRZWt0Q1JuQXhPVXBJV1dzMVpVcDNWVjlCT0hKbWF6azNPREJWTkZGR01XUnpJbjAjMCIsImFsZyI6IkVkRFNBIn0",
+                    "signature": "n_Atm4A88Rt_3yqZeMZgM_wyFXnmDwzNnVQIo3Q6grOLnJiYvbbVw8xzeaW_6U0LZbZPKFK_qD7X966SSdfnAg"
+                  }
+                ]
+              }
+            },
+            "encodedData": "eyJkYXRlRXhwaXJlcyI6IjIwMjYtMDYtMDJUMDA6MDA6MDAuMDAwMDAwWiIsImRlbGVnYXRlZCI6dHJ1ZSwic2NvcGUiOnsiaW50ZXJmYWNlIjoiUmVjb3JkcyIsIm1ldGhvZCI6IldyaXRlIiwibW9kdWxlIjoiaHR0cHM6Ly9leGFtcGxlLmNvbS9tb2R1bGVzL25vdGVzIn19"
+          }
+        }
+      },
+      "expectedMessageCid": "bafyreiaimk3odpv5ggndrwahdjlxsbwtorkwa7l7zpneu265mbgc2vpmki",
+      "expectedDelegatedGrantId": "bafyreidak5ro7scmsk7cvsjjai4qu3ar2dcy2vgsyekuyyk7umfirk4wue"
+    }
+  ],
+  "dataCids": [
+    {
+      "id": "data-cid-empty",
+      "description": "0-byte payload uses CIDv1 raw codec (0x55) over SHA-256 of empty bytes.",
+      "dataSize": 0,
+      "dataBase64Url": "",
+      "codec": "raw (0x55)",
+      "expectedDataCid": "bafkreihdwdcefgh4dqkjv67uzcmw7ojee6xedzdetojuzjevtenxquvyku"
+    },
+    {
+      "id": "data-cid-hello",
+      "description": "Small UTF-8 payload (\"Hello, DWN!\", 11 bytes) uses CIDv1 raw codec (0x55).",
+      "dataSize": 11,
+      "dataUtf8": "Hello, DWN!",
+      "dataBase64Url": "SGVsbG8sIERXTiE",
+      "codec": "raw (0x55)",
+      "expectedDataCid": "bafkreigewcixq4mi3wsquaubgrndyhekkmnr7hfi5nvneww7d7zks7n64i"
+    },
+    {
+      "id": "data-cid-raw-max-boundary",
+      "description": "Exact 262,144-byte (256 KiB) payload of repeated 0x42 bytes stays a single CIDv1 raw (0x55) block.",
+      "dataSize": 262144,
+      "generator": {
+        "type": "repeatByte",
+        "byteHex": "42",
+        "length": 262144
+      },
+      "codec": "raw (0x55)",
+      "expectedDataCid": "bafkreiclbu3vuyk4aoblj6kywshehz7tk22pzldw4iccgkkk3qd3rvexny"
+    },
+    {
+      "id": "data-cid-unixfs-2-chunk-boundary",
+      "description": "Exact 262,145-byte (256 KiB + 1 byte) payload of repeated 0x42 bytes switches to balanced UnixFS v1 dag-pb (0x70) with 2 raw leaves (262,144 + 1 bytes). Exact root dag-pb protobuf bytes are included for clean-room verification.",
+      "dataSize": 262145,
+      "generator": {
+        "type": "repeatByte",
+        "byteHex": "42",
+        "length": 262145
+      },
+      "codec": "dag-pb (0x70)",
+      "expectedDataCid": "bafybeign3ief2sy3vmyl34a42aasbmos3rs2rmvz2ou24mzni7clr7he6u",
+      "leafBlocks": [
+        {
+          "cid": "bafkreiclbu3vuyk4aoblj6kywshehz7tk22pzldw4iccgkkk3qd3rvexny",
+          "byteLength": 262144,
+          "codec": "raw (0x55)"
+        },
+        {
+          "cid": "bafkreig7pzyokaqvit2igs564zfj4n4j726ex2auodpwfhfnnxnqgmqklq",
+          "byteLength": 1,
+          "codec": "raw (0x55)"
+        }
+      ],
+      "rootDagPbBlockHex": "122c0a24015512204b0d375a615c0382b4f958b48e43e7f356b4fcac76e20423294adc07b8d4976e120018808010122a0a2401551220df7e70e5021544f4834bbee64a9e3789febc4be81470df629cad6ddb03320a5c120018010a0c080218818010208080102001"
+    },
+    {
+      "id": "data-cid-unixfs-3-chunk-pattern",
+      "description": "600,000-byte payload where byte[i] = i & 0xff produces a balanced UnixFS v1 dag-pb (0x70) root linking 3 raw leaves (262,144 + 262,144 + 75,712 bytes).",
+      "dataSize": 600000,
+      "generator": {
+        "type": "incrementingByteMod256",
+        "length": 600000
+      },
+      "codec": "dag-pb (0x70)",
+      "expectedDataCid": "bafybeigcsrlyo35x6t2m2zoobktxg4iuc4x5tots3przzug7tddwczujai",
+      "leafBlocks": [
+        {
+          "cid": "bafkreibdci4uxwmvixm54ey4etx3paphmwwbv3beh4xnsndvs6tzhjav5e",
+          "byteLength": 262144,
+          "codec": "raw (0x55)"
+        },
+        {
+          "cid": "bafkreihzjugaldhn4zw426s4httzqucnwh4il2w3uocbufikfd3yc26kam",
+          "byteLength": 75712,
+          "codec": "raw (0x55)"
+        }
+      ],
+      "rootDagPbBlockHex": "122c0a24015512202312394bd99545d9de131c24efb781e765ac1aec243f2ed9347597a793a415e9120018808010122c0a24015512202312394bd99545d9de131c24efb781e765ac1aec243f2ed9347597a793a415e9120018808010122c0a2401551220f94d0c058cede66dcd7a5c3ce798504db1f885eadba3841a150a28f7816bca03120018c0cf040a12080218c0cf24208080102080801020c0cf04"
+    }
+  ]
+}
