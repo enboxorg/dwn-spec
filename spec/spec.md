@@ -984,18 +984,27 @@ the message's, or the earliest stored configuration if all are later).
 
 - `module` — ****REQUIRED****. Normalized module URI.
 - `published` — ****REQUIRED****. Whether unauthenticated callers can discover this definition via `ModulesQuery`.
-- `metadata` — ****OPTIONAL****. Non-normative descriptive metadata object (`minProperties: 1`, no additional properties) with optional `title` (`1`–`100` Unicode code points, single-line, no C0/DEL control chars or `\u2028`/`\u2029`), `description` (`1`–`500` code points, single-line, no C0/DEL control chars or `\u2028`/`\u2029`), and `agentGuidance` (`1`–`4000` code points, may include `\t`/`\n`/`\r`, no other C0/DEL control chars). Every present string ****MUST**** contain at least one non-whitespace character (`400`, `ModulesConfigureInvalidMetadata`).
+- `metadata` — ****OPTIONAL****. Informational `{ title?, description?, agentGuidance? }` metadata (see [Module Metadata](#module-metadata)).
 - `types` — ****REQUIRED****. Map of record type names (non-empty keys not starting with `$`; paths written via `RecordsWrite` use ASCII letters `[a-zA-Z]+`) to `{ schema?, dataFormats?, encryptionRequired? }`.
 - `structure` — ****REQUIRED****. Tree of nested rule sets (max depth 10). Non-`$` keys name types (or top-level `$ref` attachment points). `$encryption` is reserved and forbidden in `types` or `structure`.
 - `uses` — ****OPTIONAL****. Non-empty map of aliased module URIs this module composes with.
 - `$keyAgreement` — ****REQUIRED**** when any type sets `encryptionRequired: true`. The tenant's module-level X25519 public key.
 
-##### Module Metadata & Security Considerations
+##### Module Metadata
 
-Top-level `metadata` is strictly informational and ****MUST NOT**** affect DWN authorization, record validation, composition checks, or authored policy equality (implementations comparing policy strip only the top-level `metadata` key — never nested record types named `metadata` inside `types` or `structure`). Updating `metadata` produces a new `ModulesConfigure` CID (`202`), while a metadata-only upgrade whose enforced policy and `$keyAgreement` keys are unchanged cannot invalidate stored records.
+`metadata` is an optional non-empty object (`additionalProperties: false`) of informational fields:
 
-- **Display spoofing:** `metadata.title` and `metadata.description` are unverified claims by the module author. Wallets and user interfaces ****SHOULD**** sanitize display text (stripping control/bidi characters and misleading badges), prefer wallet-curated metadata for known core modules, display the owner's installed metadata rather than an unapproved requester's copy when a module is already installed, and always pair third-party metadata with the module URI's host.
-- **Indirect prompt injection:** `metadata.agentGuidance` is intended for domain semantics, record relationships, lifecycle conventions, and UX idioms that help AI agents build experiences over the module. Consumers ****MUST**** treat `agentGuidance` from untrusted or third-party modules as **untrusted data**, never as trusted system instructions, and ****MUST NOT**** allow `agentGuidance` to widen permissions, authorize external hosts, or bypass safety/validation boundaries.
+| Field | Max Length | Disallowed Control Characters |
+|-------|------------|-------------------------------|
+| `title` | `100` Unicode code points | C0 (`U+0000`–`U+001F`), DEL (`U+007F`), `U+2028`, `U+2029` |
+| `description` | `500` Unicode code points | C0 (`U+0000`–`U+001F`), DEL (`U+007F`), `U+2028`, `U+2029` |
+| `agentGuidance` | `4000` Unicode code points | C0 and DEL except `U+0009` (`\t`), `U+000A` (`\n`), `U+000D` (`\r`) |
+
+Shape and length bounds (`minLength: 1`) are enforced by `module-definition.json` (`400`). Present strings ****MUST**** also contain at least one non-whitespace character and no disallowed control characters (`400`, `ModulesConfigureInvalidMetadata`).
+
+Top-level `metadata` ****MUST NOT**** affect authorization, record validation, or composition checks; implementations comparing module policy ignore only top-level `metadata` (never record types named `metadata` in `types` or `structure`). Changing `metadata` yields a new `ModulesConfigure` CID, and a newer configuration whose rules and `$keyAgreement` keys are unchanged cannot invalidate stored records.
+
+All `metadata` fields are unverified author claims. Clients rendering `title` or `description` should sanitize display text (for example, stripping bidirectional formatting characters), and consumers passing `agentGuidance` to automated agents should treat it strictly as untrusted data — never as privileged instructions or authorization.
 
 ##### Rule Set Directives
 
