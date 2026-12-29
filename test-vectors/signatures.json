@@ -261,6 +261,37 @@
           }
         }
       }
+    },
+    {
+      "id": "invalid-alg-crv-mismatch",
+      "description": "Ed25519 signing key paired with protected header alg=\"ES256\" is rejected (401) even when raw Ed25519 signature bytes are valid over the signing input.",
+      "tenant": "did:jwk:eyJjcnYiOiJFZDI1NTE5Iiwia3R5IjoiT0tQIiwieCI6Ii1nLThSZkhZMjRfUk8zc01MQUFNdFlNeUxXdFJqT0tSbWJtRmNtTmREV00iLCJraWQiOiJMS3BzMVp6V09QektCRnAxOUpIWWs1ZUp3VV9BOHJmazk3ODBVNFFGMWRzIn0",
+      "message": {
+        "descriptor": {
+          "interface": "Records",
+          "method": "Query",
+          "messageTimestamp": "2026-06-01T00:00:00.000000Z",
+          "filter": {
+            "module": "https://example.com/modules/notes"
+          }
+        },
+        "authorization": {
+          "signature": {
+            "payload": "eyJkZXNjcmlwdG9yQ2lkIjoiYmFmeXJlaWh6bGdhZHhtYWtkM3luY3N3M2RhcnVzajd6cWVmejZ4ZHM2cHV0eHlucGN1aDc2dmE2amkifQ",
+            "signatures": [
+              {
+                "protected": "eyJraWQiOiJkaWQ6andrOmV5SmpjbllpT2lKRlpESTFOVEU1SWl3aWEzUjVJam9pVDB0UUlpd2llQ0k2SWkxbkxUaFNaa2haTWpSZlVrOHpjMDFNUVVGTmRGbE5lVXhYZEZKcVQwdFNiV0p0Um1OdFRtUkVWMDBpTENKcmFXUWlPaUpNUzNCek1WcDZWMDlRZWt0Q1JuQXhPVXBJV1dzMVpVcDNWVjlCT0hKbWF6azNPREJWTkZGR01XUnpJbjAjMCIsImFsZyI6IkVTMjU2In0",
+                "signature": "wd5Eq47zCte0cKlGuNJbw_HqxGAvIuhPsSGRtfaHrO0YxWBf7HVzP_i_UhwMN_PoA3lm_HaoozY9SIGYZjKYBw"
+              }
+            ]
+          }
+        }
+      },
+      "expect": {
+        "status": {
+          "code": 401
+        }
+      }
     }
   ]
 }
