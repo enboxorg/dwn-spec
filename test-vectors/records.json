@@ -1824,6 +1824,113 @@
               "bafyreidgk7be63n4xo2qgex7wnh52frqfdepmwwwaorx7anecudv6nckvq"
             ]
           }
+        },
+        {
+          "name": "reject-number-range-gt-and-gte-400",
+          "operation": "processMessage",
+          "message": {
+            "descriptor": {
+              "interface": "Records",
+              "method": "Query",
+              "messageTimestamp": "2026-06-01T00:03:20.000000Z",
+              "filter": {
+                "module": "https://example.com/modules/blog",
+                "modulePath": "post",
+                "dataSize": {
+                  "gt": 2,
+                  "gte": 3
+                }
+              }
+            },
+            "authorization": {
+              "signature": {
+                "payload": "eyJkZXNjcmlwdG9yQ2lkIjoiYmFmeXJlaWRuNmZ1N2w3eWllaXlidWJxb2l4NzY1cW1pNWpjY3ZpMnZndnlqbHluZXpyemdkdWVrbnkifQ",
+                "signatures": [
+                  {
+                    "protected": "eyJraWQiOiJkaWQ6andrOmV5SmpjbllpT2lKRlpESTFOVEU1SWl3aWEzUjVJam9pVDB0UUlpd2llQ0k2SWkxbkxUaFNaa2haTWpSZlVrOHpjMDFNUVVGTmRGbE5lVXhYZEZKcVQwdFNiV0p0Um1OdFRtUkVWMDBpTENKcmFXUWlPaUpNUzNCek1WcDZWMDlRZWt0Q1JuQXhPVXBJV1dzMVpVcDNWVjlCT0hKbWF6azNPREJWTkZGR01XUnpJbjAjMCIsImFsZyI6IkVkRFNBIn0",
+                    "signature": "P0qwOr0XlGPDjoLyyntioJutv2HfgYBhbgnH7171m6cJXChlW_OgCLjD3hsyfHuOIzxaSjLrXCkT2AQscTAZBg"
+                  }
+                ]
+              }
+            }
+          },
+          "expect": {
+            "status": {
+              "code": 400
+            }
+          }
+        },
+        {
+          "name": "reject-string-range-lt-and-lte-400",
+          "operation": "processMessage",
+          "message": {
+            "descriptor": {
+              "interface": "Records",
+              "method": "Query",
+              "messageTimestamp": "2026-06-01T00:03:30.000000Z",
+              "filter": {
+                "module": "https://example.com/modules/blog",
+                "modulePath": "post",
+                "tags": {
+                  "category": {
+                    "lt": "m",
+                    "lte": "n"
+                  }
+                }
+              }
+            },
+            "authorization": {
+              "signature": {
+                "payload": "eyJkZXNjcmlwdG9yQ2lkIjoiYmFmeXJlaWVqa2diZ2k1ZzZxbDI0bGJzZXI2Z2Fub3Y0c2NqYWpmc2hodXMzcDNzeTU0ZGZqMzdvYjQifQ",
+                "signatures": [
+                  {
+                    "protected": "eyJraWQiOiJkaWQ6andrOmV5SmpjbllpT2lKRlpESTFOVEU1SWl3aWEzUjVJam9pVDB0UUlpd2llQ0k2SWkxbkxUaFNaa2haTWpSZlVrOHpjMDFNUVVGTmRGbE5lVXhYZEZKcVQwdFNiV0p0Um1OdFRtUkVWMDBpTENKcmFXUWlPaUpNUzNCek1WcDZWMDlRZWt0Q1JuQXhPVXBJV1dzMVpVcDNWVjlCT0hKbWF6azNPREJWTkZGR01XUnpJbjAjMCIsImFsZyI6IkVkRFNBIn0",
+                    "signature": "LenoFJ1FyDg-IGAXHXvEXo79fX79ZxMiG6GvV1pDd2KfIwCCbY5dAjY0V0lVc7yAo8qwtzjNDhmXiurtEKAiDw"
+                  }
+                ]
+              }
+            }
+          },
+          "expect": {
+            "status": {
+              "code": 400
+            }
+          }
+        },
+        {
+          "name": "reject-published-false-with-datePublished-400",
+          "operation": "processMessage",
+          "message": {
+            "descriptor": {
+              "interface": "Records",
+              "method": "Query",
+              "messageTimestamp": "2026-06-01T00:03:40.000000Z",
+              "filter": {
+                "module": "https://example.com/modules/blog",
+                "modulePath": "post",
+                "published": false,
+                "datePublished": {
+                  "from": "2026-06-01T00:00:00.000000Z"
+                }
+              }
+            },
+            "authorization": {
+              "signature": {
+                "payload": "eyJkZXNjcmlwdG9yQ2lkIjoiYmFmeXJlaWZoN2pzMnh6dXhqd2NscDNjeWVscXRyNzU1YmRkYmVvdHRxamNhN3lvc3Nuc3d5dTZxb20ifQ",
+                "signatures": [
+                  {
+                    "protected": "eyJraWQiOiJkaWQ6andrOmV5SmpjbllpT2lKRlpESTFOVEU1SWl3aWEzUjVJam9pVDB0UUlpd2llQ0k2SWkxbkxUaFNaa2haTWpSZlVrOHpjMDFNUVVGTmRGbE5lVXhYZEZKcVQwdFNiV0p0Um1OdFRtUkVWMDBpTENKcmFXUWlPaUpNUzNCek1WcDZWMDlRZWt0Q1JuQXhPVXBJV1dzMVpVcDNWVjlCT0hKbWF6azNPREJWTkZGR01XUnpJbjAjMCIsImFsZyI6IkVkRFNBIn0",
+                    "signature": "PXccQHI-oYj9tRhMj8m24i5Xcn88Nmdurlw4m9FQ4R4zGuvbP3L6qj9pDJqU1M9gDdNLalQ8BMinqgp1V9mQAg"
+                  }
+                ]
+              }
+            }
+          },
+          "expect": {
+            "status": {
+              "code": 400
+            }
+          }
         }
       ]
     },

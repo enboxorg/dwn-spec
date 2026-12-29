@@ -1,4 +1,5 @@
 {
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://identity.foundation/dwn/json-schemas/records-write-data-encoded.json",
   "$ref": "https://identity.foundation/dwn/json-schemas/records-write-unidentified.json",
   "unevaluatedProperties": false,

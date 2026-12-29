@@ -263,7 +263,7 @@
         "messageTimestamp",
         "dataFormat"
       ],
-      "dependencies": {
+      "dependentRequired": {
         "parentId": [
           "module"
         ]
