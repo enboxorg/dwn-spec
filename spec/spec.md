@@ -503,14 +503,16 @@ message and under what authority:
 
 #### Signatures
 
-Each signature is a General JWS with exactly one entry in `signatures`:
+Each signature is a General JWS with `payload` and `signatures` required, and
+exactly one entry in `signatures` (each requiring `protected` and `signature`):
 
-- The `protected` header ****MUST**** specify `alg` and `kid`, where `kid` is a DID URL (`<did>#<fragment>`) identifying a verification method in the signing DID's document.
+- The `protected` header ****MUST**** decode to a JSON object with a non-empty string `kid` (a DID URL `<did>#<fragment>` identifying a verification method in the signing DID's document) and a non-empty supported `alg` (`EdDSA`, `ES256K`, or `ES256`).
 - The `payload` ****MUST**** be the base64url-encoded JSON [signature payload](#signature-payloads).
 
-To verify a signature, the node resolves the DID in `kid`, locates the matching
-verification method (`JsonWebKey` or `JsonWebKey2020`) in `verificationMethod`
-(matching full `kid` or relative `#<fragment>`), and verifies the signature:
+To verify a signature, the node:
+1. resolves the DID in `kid` and locates a `JsonWebKey` or `JsonWebKey2020` entry in `verificationMethod` whose `id` equals `kid`, or starts with `#` such that `<did><method.id>` equals `kid` (never arbitrary suffix matching);
+2. confirms the protected header `alg` strictly matches the public key's `crv` (`401` on mismatch); and
+3. verifies the signature per the table below:
 
 | Curve | JWS Algorithm | Verification |
 |-------|-------|--------------|
@@ -545,8 +547,14 @@ message is rejected with status `400`.
 
 #### Delegation, Owner Signatures, and Attestations
 
-- **Delegation:** To act on a grantor's behalf, a delegate embeds the complete grant record (including `encodedData`) in `authorDelegatedGrant` and sets `delegatedGrantId` in the signature payload to that grant's message CID. Both fields ****MUST**** appear together, the grant ****MUST**** have `delegated: true`, and its `recipient` ****MUST**** be the signer (`400` otherwise). The node verifies the grant's signature, validity window, revocation status, and scope (`401` on failure). A delegated grant establishes *who the author is*; the author must still satisfy the operation's authorization rules on the tenant's node. Accordingly, `authorDelegatedGrant` may be combined with `permissionGrantId` or `moduleRole` (both checks run independently: delegation establishes `author`, then normal authorization evaluates the grant or role for that `author`). For `ModulesQuery` and tenant-feed `Messages` requests, delegates authorize directly via `permissionGrantId` or `permissionGrantIds` rather than embedding `authorDelegatedGrant`. `ownerDelegatedGrant` works identically for `ownerSignature`.
-- **Owner Signature:** A tenant may attach `ownerSignature` to a `RecordsWrite` authored by another DID to store it in the tenant's own node. If the owner (or grantor of `ownerDelegatedGrant`) is the tenant, the write is authorized; otherwise it is rejected with `401`. Adding `ownerSignature` changes the message CID without changing the record's `recordId` or author.
+- **Delegation:** To act on a grantor's behalf, a delegate embeds the complete grant record (including `encodedData`) in `authorDelegatedGrant` and sets `delegatedGrantId` in the signature payload to that grant's message CID. `ModulesConfigure` enforces the same delegated-grant checks as `Records` methods; `ownerDelegatedGrant` requires `ownerSignature` and follows the same steps. A node processes an embedded delegated grant in three steps:
+  1. **Parse and reference checks (`400`):**
+     - `authorDelegatedGrant` and `delegatedGrantId` ****MUST**** appear together; the grant ****MUST**** be a root Permissions grant (`module: "https://identity.foundation/dwn/permissions"`, `modulePath: "grant"`, `parentId` omitted, `dataFormat: "application/json"`, no nested `authorDelegatedGrant`).
+     - `0 <= dataSize <= 10000` decoded bytes (at most `13,334` unpadded base64url characters in `encodedData`), and `encodedData` ****MUST**** decode to `dataSize` bytes of valid `PermissionGrantData` JSON with `delegated: true`.
+     - `descriptor.recipient` ****MUST**** equal the signer, and the grant's message CID ****MUST**** equal `delegatedGrantId`.
+  2. **Authentication and grant checks (`401`):** Verify that the embedded grant is an [[ref:Initial Write]] (Entry ID equal to `recordId`), its decoded `encodedData` bytes match `descriptor.dataCid`, the grantor's signature is valid, and the grant is active, unrevoked, and covers the operation and conditions.
+  3. **Operation authorization:** `authorDelegatedGrant` establishes the grantor as the `author`, whereas `ownerDelegatedGrant` establishes the grantor as the `owner` (leaving the original `author` unchanged). Delegation proves only who is acting; the grantor must still satisfy the operation's authorization rules (so `authorDelegatedGrant` may combine independently with `permissionGrantId` or `moduleRole`). For `ModulesQuery` and tenant-feed `Messages` requests, delegates authorize directly via `permissionGrantId` or `permissionGrantIds` rather than embedding `authorDelegatedGrant`.
+- **Owner Signature:** A tenant may attach `ownerSignature` to a `RecordsWrite` authored by another DID to store it in the tenant's own node. The owner (or grantor of `ownerDelegatedGrant`) ****MUST**** be the tenant (`401` otherwise), and write authorization follows the ordered [`RecordsWrite`](#recordswrite) rules. Adding `ownerSignature` changes the message CID without changing the record's `recordId` or author.
 - **Attestation:** A `RecordsWrite` ****MAY**** include an optional third-party `attestation` — a single-signature General JWS whose payload is `{ "descriptorCid": "<cid>" }`. Attestations do not confer write authority, but can be queried via the `attester` filter.
 
 ### Replies and Status Codes
@@ -588,7 +596,7 @@ Every reply carries `status` plus the method-specific top-level fields below (qu
 | Method | Success Status | Additional Reply Properties | Structured Error / Non-200 Properties |
 |--------|----------------|-----------------------------|---------------------------------------|
 | `RecordsWrite` | `202`, `204` | `position` | — |
-| `RecordsRead` | `200` | `entry` (`{ recordsWrite, initialWrite?, data }`), `roleRecordId?`, `support?` (omits `entry.data`) | `404` deleted: `entry` (`{ recordsDelete, initialWrite }`), `roleRecordId?`, `support?`; `410`: `entry` (`{ recordsWrite }`) |
+| `RecordsRead` | `200` | `entry` (`{ recordsWrite, initialWrite?, data \| encodedData? }`), `roleRecordId?`, `support?` (omits data) | `404` deleted: `entry` (`{ recordsDelete, initialWrite }`), `roleRecordId?`, `support?`; `410`: `entry` (`{ recordsWrite }`) |
 | `RecordsQuery` | `200` | `entries` (`[]` if empty), `cursor?` | — |
 | `RecordsCount` | `200` | `count` | — |
 | `RecordsSubscribe` | `200` | `subscription` (`{ id }`), `entries?` & `cursor?` (snapshot mode only) | `410`: `error` (`ProgressGap`) |
@@ -627,7 +635,7 @@ The Records interface manages application records. Every record belongs to a
   2. the current latest state (newest `RecordsWrite` or `RecordsDelete`), and
   3. when deleted, the newest retained `RecordsWrite` (without data) so filters and tombstones agree regardless of arrival order.
 
-  A stored `RecordsDelete` tombstone is indexed with the record's immutable fields from `initialWrite` (`module`, `modulePath`, `recipient`, `schema`, `parentId`, `dateCreated`, `contextId`), the mutable visibility fields (`tags`, `published`, `datePublished`) from the newest retained `RecordsWrite`, and the delete's own `author` and `descriptor`. All other superseded messages and unreferenced data are discarded atomically.
+  A stored `RecordsDelete` tombstone is indexed with the record's immutable fields from `initialWrite` (`module`, `modulePath`, `recipient`, `schema`, `parentId`, `dateCreated`, `contextId`), the mutable visibility fields (`tags`, `published`, `datePublished`) from the newest retained `RecordsWrite`, and the delete's own `author` and `descriptor`. All other superseded messages and unreferenced data are discarded atomically. Transitions to a record's latest state ****MUST**** be atomic so readers never observe more than one latest-state message for the same record; under concurrent writes or deletes, conflicting transitions re-evaluate conflict resolution and losers reply `409`.
 
 #### `RecordsWrite`
 
@@ -744,14 +752,14 @@ Returns a single matching record and its data stream.
 - `dateSort` — ****OPTIONAL****. Defaults to `updatedDescending`.
 - `permissionGrantId` — ****OPTIONAL****.
 - `includeReplicationSupport` — ****OPTIONAL****. Context-bootstrap extension defined in the [DWN Sync Protocol](https://dwn-sync-spec.pages.dev).
-- `authorization` — ****OPTIONAL**** (unsigned requests read published records only).
+- `authorization` — ****OPTIONAL****. Unsigned requests read `published: true` records and unpublished records whose module `$actions` grant `{ "who": "anyone", "can": ["read"] }` (such as permission revocations).
 
 **Point read vs. broad read:**
 - A filter naming `recordId` is a **point read**: it checks only that record and replies `401` if unauthorized, `404` if missing or hidden by `$recordLimit`.
 - Any other filter is a **broad read**: the node scans matches in `dateSort` order and returns the first readable, visible record, replying `404` if none is accessible (never disclosing unauthorized matches).
 
 **Replies:**
-- **Live record (`200`):** `entry: { recordsWrite, initialWrite?, data }` (`recordsWrite` omits `encodedData`; `initialWrite` is included when updated).
+- **Live record (`200`):** `entry: { recordsWrite, initialWrite?, data }` (`recordsWrite` omits `encodedData`; `initialWrite` is included when updated). Over non-streaming transports requesting inline data only (see [DWN Transport Protocol](https://dwn-transport-spec.pages.dev)), a live reply carries `entry.encodedData` when `<= 30,000` bytes instead of `entry.data`, or omits both with `200` for larger or unavailable out-of-band blobs. `includeReplicationSupport: true` takes precedence.
 - **Deleted record (`404`):** For authorized readers, `entry: { recordsDelete, initialWrite }` (authorized using the write preceding deletion).
 - **Not found (`404`):** No `entry`.
 - **Data unavailable (`410`):** Node holds the message but not its blob; returns `entry: { recordsWrite }`.
@@ -806,8 +814,8 @@ all specified properties:
 | `module`, `schema` | `string` | Exact normalized URI |
 | `modulePath` | `string` | Exact module path |
 | `contextId` | `string` | Context ID within the given prefix (at most 10 segments) |
-| `parentId` | `string \| string[]` | Direct parent record ID (non-empty unique array) |
-| `author`, `recipient` | `DID \| DID[]` | Record author or recipient (empty array ignored) |
+| `parentId` | `string \| string[]` | Direct parent record ID (non-empty unique array, max 100 items) |
+| `author`, `recipient` | `DID \| DID[]` | Record author or recipient (max 100 items; empty array ignored) |
 | `attester` | `DID` | Record attester |
 | `dataFormat`, `dataCid` | `string` | Exact media type or Data CID |
 | `dataSize` | range | `{ gt?, gte?, lt?, lte? }` (no mixing `gt`/`gte` or `lt`/`lte`) |
@@ -816,8 +824,8 @@ all specified properties:
 | `dateCreated`, `datePublished`, `dateUpdated` | date range | `{ from?, to? }` (`from` inclusive, `to` exclusive) |
 
 Invalid filter combinations are rejected with status `400`: combining
-`published: false` with `datePublished` or (on `RecordsQuery` and `RecordsRead`)
-a `published*` sort; and on `RecordsQuery`, `RecordsCount`, and
+`published: false` with `datePublished` or (on `RecordsQuery`, `RecordsRead`,
+and `RecordsSubscribe`) a `published*` sort; and on `RecordsQuery`, `RecordsCount`, and
 `RecordsSubscribe`, a `contextId` deeper than 10 segments, unnormalized
 `module`/`schema`, invoking `moduleRole` without `modulePath`, or querying a
 multi-segment `modulePath` without `parentId` or `contextId` (except
@@ -831,7 +839,7 @@ optional `cursor` when more results exist.
 **Visibility rules:**
 - **Unsigned:** Published records only (`published: false` rejected with `401`).
 - **Tenant (as author, directly or via delegate):** All matching records.
-- **Any other signed caller:** Published matches plus unpublished matches that the **author** authored, is `recipient` of, has an invoked `permissionGrantId` covering, or has an invoked role permitted to `read`. (Module `$actions` granting `read` to `anyone`, `author`, or `recipient` apply only to `RecordsRead`, not queries.)
+- **Any other signed caller:** Published matches plus unpublished matches that the **author** authored, is `recipient` of, has an invoked `permissionGrantId` covering, or has an invoked role permitted to `read`. (Module `$actions` granting `read` to `anyone`, `author`, or `recipient` apply only to `RecordsRead`, not queries.) If the filter excludes every record the caller is allowed to see, `RecordsQuery` returns `entries: []`, `RecordsCount` returns `count: 0`, and `RecordsSubscribe` returns an empty snapshot (or, in cursor mode, validates `cursor` with `410 ProgressGap` on failure and emits `eose`).
 - Both `$recordLimit` and [Encryption Control](#encryption-control) read visibility are enforced on query results.
 
 #### `RecordsCount`
@@ -888,7 +896,9 @@ valid tenant-issued `Records`/`Delete` grant, or module `$actions` (`delete` /
 
 A non-pruned tombstone still serves as a valid parent for child writes (such as
 out-of-order replicated children); a pruned record rejects new children.
-Deleting a role record immediately revokes that role.
+Deleting a role record immediately revokes that role. Accepted deletes reply
+`202` with `position`; deletes that lose conflict resolution (including
+concurrent delete races) reply `409`.
 
 #### Squash Writes
 
@@ -1322,16 +1332,22 @@ and match records *within* the specified path or context.
 ### Evaluating and Revoking Grants
 
 Whenever a message relies on a grant (invoked by ID from local storage or
-embedded as a delegated grant), the node verifies (`401` on failure):
+embedded as a delegated grant), the node looks up stored grants and revocations
+strictly within `interface: "Records"`, `module: "https://identity.foundation/dwn/permissions"`,
+and `modulePath: "grant"` / `"grant/revocation"`, and verifies (`401` on failure):
 1. **Parties:** Expected grantor and grantee match.
 2. **Validity window:** Message timestamp `t` satisfies `dateCreated <= t < dateExpires` (for live subscriptions, current wall time is used).
 3. **Revocation:** No stored revocation for the grant has `messageTimestamp <= t`.
 4. **Scope & conditions:** Interface, method, module/path/context bounds, and any `conditions.publication` rule match the operation.
 
-A **revocation** is a record at `grant/revocation` whose `parentId` is the grant
-ID (optional `{ description }` payload). When stored, the node purges all stored
-`Records` messages that invoked that grant whose `dateCreated` is at or after
-the revocation's `messageTimestamp` (earlier records remain intact).
+A **revocation** is a `grant/revocation` record whose `parentId` is the grant
+ID, whose `recipient` ****MUST**** equal the parent grant's `recipient`
+(grantee), and whose payload is an optional `{ description }` object. The node
+rejects with `400` on `recipient` mismatch and `401`
+(`GrantAuthorizationGrantMissing`) if the parent grant is not stored. When
+stored, the node purges all stored `Records` messages that invoked that grant
+whose `dateCreated` is at or after the revocation's `messageTimestamp` (earlier
+records remain intact).
 
 ## Encryption
 
@@ -1577,9 +1593,11 @@ derivation):
 }
 ```
 
-A node admits a grant key record only if the referenced `grantId` exists and is
-valid at `messageTimestamp`, the record's author is the grant's grantor,
-`recipient` is the grant's grantee, and the grant covers the delivered key:
+A node admits a grant key record only if:
+1. `grantId` exists and is valid at `messageTimestamp` (`401` with the corresponding `GrantAuthorizationGrant*` error code if missing, not yet active, expired, or revoked);
+2. the target module is installed whenever module-definition lookup is needed (`400`, `ModuleAuthorizationModuleNotFound`);
+3. the record's author is the grant's grantor and `recipient` is the grant's grantee; and
+4. the grant covers the delivered key:
 
 #### Grant Key Coverage
 

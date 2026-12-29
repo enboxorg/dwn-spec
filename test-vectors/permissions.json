@@ -552,7 +552,7 @@
     },
     {
       "id": "revocation-and-purge",
-      "description": "Writing a grant revocation purges previously stored Records messages under that grant with dateCreated >= revocation.messageTimestamp while preserving earlier records, and rejects subsequent use (401 GrantAuthorizationGrantRevoked).",
+      "description": "Writing a grant revocation requires recipient matching the grant grantee (400 on mismatch), purges previously stored Records messages under that grant with dateCreated >= revocation.messageTimestamp while preserving earlier records, and rejects subsequent use (401 GrantAuthorizationGrantRevoked).",
       "tenant": "did:jwk:eyJjcnYiOiJFZDI1NTE5Iiwia3R5IjoiT0tQIiwieCI6Ii1nLThSZkhZMjRfUk8zc01MQUFNdFlNeUxXdFJqT0tSbWJtRmNtTmREV00iLCJraWQiOiJMS3BzMVp6V09QektCRnAxOUpIWWs1ZUp3VV9BOHJmazk3ODBVNFFGMWRzIn0",
       "steps": [
         {
@@ -711,15 +711,57 @@
           }
         },
         {
-          "name": "revoke-grant-at-00-04",
+          "name": "reject-revocation-recipient-mismatch-400",
           "operation": "processMessage",
           "message": {
-            "recordId": "bafyreieofqph22dyzpb5pdy7mxc3452nnan6ukpiuhpn2yll2td6mmykti",
+            "recordId": "bafyreibost2xcb7535cxn2dnmgtwqqfa2hz6lxpgkoewkospd4ugmqghxe",
             "descriptor": {
               "interface": "Records",
               "method": "Write",
               "module": "https://identity.foundation/dwn/permissions",
               "modulePath": "grant/revocation",
+              "recipient": "did:jwk:eyJjcnYiOiJFZDI1NTE5Iiwia3R5IjoiT0tQIiwieCI6Inc1M3pjbkNIemg2M3o3RnE0eFJRM0RsMEVaWENQaldlWGNzVUhGdm84OWMiLCJraWQiOiJhaEpqc2NEUnEtRGY3OG5IcDF5QzVoX2pEMFZvWXVYQUZnNTN6VXdsSVd3In0",
+              "tags": {
+                "module": "https://example.com/modules/notes"
+              },
+              "parentId": "bafyreif2fycf63vafmyouqvfhxtewxeim22jxvawdkqpnzevmmxqpbh3si",
+              "dataCid": "bafkreiduj2pbuojy6rayamhxw6cggrg2q5y6bbap4q7nb7xpkuno5ffywy",
+              "dataSize": 33,
+              "dateCreated": "2026-06-01T00:03:50.000000Z",
+              "messageTimestamp": "2026-06-01T00:03:50.000000Z",
+              "dataFormat": "application/json"
+            },
+            "contextId": "bafyreif2fycf63vafmyouqvfhxtewxeim22jxvawdkqpnzevmmxqpbh3si/bafyreibost2xcb7535cxn2dnmgtwqqfa2hz6lxpgkoewkospd4ugmqghxe",
+            "authorization": {
+              "signature": {
+                "payload": "eyJyZWNvcmRJZCI6ImJhZnlyZWlib3N0MnhjYjc1MzVjeG4yZG5tZ3R3cXFmYTJoejZseHBna29ld2tvc3BkNHVnbXFnaHhlIiwiZGVzY3JpcHRvckNpZCI6ImJhZnlyZWlndW9kbXN1NGtycnY2ajVveGVqaGtjczJwYXBraGJ6d2trdWR2cHVycWdzcHJ1bjZ1ZTR5IiwiY29udGV4dElkIjoiYmFmeXJlaWYyZnljZjYzdmFmbXlvdXF2Zmh4dGV3eGVpbTIyanh2YXdka3Fwbnpldm1teHFwYmgzc2kvYmFmeXJlaWJvc3QyeGNiNzUzNWN4bjJkbm1ndHdxcWZhMmh6Nmx4cGdrb2V3a29zcGQ0dWdtcWdoeGUifQ",
+                "signatures": [
+                  {
+                    "protected": "eyJraWQiOiJkaWQ6andrOmV5SmpjbllpT2lKRlpESTFOVEU1SWl3aWEzUjVJam9pVDB0UUlpd2llQ0k2SWkxbkxUaFNaa2haTWpSZlVrOHpjMDFNUVVGTmRGbE5lVXhYZEZKcVQwdFNiV0p0Um1OdFRtUkVWMDBpTENKcmFXUWlPaUpNUzNCek1WcDZWMDlRZWt0Q1JuQXhPVXBJV1dzMVpVcDNWVjlCT0hKbWF6azNPREJWTkZGR01XUnpJbjAjMCIsImFsZyI6IkVkRFNBIn0",
+                    "signature": "HloqkCIuskXfZV1CZdFjHQKhhQ8KCZsNTIAHtV8a0qHF2JQLyZ2lr36Kx4PaNnMbHTeYPvvD4ER7hAMuIGraAQ"
+                  }
+                ]
+              }
+            }
+          },
+          "dataBase64Url": "eyJkZXNjcmlwdGlvbiI6IlJldm9rZWQgc2Vzc2lvbiJ9",
+          "expect": {
+            "status": {
+              "code": 400
+            }
+          }
+        },
+        {
+          "name": "revoke-grant-at-00-04",
+          "operation": "processMessage",
+          "message": {
+            "recordId": "bafyreibsx4i3q2etvxdugmxudh5ifnlz73lkodp64ggolsosnyxfieph5u",
+            "descriptor": {
+              "interface": "Records",
+              "method": "Write",
+              "module": "https://identity.foundation/dwn/permissions",
+              "modulePath": "grant/revocation",
+              "recipient": "did:jwk:eyJjcnYiOiJFZDI1NTE5Iiwia3R5IjoiT0tQIiwieCI6IkE2enEtNjUwaFhFakxaVUtOSUx6Zzk3Ukg5N3RWWXYzcHRnMW1kdGJUTE0iLCJraWQiOiI2WDM4bnMtSUJaOERPNUc0YUJ1cXFPM19pVk1odHV4cEJNVzN3ZmZTUXRjIn0",
               "tags": {
                 "module": "https://example.com/modules/notes"
               },
@@ -730,14 +772,14 @@
               "messageTimestamp": "2026-06-01T00:04:00.000000Z",
               "dataFormat": "application/json"
             },
-            "contextId": "bafyreif2fycf63vafmyouqvfhxtewxeim22jxvawdkqpnzevmmxqpbh3si/bafyreieofqph22dyzpb5pdy7mxc3452nnan6ukpiuhpn2yll2td6mmykti",
+            "contextId": "bafyreif2fycf63vafmyouqvfhxtewxeim22jxvawdkqpnzevmmxqpbh3si/bafyreibsx4i3q2etvxdugmxudh5ifnlz73lkodp64ggolsosnyxfieph5u",
             "authorization": {
               "signature": {
-                "payload": "eyJyZWNvcmRJZCI6ImJhZnlyZWllb2ZxcGgyMmR5enBiNXBkeTdteGMzNDUybm5hbjZ1a3BpdWhwbjJ5bGwydGQ2bW15a3RpIiwiZGVzY3JpcHRvckNpZCI6ImJhZnlyZWlobno0Zm56ZmsyNDN1NG9tdm12Nml6dTJoMjZvbHhrcGt2a3ppdzRnZG41dm8zNXp0cXdpIiwiY29udGV4dElkIjoiYmFmeXJlaWYyZnljZjYzdmFmbXlvdXF2Zmh4dGV3eGVpbTIyanh2YXdka3Fwbnpldm1teHFwYmgzc2kvYmFmeXJlaWVvZnFwaDIyZHl6cGI1cGR5N214YzM0NTJubmFuNnVrcGl1aHBuMnlsbDJ0ZDZtbXlrdGkifQ",
+                "payload": "eyJyZWNvcmRJZCI6ImJhZnlyZWlic3g0aTNxMmV0dnhkdWdteHVkaDVpZm5sejczbGtvZHA2NGdnb2xzb3NueXhmaWVwaDV1IiwiZGVzY3JpcHRvckNpZCI6ImJhZnlyZWllZnc0emFldzNpeTNvbDVteGhianFueTNoanJrcHN0dmxnZWp4ZWRodXV3cXltaHFtcWNpIiwiY29udGV4dElkIjoiYmFmeXJlaWYyZnljZjYzdmFmbXlvdXF2Zmh4dGV3eGVpbTIyanh2YXdka3Fwbnpldm1teHFwYmgzc2kvYmFmeXJlaWJzeDRpM3EyZXR2eGR1Z214dWRoNWlmbmx6NzNsa29kcDY0Z2dvbHNvc255eGZpZXBoNXUifQ",
                 "signatures": [
                   {
                     "protected": "eyJraWQiOiJkaWQ6andrOmV5SmpjbllpT2lKRlpESTFOVEU1SWl3aWEzUjVJam9pVDB0UUlpd2llQ0k2SWkxbkxUaFNaa2haTWpSZlVrOHpjMDFNUVVGTmRGbE5lVXhYZEZKcVQwdFNiV0p0Um1OdFRtUkVWMDBpTENKcmFXUWlPaUpNUzNCek1WcDZWMDlRZWt0Q1JuQXhPVXBJV1dzMVpVcDNWVjlCT0hKbWF6azNPREJWTkZGR01XUnpJbjAjMCIsImFsZyI6IkVkRFNBIn0",
-                    "signature": "JcnlYGLvICRqEkiTZXkH4UrV-j6tKQzKeTeyJiX7_Paru-i_8fwg_hTypvEPKLVJdl2Qwl9SCIeltgc6YnTMAg"
+                    "signature": "Jzb6ZBGdif7wam4A1JHz3XF4b7ABOmFtu2r48gG2oDepCxnQrmXjzLCsO0rbW54EqabaQQR7S0iI6qobwqQ6BQ"
                   }
                 ]
               }
