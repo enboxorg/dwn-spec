@@ -762,7 +762,8 @@ Returns a single matching record and its data stream.
 - `dateSort` — ****OPTIONAL****. Defaults to `updatedDescending`.
 - `permissionGrantId` — ****OPTIONAL****.
 - `includeReplicationSupport` — ****OPTIONAL****. Context-bootstrap extension defined in the [DWN Sync Protocol](https://dwn-sync-spec.pages.dev).
-- `authorization` — ****OPTIONAL****. Unsigned requests read `published: true` records and unpublished records whose module `$actions` grant `{ "who": "anyone", "can": ["read"] }` (such as permission revocations).
+- `publicAudience` — ****OPTIONAL****. Set `true` for anonymous scoped access to a listed `$publicAudience` direct child under a published root (see [Scoped Public Audience Serving](#scoped-public-audience-serving)).
+- `authorization` — ****OPTIONAL****. Unsigned requests read `published: true` records, unpublished records whose module `$actions` grant `{ "who": "anyone", "can": ["read"] }` (such as permission revocations), and scoped `publicAudience: true` requests.
 
 **Point read vs. broad read:**
 - A filter naming `recordId` is a **point read**: it checks only that record and replies `401` if unauthorized, `404` if missing or hidden by `$recordLimit`.
@@ -774,6 +775,8 @@ Returns a single matching record and its data stream.
 - **Not found (`404`):** No `entry`.
 - **Data unavailable (`410`):** Node holds the message but not its blob; returns `entry: { recordsWrite }`.
 - When authorized by an invoked role, the reply includes top-level `roleRecordId`.
+
+If `descriptor.publicAudience` is `true`, apply [Scoped Public Audience Serving](#scoped-public-audience-serving) and return its result before evaluating ordinary read authorization.
 
 **Read authorization (first matching rule):**
 1. For `$encryption/*` paths, apply [Encryption Control](#encryption-control) read rules exclusively.
@@ -811,6 +814,7 @@ Returns matching live records (never deleted records or dataless initial writes)
 - `dateSort` — ****OPTIONAL****. One of `createdAscending` (default), `createdDescending`, `publishedAscending`, `publishedDescending`, `updatedAscending`, `updatedDescending`. Equal timestamps tie-break by `messageCid` in the same direction. `published*` sorts return published records only.
 - `pagination` — ****OPTIONAL****. `{ limit?, cursor? }`, where `limit >= 1` and `cursor` is the opaque `{ messageCid, value }` object returned by a previous page.
 - `permissionGrantId` — ****OPTIONAL****.
+- `publicAudience` — ****OPTIONAL****. Set `true` for anonymous scoped queries of listed `$publicAudience` direct children (see [Scoped Public Audience Serving](#scoped-public-audience-serving)).
 - `authorization` — ****OPTIONAL****.
 
 ##### RecordsFilter
@@ -846,6 +850,8 @@ multi-segment `modulePath` without `parentId` or `contextId` (except
 `encodedData` when `<= 30,000` bytes and `initialWrite` when updated) and
 optional `cursor` when more results exist.
 
+If `descriptor.publicAudience` is `true`, apply [Scoped Public Audience Serving](#scoped-public-audience-serving) and return its result instead of ordinary visibility rules.
+
 **Visibility rules:**
 - **Unsigned:** Published records only (`published: false` rejected with `401`).
 - **Tenant (as author, directly or via delegate):** All matching records.
@@ -856,14 +862,19 @@ optional `cursor` when more results exist.
 
 Returns `{ status, count }` with the exact count of records a `RecordsQuery`
 with the same `filter` and authorization would return. Takes `filter` and
-optional `permissionGrantId` (no `dateSort` or `pagination`).
+optional `permissionGrantId` or `publicAudience: true` (no `dateSort` or
+`pagination`). If `descriptor.publicAudience` is `true`, apply
+[Scoped Public Audience Serving](#scoped-public-audience-serving) and return its
+result.
 
 #### `RecordsSubscribe`
 
 Subscribes to matching record changes (`RecordsWrite` and `RecordsDelete`). Uses
-the same `filter`, `dateSort`, `pagination`, `permissionGrantId`, and
-authorization rules as `RecordsQuery`, plus an optional `cursor`
-([[ref:Progress Token]]):
+the same `filter`, `dateSort`, `pagination`, `permissionGrantId`,
+`publicAudience`, and authorization rules as `RecordsQuery`, plus an optional
+`cursor` ([[ref:Progress Token]]). If `descriptor.publicAudience` is `true`,
+apply [Scoped Public Audience Serving](#scoped-public-audience-serving) and
+return its result.
 
 - **Snapshot mode (no `cursor`):** Returns the current matching `entries` (honoring `dateSort` and `pagination`) while streaming subsequent changes without missing any commit after the snapshot. A snapshot subscription with `pagination.limit` and no nested `moduleRole` ****MAY**** query a nested `modulePath` without `parentId` or `contextId`.
 - **Cursor mode (`cursor` present):** Ignores `dateSort`/`pagination`, replays matching changes after `cursor`, emits `eose`, and streams live changes.
@@ -1625,6 +1636,75 @@ A node validates `encryption` and publication rules on every `RecordsWrite`
    - `encryption.keyEncryption` ****MUST**** include exactly one `publicAudience` entry matching `{ module, rootPath: <parent path>, rootContextId: <parent contextId> }`. During live admission, its `keyId` ****MUST**** equal the retained parent record's `encryption.publicAudience.keyId`.
 5. **Non-audience paths and uniqueness:** `encryption.publicAudience` is forbidden on paths without `$publishable: true`. `publicAudience` `keyEncryption` entries are forbidden on paths that are neither `$publishable: true` nor listed `$publicAudience` direct children, and no record may contain duplicate `publicAudience` entries for the same `(module, rootPath, rootContextId)`.
 
+#### Scoped Public Audience Serving
+
+Nodes serve three distinct kinds of anonymous `Records` replies:
+
+| Anonymous Access Mode | Applies To | Authorization Basis |
+|-----------------------|------------|---------------------|
+| Published records | `Read`, `Query`, `Count`, `Subscribe` | `descriptor.published: true` (including published `$publishable: true` roots) |
+| Public-read actions | `RecordsRead` only | Module `$actions` granting `{ "who": "anyone", "can": ["read"] }` (such as permission revocations), even when unpublished |
+| Scoped public audience (`descriptor.publicAudience: true`) | `Read`, `Query`, `Count`, `Subscribe` | Unpublished direct children listed in `$publicAudience` under a live, published, tenant-authored `$publishable: true` root |
+
+To access a published root's listed `$publicAudience` children anonymously, a
+caller sets `descriptor.publicAudience: true`:
+
+::: example Scoped Anonymous Query for Public Audience Children
+
+```json
+{
+  "descriptor": {
+    "interface": "Records",
+    "method": "Query",
+    "messageTimestamp": "2026-06-01T00:05:00.000000Z",
+    "publicAudience": true,
+    "filter": {
+      "module": "https://example.com/modules/pages",
+      "modulePath": "page/block",
+      "parentId": "<published-page-record-id>"
+    }
+  }
+}
+```
+:::
+
+When `descriptor.publicAudience` is `true`, the node dispatches to this
+procedure before ordinary `Records` authorization or visibility rules:
+
+1. **Static request validation (`400` on failure):**
+   - `authorization`, `permissionGrantId`, and `includeReplicationSupport` ****MUST**** be absent.
+   - `filter` ****MUST**** specify a normalized `module`, a non-empty `modulePath`, a single string `parentId` (not an array), and (on `RecordsRead`) a non-empty `recordId`.
+   - `filter.published`, `filter.datePublished`, and `dateSort` values `publishedAscending` / `publishedDescending` ****MUST**** be absent.
+   - If `filter.contextId` is present, it ****MUST**** contain at most 10 non-empty segments ending with either `parentId` or, when `recordId` is set, `<parentId>/<recordId>`.
+2. **Root eligibility (`404` on any failure, never disclosing unpublished roots):**
+   - `module` is installed and `modulePath` is a direct child listed in `$publicAudience` on a `$publishable: true` parent rule set.
+   - The root record identified by `parentId` has a live latest `RecordsWrite` (not missing, deleted, or dataless), authored by the tenant, at `(module, rootPath)`, with `published: true`, `encryption.publicAudience`, and a canonical 32-byte `encryption.disclosedAudienceKey`.
+3. **Context match (`400` on mismatch):**
+   - If `filter.contextId` was supplied, it ****MUST**** equal either the resolved root's `contextId` or, when `recordId` is set, `<rootContextId>/<recordId>`.
+4. **Scoped member serving:**
+   - The node serves only live direct children matching `(module, modulePath, parentId, contextId = <rootContextId>/<recordId>)`, carrying the single matching `publicAudience` wrap for the root's `publicAudience.keyId`, and passing `$recordLimit` occupancy.
+   - `RecordsRead` returns `404` without `entry` for missing, deleted, or ineligible children (tombstones are never disclosed).
+   - For `RecordsRead`, `RecordsQuery`, and `RecordsCount`, the node re-verifies step 2 before returning the reply, replying `404` if the root was unpublished or deleted concurrently.
+   - For `RecordsSubscribe`, the node monitors the root record alongside the child filter:
+     - Root record events are never emitted to the subscriber.
+     - Child `RecordsDelete` events are delivered (with `initialWrite` attached) only when the child's initial write matched the scope.
+     - If the root ceases to satisfy step 2, fail setup with `404` or close an active stream with terminal `error` `RecordsSubscribeDeliveryAuthorizationFailed`.
+
+##### Reader Verification and Decryption
+
+Because anonymous replies can be tampered with in transit or returned by an
+untrusted mirror, a reader consuming a published root and its scoped
+`$publicAudience` children ****MUST**** verify the returned records before
+acting on or decrypting them:
+
+1. **Authenticate the root:** Verify the root `RecordsWrite`'s signature, confirm its author is the tenant, and check expected `module`, `rootPath`, `recordId`, `contextId`, `published: true`, and valid `encryption.disclosedAudienceKey`. If the root has been updated, require and authenticate its `initialWrite` and confirm `recordId`, `contextId`, and immutable properties (including `encryption.publicAudience`) match.
+2. **Authenticate each scoped child or delete:** Children may have an author other than the tenant. A child belongs to the requested audience when it targets the same `module`, an allowed `$publicAudience` path, `parentId` equal to the root's `recordId`, `contextId` equal to `<rootContextId>/<recordId>`, and carries the single `publicAudience` wrap matching `encryption.publicAudience.keyId`:
+   - **Initial write:** Authenticate the `RecordsWrite` and confirm it matches the request filter and belongs to the requested audience.
+   - **Update:** Authenticate both the update and its attached `initialWrite`, verify `recordId`, `contextId`, and immutable properties match, and confirm the update matches the request filter and belongs to the requested audience.
+   - **Delete event:** Authenticate both the `RecordsDelete` and its attached `initialWrite`, verify both identify the same record and that the `initialWrite` belongs to the requested audience, and check filter conditions determinable from the delete and immutable record properties (the `initialWrite` does not establish final values of mutable tags).
+3. **Verify ciphertext (when payload bytes are present):** Confirm received payload bytes (excluding counts, delete events, and metadata-only entries) match `descriptor.dataCid` and `descriptor.dataSize`.
+4. **Decrypt (when payload bytes are present):** Derive the X25519 key pair from `disclosedAudienceKey` and unwrap the matching `publicAudience` entry on the root and each verified child.
+
 ### Grant Keys
 
 To let a permission grantee decrypt records, the grantor writes a key-delivery
@@ -1761,8 +1841,9 @@ Language-agnostic, deterministic JSON test vectors live in
 (using offline `did:jwk` keys from `identities.json`), covering DAG-CBOR &
 UnixFS CIDs, timestamps & URI normalization, JWS signatures (`EdDSA`, `ES256K`,
 `ES256`), `A256CTR` & `X25519-HKDF-SHA256+A256KW` encryption, hierarchical HKDF
-key derivation, and end-to-end stateful scenarios for `Records`, `Modules`,
-`Permissions`, and `Messages`.
+key derivation, `$publishable` / `$publicAudience` selective publication, and
+end-to-end stateful scenarios for `Records`, `Modules`, `Permissions`, and
+`Messages`.
 
 ### Error Codes
 
