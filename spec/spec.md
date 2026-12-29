@@ -1455,14 +1455,14 @@ delivered keys match the expected `keyId` before decrypting.
 
 Shared role audiences are managed via two reserved paths stored under the
 **role-defining module's** URI. Despite their two-segment `modulePath`, both are
-written as **root-level** `RecordsWrite` messages (`parentId` omitted, top-level
-`contextId` equal to `recordId`), while storing the target role context in
-`tags.contextId`. Both are immutable, non-deletable, never published, require a
-data payload to accompany the write (no dataless writes, max `30,000` bytes),
-and ****MUST**** carry string tags `module` (matching `descriptor.module`),
-`rolePath` (a local `$role: true` path with `$keyAgreement`), `contextId` (the
-[role context](#required-key-entries) matching the role's parent depth), and
-`keyId`.
+written as **root-level** `RecordsWrite` messages (`parentId` and `squash`
+****MUST**** be omitted, top-level `contextId` equal to `recordId`), while
+storing the target role context in `tags.contextId`. Both are immutable,
+non-deletable, never published, require a data payload to accompany the write
+(no dataless writes, max `30,000` bytes), and ****MUST**** carry string tags
+`module` (matching `descriptor.module`), `rolePath` (a local `$role: true` path
+with `$keyAgreement`), `contextId` (the [role context](#required-key-entries)
+matching the role's parent depth), and `keyId`.
 
 #### Audience Records (`$encryption/audience`)
 
@@ -1506,8 +1506,16 @@ Recipients ****MUST**** verify the decrypted payload matches the record's tags,
 
 #### Control Record Access and Current Audience Selection
 
-- **Writing:** Permitted for whoever can assign the role — the tenant (including `ownerSignature`/`ownerDelegatedGrant`), a tenant-issued non-context-scoped `Records`/`Write` grant covering the role path, or a caller permitted `create` on the role path by `$actions` (directly or via a matching non-context-scoped `Records`/`Write` delegated grant).
-- **Reading:** Control records are never published and reject unsigned requests. A direct tenant signature (`signer === tenant`) may read all. Delivery records are readable by their recipient, author, or a valid non-context-scoped `Records`/`Read` grant whose grantor or grantee is the recipient and that covers the role path per [Grant Key Coverage](#grant-key-coverage). Audience records are readable by any signed caller performing an exact lookup (by `recordId`, or by tags `module`, `rolePath`, `contextId`, and optional `keyId`); broader listing requires a non-context-scoped `Records`/`Read` grant covering the role path or control-write authority.
+- **Writing:** Control records may be written only by an actor authorized to assign the referenced role (`401` otherwise):
+  1. If `authorDelegatedGrant` or `ownerDelegatedGrant` is present, it ****MUST**** pass grant validation, satisfy its conditions, and be a non-context-scoped `Records`/`Write` grant covering the role path. Delegation proves only who signed for the grantor and never authorizes the write on its own.
+  2. Evaluate authority for the effective actor (`owner` when `ownerSignature` is present, otherwise `author`): accept if the actor is the tenant, invokes a valid tenant-issued non-context-scoped `Records`/`Write` grant covering the role path, or is permitted `create` on the role path by `$actions` (applying the nested-role `$actions` check below when `tags.contextId` is non-empty).
+- **Reading:** Control records are never published and reject unsigned requests. After request-level grant validation, a direct tenant signer may read all control records. Otherwise:
+  - **Delivery records:** Readable if:
+    1. the signer is the delivery's `recipient` or `author`; or
+    2. the request carries a valid delegated or invoked grant (using the delegated grant when both are present) whose `grantor` or `grantee` is the delivery's `recipient`, and every applicable grant is a non-context-scoped `Records`/`Read` grant covering the role path per [Grant Key Coverage](#grant-key-coverage).
+  - **Audience exact lookup:** Any signed caller may read an audience record by exact lookup (`recordId`, or `module`, `modulePath: "$encryption/audience"`, and exact string tags `module`, `rolePath`, `contextId`, and optional `keyId`).
+  - **Audience listing:** For any other read, query, count, or subscription, validate any `authorDelegatedGrant` (non-context-scoped `Records`/`Read` grant covering the role path) and permit `author` only if it is the tenant, invokes a valid tenant-issued non-context-scoped `Records`/`Read` grant covering the role path, or is permitted `create` on the role path by `$actions` (applying the nested-role `$actions` check below when `tags.contextId` is non-empty).
+- **Nested-role `$actions` check:** When `$actions` evaluates a nested role (`tags.contextId` non-empty), the full physical ancestor chain ending at `tags.contextId` ****MUST**** exist with matching owning modules and owning module paths — and, for writes, with no pruned ancestors.
 - **Current audience selection:** On `RecordsQuery`, `RecordsCount`, and `RecordsSubscribe`, unless the filter specifies `recordId` or all four tags **including `keyId`**, multiple audiences for the same `(role, roleContext)` are projected to a single **current** audience: tenant-signed records first, then earliest `dateCreated`, then lowest `recordId`.
 
 ### Grant Keys
