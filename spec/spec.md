@@ -42,9 +42,9 @@ message formats, cryptographic authorization, the `Records`, `Modules`, and
 ## Status of This Document
 
 Decentralized Web Node is a _DRAFT_ specification developed by
-[Enbox](https://enbox.org). It is derived from the
-[DIF Decentralized Web Node specification](https://identity.foundation/decentralized-web-node/spec/)
-and aligns with `@enbox/dwn-sdk-js` in
+[Enbox](https://enbox.org) and derived from the
+[DIF Decentralized Web Node specification](https://identity.foundation/decentralized-web-node/spec/).
+An open-source reference implementation is maintained in
 [enboxorg/enbox](https://github.com/enboxorg/enbox).
 
 This document defines the core node protocol. Surrounding layers are specified
@@ -782,10 +782,10 @@ If `descriptor.publicAudience` is `true`, apply [Scoped Public Audience Serving]
 1. For `$encryption/*` paths, apply [Encryption Control](#encryption-control) read rules exclusively.
 2. Validate any `authorDelegatedGrant` (`Records`/`Read` grant covering the record).
 3. If `includeReplicationSupport` is `true`, evaluate rule 4 before this rule so `roleRecordId` is resolved even for the tenant or published records; otherwise accept if `author` is the tenant or the record is published.
-4. If a role is invoked, accept iff the module's `$actions` grant that role `read`.
+4. If a role is invoked, accept only if the module's `$actions` grant that role `read`.
 5. Accept if `author` is the record's author or `recipient`.
-6. If `permissionGrantId` is invoked, accept iff it is a valid tenant-issued `Records`/`Read` grant covering the record.
-7. Otherwise accept iff the module's `$actions` grant the author `read`.
+6. If `permissionGrantId` is invoked, accept only if it is a valid tenant-issued `Records`/`Read` grant covering the record.
+7. Otherwise accept only if the module's `$actions` grant the author `read`.
 
 #### `RecordsQuery`
 
@@ -1171,7 +1171,7 @@ where `reason` is `stream_mismatch`, `epoch_mismatch`, `token_too_new`,
 #### Authorization for Messages Requests
 
 Messages methods authorize directly on the [[ref:Signer]]:
-1. **Tenant:** Direct tenant signature (`signer === tenant`, no `authorDelegatedGrant`) accesses the entire feed.
+1. **Tenant:** When the tenant signed the request directly (without `authorDelegatedGrant`), the entire feed is accessible.
 2. **Permission grants (`permissionGrantIds`):** Every listed grant ****MUST**** be a valid tenant-issued `Messages`/`Read` grant to the signer (`401` if any fails). Unscoped grants cover the full feed; module-only grants cover that module plus its related Permissions, Encryption, and `$encryption/*` records; grants narrowed by `modulePath` or `contextId` return matching records **without** record data (`encodedData`/`data`) or auxiliary configs/built-in records.
 3. **Role-authorized feeds:** See [Role-Authorized Feeds](#role-authorized-feeds).
 
@@ -1739,7 +1739,7 @@ record in the built-in **Encryption module**
         "grantId": { "type": "string" },
         "module": { "type": "string" },
         "modulePath": { "type": "string" },
-        "keyId": { "type": "string", "minLength": 43, "maxLength": 43, "pattern": "^[A-Za-z0-9_-]{43}$" }
+        "keyId": { "type": "string", "minLength": 43, "maxLength": 43 }
       }
     },
     "wrappedGrantKey": {
@@ -1754,16 +1754,14 @@ record in the built-in **Encryption module**
         "grantId": { "type": "string" },
         "module": { "type": "string" },
         "modulePath": { "type": "string" },
-        "keyId": { "type": "string", "minLength": 43, "maxLength": 43, "pattern": "^[A-Za-z0-9_-]{43}$" }
+        "keyId": { "type": "string", "minLength": 43, "maxLength": 43 }
       }
     }
   }
 }
 ```
 
-*(As a built-in module, `EncryptionModule` has no `$keyAgreement`, and the
-`pattern` field on `keyId` is descriptive only — regex `pattern` is not
-evaluated at runtime and is forbidden in user-installed modules.)*
+*(As a built-in module, the Encryption module omits `$keyAgreement`.)*
 
 The two types carry the same JSON plaintext in two packagings:
 - **`grantKey`** — encrypted to the grantee's derived key at `["modulePath", "https://identity.foundation/dwn/modules/encryption", "grantKey"]`.
@@ -1820,9 +1818,9 @@ All CIDs use CIDv1 encoded as lowercase unpadded base32 ([[spec:RFC4648]]):
 
 Normative JSON Schemas (Draft 2020-12) live in
 [`schemas/json-schemas/`](https://github.com/enboxorg/dwn-spec/tree/main/schemas/json-schemas)
-and mirror `@enbox/dwn-sdk-js` byte-for-byte. Register schemas by their `$id`
-URI rather than file path, and enable Draft-07 `dependencies` support alongside
-Draft 2020-12 `unevaluatedProperties`.
+and define the wire formats for DWN messages and payloads. Schemas use standard
+JSON Schema Draft 2020-12 keywords exclusively and are referenced by their `$id`
+URI rather than file path.
 
 | Area | Schema Files |
 |------|----------------------------------------------|
