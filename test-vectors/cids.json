@@ -1,7 +1,7 @@
 {
   "suite": "dwn-spec/cids",
   "spec": "https://dwn-spec.pages.dev#content-identifier-encoding",
-  "description": "Canonical DAG-CBOR encoding, Message CIDs (including embedded delegated grants), Record/Entry IDs, and Data CIDs across the 262,144-byte raw/UnixFS dag-pb chunk boundary.",
+  "description": "Canonical DAG-CBOR encoding, Message CIDs (including embedded delegated grants), Record/Entry IDs, and Data CIDs across the 262,144-byte raw/UnixFS dag-pb chunk boundary and 174-child multi-level tree boundary.",
   "dagCbor": [
     {
       "id": "dag-cbor-simple-sorted-keys",
@@ -265,6 +265,19 @@
         }
       ],
       "rootDagPbBlockHex": "122c0a24015512202312394bd99545d9de131c24efb781e765ac1aec243f2ed9347597a793a415e9120018808010122c0a24015512202312394bd99545d9de131c24efb781e765ac1aec243f2ed9347597a793a415e9120018808010122c0a2401551220f94d0c058cede66dcd7a5c3ce798504db1f885eadba3841a150a28f7816bca03120018c0cf040a12080218c0cf24208080102080801020c0cf04"
+    },
+    {
+      "id": "data-cid-unixfs-first-two-level-tree",
+      "description": "174 full 262,144-byte leaves and one final byte. Group consecutive leaves in batches of 174. The second parent has one child. Its logical file size is 1 byte and its cumulative serialized size is 53 bytes.",
+      "dataSize": 45613057,
+      "generator": {
+        "type": "repeatByte",
+        "byteHex": "42",
+        "length": 45613057
+      },
+      "codec": "dag-pb (0x70)",
+      "expectedDataCid": "bafybeihcewfntcpf2xxj5igtpf2rjbq4jdsarwyr7owbvkwyuciqx6ods4",
+      "rootDagPbBlockHex": "122d0a2401701220c504b4105e4c3d0e78c0352ae24d62f38875d1ae84d61c165e1c02b8ee918de512001886c4e015122a0a2401701220fb4f4eaf04c44d0c2ba08e00727b65be0860623a017291ec9914bef718b09a96120018350a0e0802188180e015208080e0152001"
     }
   ]
 }

@@ -759,7 +759,7 @@ Returns a single matching record and its data stream.
 ```
 
 - `filter` — ****REQUIRED****. A [`RecordsFilter`](#recordsfilter).
-- `dateSort` — ****OPTIONAL****. Defaults to `updatedDescending`.
+- `dateSort` — ****OPTIONAL****. Accepts the same values as [`RecordsQuery`](#recordsquery), defaulting to `updatedDescending`; `published*` sorts restrict broad reads to published records.
 - `permissionGrantId` — ****OPTIONAL****.
 - `includeReplicationSupport` — ****OPTIONAL****. Context-bootstrap extension defined in the [DWN Sync Protocol](https://dwn-sync-spec.pages.dev).
 - `publicAudience` — ****OPTIONAL****. Set `true` for anonymous scoped access to a listed `$publicAudience` direct child under a published root (see [Scoped Public Audience Serving](#scoped-public-audience-serving)).
@@ -1121,7 +1121,7 @@ Lists the newest installed `ModulesConfigure` messages.
 }
 ```
 
-- `filter` — ****OPTIONAL****. When present, ****MUST**** specify a normalized `module` URI (and ****MAY**** specify `recipient`).
+- `filter` — ****OPTIONAL****. When present, ****MUST**** specify a normalized `module` URI.
 - `permissionGrantId`, `authorization` — ****OPTIONAL****.
 
 The tenant and holders of a valid `Modules`/`Query` grant covering the filter
@@ -1178,7 +1178,8 @@ Messages methods authorize directly on the [[ref:Signer]]:
 #### `MessagesRead`
 
 Reads one stored message by `messageCid` (`400` if invalid CID, `404` if not
-stored, `401` if unauthorized). `MessagesRead` cannot use `authorDelegatedGrant`.
+stored, `401` if unauthorized). `descriptor` accepts optional
+`permissionGrantIds` (plural); `MessagesRead` cannot use `authorDelegatedGrant`.
 
 ```json
 {
@@ -1376,6 +1377,10 @@ and `modulePath: "grant"` / `"grant/revocation"`, and verifies (`401` on failure
 3. **Revocation:** No stored revocation for the grant has `messageTimestamp <= t`.
 4. **Scope & conditions:** Interface, method, module/path/context bounds, and any `conditions.publication` rule match the operation.
 
+Setting `delegated: true` on a grant enables `authorDelegatedGrant` signing
+without precluding direct invocation via `permissionGrantId` or
+`permissionGrantIds`.
+
 A **revocation** is a `grant/revocation` record whose `parentId` is the grant
 ID, whose `recipient` ****MUST**** equal the parent grant's `recipient`
 (grantee), and whose payload is an optional `{ description }` object. The node
@@ -1533,14 +1538,34 @@ the `seal` HKDF `info`). Its payload `{ module, rolePath, contextId, keyId }`
 thumbprint of `publicKeyJwk`, and `sealedPrivateKey.keyId` ****MUST**** equal
 the thumbprint of the role path's `$keyAgreement`. This lets the tenant (or a
 delegate holding the role path key) recover the audience key to onboard new role
-members.
+members:
+
+```json
+{
+  "module": "https://example.com/modules/chat",
+  "rolePath": "chat/member",
+  "contextId": "<role context>",
+  "keyId": "<43-char audience key ID>",
+  "publicKeyJwk": { "kty": "OKP", "crv": "X25519", "x": "<base64url>" },
+  "sealedPrivateKey": {
+    "algorithm": "X25519-HKDF-SHA256+A256KW",
+    "derivationScheme": "seal",
+    "keyId": "<43-char role path $keyAgreement key ID>",
+    "ephemeralPublicKey": { "kty": "OKP", "crv": "X25519", "x": "<base64url>" },
+    "encryptedKey": "<base64url>"
+  }
+}
+```
 
 #### Delivery Records (`$encryption/delivery`)
 
 An encrypted (`encryption` ****MUST**** be present) `RecordsWrite` delivering an
 audience key pair to one active role holder (`recipient` required, plus tag
-`recipientAuthority: "roleHolder"`), encrypted to the recipient's own
-`modulePath` key for the role path. Both the matching audience record and the
+`recipientAuthority: "roleHolder"`). Use the recipient's public key for the role
+path: for `chat/member`, find `$keyAgreement.publicKeyJwk` under
+`structure.chat.member` in the recipient's module definition. Wrap the content
+encryption key in a `modulePath` `keyEncryption` entry and set its `keyId` to
+the thumbprint of that public key. Both the matching audience record and the
 recipient's active role record ****MUST**** already exist on the node. The
 decrypted JSON payload is:
 
@@ -1763,9 +1788,25 @@ record in the built-in **Encryption module**
 
 *(As a built-in module, the Encryption module omits `$keyAgreement`.)*
 
-The two types carry the same JSON plaintext in two packagings:
+The two types carry the same JSON plaintext in two packagings (with
+`descriptor.tags.keyId` set to the **delivered** key's thumbprint and
+`descriptor.tags.modulePath` omitted for a module-level key):
 - **`grantKey`** — encrypted to the grantee's derived key at `["modulePath", "https://identity.foundation/dwn/modules/encryption", "grantKey"]`.
-- **`wrappedGrantKey`** — plaintext record (`<= 30,000` bytes) holding an `enbox/wrapped-grant-key@1` JSON envelope (`wrapped-grant-key-envelope.json`) wrapped directly to the grantee's root X25519 key using `modulePath` HKDF `info` (for grantees whose derived keys the grantor cannot know).
+- **`wrappedGrantKey`** — plaintext record (`<= 30,000` bytes) holding an `enbox/wrapped-grant-key@1` JSON envelope (`wrapped-grant-key-envelope.json`) wrapped directly to the grantee's root X25519 key (for grantees whose derived keys the grantor cannot know). Its `keyEncryption` omits `derivationScheme`, sets `keyId` to the grantee's 43-character root X25519 JWK thumbprint, and still derives the KEK using `modulePath` HKDF `info`:
+
+```json
+{
+  "format": "enbox/wrapped-grant-key@1",
+  "keyEncryption": {
+    "algorithm": "X25519-HKDF-SHA256+A256KW",
+    "keyId": "<43-char grantee root X25519 key ID>",
+    "ephemeralPublicKey": { "kty": "OKP", "crv": "X25519", "x": "<base64url>" },
+    "encryptedKey": "<base64url>"
+  },
+  "contentEncryption": { "algorithm": "A256CTR", "initializationVector": "<base64url, 16 bytes>" },
+  "ciphertext": "<base64url>"
+}
+```
 
 In both packagings, the decrypted JSON payload is (omitting `scope.modulePath`
 for a module-level key, and keeping `privateKeyJwk.d` unclamped for child
@@ -1812,7 +1853,11 @@ All CIDs use CIDv1 encoded as lowercase unpadded base32 ([[spec:RFC4648]]):
 - **Object & Message CIDs:** Canonical [DAG-CBOR](https://ipld.io/specs/codecs/dag-cbor/spec/) ([RFC 8949](https://www.rfc-editor.org/rfc/rfc8949) deterministic map ordering: keys sorted by UTF-8 byte length then bytewise UTF-8; safe integers encoded as CBOR integers; absent optional fields omitted rather than `null`) hashed with SHA-256 (`dag-cbor` codec `0x71`). For a **Message CID**, remove only top-level `encodedData` (leaving any embedded delegated grant's `encodedData` intact; when computing `delegatedGrantId` of that grant on its own, its `encodedData` is top-level and removed).
 - **Data CIDs:**
   - For `0 <= dataSize <= 262,144` bytes: CIDv1 with codec `raw` (`0x55`) over `SHA-256(bytes)` (empty payload: `bafkreihdwdcefgh4dqkjv67uzcmw7ojee6xedzdetojuzjevtenxquvyku`).
-  - For `dataSize > 262,144` bytes: balanced [UnixFS](https://github.com/ipfs/specs/blob/main/UNIXFS.md) v1 [DAG-PB](https://ipld.io/specs/codecs/dag-pb/spec/) (`0x70`) file tree with fixed `262,144`-byte raw leaves (`0x55`) and at most `174` children per internal node (see `test-vectors/cids.json`).
+  - For `dataSize > 262,144` bytes (see `test-vectors/cids.json`):
+    1. Split the file into consecutive `262,144`-byte chunks. The last chunk may be shorter. Encode each chunk as a CIDv1 `raw` (`0x55`) leaf over `SHA-256`.
+    2. Starting at the first leaf, group consecutive nodes in sets of `174`. Only the last group may be smaller. Create one parent per group, even for a final group of one. Repeat until one root remains.
+    3. Encode each parent as a [UnixFS](https://github.com/ipfs/specs/blob/main/UNIXFS.md) v1 File in [DAG-PB](https://ipld.io/specs/codecs/dag-pb/spec/) (`0x70`) over `SHA-256`. Write the links in file order before the `Data` field. Encode each link's name as the empty string (`12 00` in hexadecimal).
+    4. The UnixFS block size is the number of file bytes represented by the child. The link's `Tsize` includes the serialized child block and all its descendants.
 
 ### JSON Schemas
 
