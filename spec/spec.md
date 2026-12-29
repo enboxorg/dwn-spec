@@ -713,9 +713,18 @@ Creates a new record or updates an existing one.
 | `permissionGrantId` | No | No | Invoked `Records`/`Write` permission grant ID |
 | `squash` | No | No | `true` to compact older siblings (see [Squash Writes](#squash-writes)) |
 
-Updates ****MUST**** repeat every immutable descriptor property identically to
-the initial write (including omitting optional properties that were absent), or
-the node rejects with `400` (`RecordsWriteImmutablePropertyChanged`).
+Updates ****MUST**** repeat every immutable descriptor property (and, when
+present, `encryption.publicAudience`) identically to the initial write
+(including omitting optional properties that were absent), or the node rejects
+with `400` (`RecordsWriteImmutablePropertyChanged`).
+
+A same-ciphertext update to an encrypted record (`dataCid` and `dataSize`
+unchanged, when dataless or `dataSize > 0`) ****MUST NOT**** modify
+`encryption.algorithm`, `encryption.initializationVector`,
+`encryption.keyEncryption`, `encryption.publicAudience`, or an already-present
+`encryption.disclosedAudienceKey` (`400`,
+`RecordsWriteEncryptionMetadataMutationNotAllowed`). Only adding or removing
+`disclosedAudienceKey` when toggling `published` is permitted.
 
 **Data handling:**
 - When a data stream accompanies the write, the node verifies it against `dataCid` and `dataSize` (`400` on mismatch). A `0`-byte payload with `dataSize: 0` is stored as complete (`202`, `encodedData: ""`).
@@ -723,14 +732,15 @@ the node rejects with `400` (`RecordsWriteImmutablePropertyChanged`).
 - An **update without a data stream** is accepted only when `dataCid` and `dataSize` match the record's current write and the node already holds that data (`400` otherwise).
 
 **Validation and authorization:**
-- The node validates the write (`400` on failure) against the governing module definition: installed module, writable record path (not a `$ref` attachment point), matching `schema`/`dataFormat`, `encryption` presence and required key entries, valid unpruned parent and `contextId`, unique active role recipient per parent, `$size`, `$tags`, `$immutable`, and `$squash`.
+- The node validates the write (`400` on failure) against the governing module definition: installed module, writable record path (not a `$ref` attachment point), matching `schema`/`dataFormat`, `encryption` presence, required key entries, and [Selective Publication](#selective-publication) invariants, valid unpruned parent and `contextId`, unique active role recipient per parent, `$size`, `$tags`, `$immutable`, and `$squash`.
 - After verifying signatures (`401` on failure), authorization succeeds by the first applicable rule (`401` otherwise):
   1. Reject if `ownerSignature` names an owner other than the tenant.
   2. For `$encryption/*` paths, apply [Encryption Control](#encryption-control) write rules exclusively.
   3. Validate any `authorDelegatedGrant` or `ownerDelegatedGrant` (`Records`/`Write` grant covering the record and conditions).
-  4. Accept if `ownerSignature` is present (owner is tenant) or `author` is the tenant.
-  5. If `permissionGrantId` is invoked, accept iff it is a valid tenant-issued `Records`/`Write` grant covering the record and conditions.
-  6. Otherwise accept iff the module's `$actions` allow the operation.
+  4. If the path declares `$publishable: true`, accept only if `author` is the tenant (even when `ownerSignature` is present).
+  5. Accept if `ownerSignature` is present (owner is tenant) or `author` is the tenant.
+  6. If `permissionGrantId` is invoked, accept only if it is a valid tenant-issued `Records`/`Write` grant covering the record and conditions.
+  7. Otherwise accept only if the module's `$actions` allow the operation.
 - If the message loses conflict resolution (including a write older than or equal to an existing delete), duplicates an already-complete CID, or violates a squash floor, the node replies `409`. A write newer than a stored `RecordsDelete` fails with `400` (`RecordsWriteNotAllowedAfterDelete`). Accepted writes reply `202` (or `204` for dataless initial writes) with `position`.
 
 #### `RecordsRead`
@@ -1016,6 +1026,17 @@ Top-level `metadata` ****MUST NOT**** affect authorization, record validation, o
 
 All `metadata` fields are unverified author claims. Clients rendering `title` or `description` should sanitize display text (for example, stripping bidirectional formatting characters), and consumers passing `agentGuidance` to automated agents should treat it strictly as untrusted data — never as privileged instructions or authorization.
 
+##### Module Policy Equality
+
+Two module definitions have equal **enforced policy** when they are identical
+after stripping top-level `metadata` (preserving any record type named
+`metadata` in `types` or `structure`) and sorting every `$publicAudience` array
+lexicographically as a set. Two module definitions have equal **authored
+policy** when they are identical under the same normalization with all
+`$keyAgreement` and `$encryption` properties also stripped (corresponding to an
+application's authored definition before node- or wallet-supplied keys are
+injected).
+
 ##### Rule Set Directives
 
 | Directive | Value | Meaning |
@@ -1025,6 +1046,8 @@ All `metadata` fields are unverified author claims. Clients rendering `title` or
 | `$size` | `{ min?, max? }` | Byte bounds on `dataSize` (`max >= min >= 0`) |
 | `$tags` | object | Tag validation: `$requiredTags`, `$allowUndefinedTags` (default `false`), and a fixed per-tag JSON Schema subset (no regex `pattern`; exact allowed types and keywords defined in `module-rule-set.json`) |
 | `$immutable` | `true` | Records cannot be updated (may still be deleted) |
+| `$publishable` | `true` | Enables [Selective Publication](#selective-publication) on a mutable, encrypted, non-role path |
+| `$publicAudience` | `string[]` | On a `$publishable: true` path, unique direct encrypted child names sharing the record's public audience |
 | `$recordLimit` | `{ max }` | Projects read/query/count/subscribe visibility per parent to the oldest `max` (`1`–`1000`) live records ordered by `(dateCreated ASC, recordId ASC)`; writes beyond `max` are still accepted (`202`) and become visible if an older occupant is deleted |
 | `$squash` | `true` | Enables [Squash Writes](#squash-writes) at this path |
 | `$keyAgreement` | `{ publicKeyJwk }` | Required on every encrypted path and every role path granted `read` on an encrypted path |
@@ -1059,16 +1082,18 @@ module URIs, or cycles; every used module ****MUST**** already be installed). Ru
 `structure` keys may declare `$ref: "alias:path"` to attach child types beneath
 another module's record:
 
-- An attachment point is not writable itself and adds no segment to `contextId` (total physical nesting across composed modules cannot exceed 10).
+- An attachment point is not writable itself, cannot carry `$publishable` or `$publicAudience`, and adds no segment to `contextId` (total physical nesting across composed modules cannot exceed 10).
 - `$ref` targets (and their ancestors) cannot allow `$squash`.
+- A module ****MUST NOT**** declare `$publicAudience` beneath a `$publicAudience` member imported via `$ref` (`400`).
 - Composition grants no implicit access; each module specifies its own `$actions`. `prune` removes descendants across all composing modules.
 
 ##### Upgrading an Installed Module
 
 Newer configurations under an existing URI must preserve data integrity:
 - **Encryption policy immutability:** `encryptionRequired` cannot change for any path that already holds conflicting records (`400`, `ModulesConfigureEncryptionPolicyImmutable`).
-- **Structural compatibility:** Aliases in `uses` cannot be renamed or repointed (`ModulesConfigureInvalidUsesUpdate`); paths cannot switch between record path and `$ref` attachment point; attachment points cannot be renamed for the same physical parent or introduced where records already exist; and no existing dependent module may break (`ModulesConfigureIncompatibleContractUpdate`).
-- **Re-validation:** After storing any configuration, the node re-checks each stored record's **initial write** against the configuration governing its `messageTimestamp` and purges all messages of that record (without tombstones) if it conclusively violates the definition's structural, schema/`dataFormat`, `$size`, `$tags`, `$squash`, role-recipient, encryption/audience-seal, or non-tenant `$actions` rules. External or mutable conditions (DID resolution, missing parents, or role/grant lookups) are never grounds for purging.
+- **Publishable policy immutability:** Neither the set of `$publishable: true` paths nor any path's `$publicAudience` member set ([Module Policy Equality](#module-policy-equality)) may change under an existing module URI (`400`, `ModulesConfigurePublishablePolicyImmutable`); changing them requires a new module URI.
+- **Structural compatibility:** Aliases in `uses` cannot be renamed or repointed (`ModulesConfigureInvalidUsesUpdate`); paths cannot switch between record path and `$ref` attachment point; attachment points cannot be renamed for the same physical parent or introduced where records already exist; and no existing dependent module may break — including attachment-point `$publishable` and `$publicAudience` contracts (`ModulesConfigureIncompatibleContractUpdate`).
+- **Re-validation:** After storing any configuration, the node re-checks each stored record's **initial write** against the configuration governing its `messageTimestamp` and purges all messages of that record (without tombstones) if it conclusively violates the definition's structural, schema/`dataFormat`, `$size`, `$tags`, `$squash`, role-recipient, encryption/audience-seal, config-owned `$publishable`/`$publicAudience`, publishable-root tenant authorship, or non-tenant `$actions` rules. External or mutable conditions (DID resolution, missing parents, live parent-key lookups, or role/grant lookups) are never grounds for purging.
 
 #### `ModulesQuery`
 
@@ -1351,8 +1376,12 @@ records remain intact).
 
 ## Encryption
 
-Records are encrypted client-side before upload. A DWN stores ciphertext and
-never possesses private keys, but it validates that every encrypted record
+Records are encrypted client-side before upload. A node stores ciphertext and
+holds no private keys, except that publishing a `$publishable: true` root
+discloses that record's per-record audience private key in
+`encryption.disclosedAudienceKey`. Withdrawing the root ends scoped anonymous
+access through the node; readers may retain earlier copies of the key and data.
+For every encrypted record, a conforming node validates that `encryption`
 includes wrapped keys for every audience required by its module definition.
 
 Encryption uses two layers:
@@ -1381,11 +1410,29 @@ The HKDF `info` parameter is the UTF-8 encoding of a compact JSON array (with
 | `modulePath` entry / `wrappedGrantKey` | `["<alg>","modulePath","<keyId>"]` |
 | `roleAudience` entry | `["<alg>","roleAudience","<module>","<rolePath>","<keyId>"]` |
 | Audience `sealedPrivateKey` | `["<alg>","seal","<module>","<rolePath>","<contextId>","<audienceKeyId>"]` |
+| `publicAudience` entry | `["<alg>","publicAudience","<module>","<rootPath>","<rootContextId>","<keyId>"]` |
+| `publicAudience.sealedPrivateKey` | `["<alg>","publicAudienceSeal","<module>","<rootPath>","<rootContextId>","<audienceKeyId>"]` |
+
+In both seal schemes, `audienceKeyId` is the sealed audience key's thumbprint
+(the audience record's `keyId` for `seal`, or `encryption.publicAudience.keyId`
+for `publicAudienceSeal`), whereas `sealedPrivateKey.keyId` identifies the
+wrapping path's `$keyAgreement` public key.
 
 A **key ID** (`keyId`) is the base64url-encoded [[spec:RFC7638]] JWK thumbprint
-of an X25519 public key (43 characters).
+of an X25519 public key (43 characters). Wherever X25519 public key validation
+is required — including `publicAudience.publicKeyJwk`,
+`publicAudience.sealedPrivateKey.ephemeralPublicKey`, and `publicAudience`
+`keyEncryption` `ephemeralPublicKey` — the key ****MUST**** be a canonical
+32-byte unpadded base64url OKP X25519 public JWK and ****MUST NOT**** be a
+low-order Curve25519 point. A point `u` is low-order if and only if
+`X25519(clamp(probe), u)` yields all zeros for a fixed non-zero scalar such as
+all `0x01` bytes.
 
 ### The `encryption` Property
+
+`encryption` carries `algorithm`, `initializationVector`, `keyEncryption`, and
+(on `$publishable: true` records) `publicAudience` and optional
+`disclosedAudienceKey` (see [Selective Publication](#selective-publication)).
 
 ```json
 {
@@ -1442,6 +1489,7 @@ includes at least:
 
 1. **The path key:** a `modulePath` entry matching the `keyId` of the record path's `$keyAgreement`.
 2. **One role audience per reading role:** for each role granted `read` at the record's path, a `roleAudience` entry naming the role's owning `module` and local `rolePath` whose `keyId` matches a stored audience record on the tenant's node for that role and **role context**.
+3. **One public audience entry (when applicable):** for `$publishable: true` roots and listed `$publicAudience` direct children, exactly one `publicAudience` entry as specified in [Selective Publication](#selective-publication).
 
 The **role context** for a record and role is the leading prefix of the record's
 `contextId` identifying the role's parent (the empty string `""` for a top-level
@@ -1517,6 +1565,65 @@ Recipients ****MUST**** verify the decrypted payload matches the record's tags,
   - **Audience listing:** For any other read, query, count, or subscription, validate any `authorDelegatedGrant` (non-context-scoped `Records`/`Read` grant covering the role path) and permit `author` only if it is the tenant, invokes a valid tenant-issued non-context-scoped `Records`/`Read` grant covering the role path, or is permitted `create` on the role path by `$actions` (applying the nested-role `$actions` check below when `tags.contextId` is non-empty).
 - **Nested-role `$actions` check:** When `$actions` evaluates a nested role (`tags.contextId` non-empty), the full physical ancestor chain ending at `tags.contextId` ****MUST**** exist with matching owning modules and owning module paths — and, for writes, with no pruned ancestors.
 - **Current audience selection:** On `RecordsQuery`, `RecordsCount`, and `RecordsSubscribe`, unless the filter specifies `recordId` or all four tags **including `keyId`**, multiple audiences for the same `(role, roleContext)` are projected to a single **current** audience: tenant-signed records first, then earliest `dateCreated`, then lowest `recordId`.
+
+### Selective Publication
+
+A tenant may keep encrypted records private by default and later publish a
+specific record — along with selected direct encrypted children — without
+re-encrypting payloads by declaring `$publishable: true` (and optionally
+`$publicAudience`) in the module definition. Each publishable root record gets
+its own per-record X25519 public-audience key pair: the private key is escrowed
+in `encryption.publicAudience.sealedPrivateKey` and disclosed in
+`encryption.disclosedAudienceKey` only while the record has `published: true`.
+
+::: example Publishable Root With Direct Child Audience
+
+```json
+{
+  "structure": {
+    "page": {
+      "$publishable": true,
+      "$publicAudience": ["block"],
+      "$keyAgreement": { "publicKeyJwk": { "kty": "OKP", "crv": "X25519", "x": "<page-path-x>" } },
+      "block": {
+        "$keyAgreement": { "publicKeyJwk": { "kty": "OKP", "crv": "X25519", "x": "<block-path-x>" } }
+      }
+    }
+  }
+}
+```
+:::
+
+#### Module Definition Rules
+
+A node ****MUST**** reject (`400`) a `ModulesConfigure` violating any of the
+following:
+
+1. `$publishable: true` is allowed only on a record path (never `$ref`) whose type sets `encryptionRequired: true`, where `$role` is not `true` and `$immutable` is not `true`, and whose `$actions` do not grant collaborator write actions (`create`, `update`, `co-update`, or `squash`).
+2. `$publicAudience` requires `$publishable: true` on the same rule set and ****MUST**** be a non-empty array of unique direct child names (matching `^[^$/][^/]*$`) present in the same module's `structure`.
+3. Every listed `$publicAudience` child ****MUST**** be a record type with `encryptionRequired: true`, and ****MUST NOT**** be a `$ref`, `$role: true`, or `$publishable: true`.
+4. `$publicAudience` ****MUST NOT**** appear at any descendant beneath another `$publicAudience` member (within the same module or across composed `$ref` modules).
+5. If a listed `$publicAudience` child grants any write action (`create`, `update`, `co-update`, or `squash`) to a `role`, that same `role` ****MUST**** also be granted `read` on the parent `$publishable` root path.
+
+#### Write Admission and Key Binding
+
+A node validates `encryption` and publication rules on every `RecordsWrite`
+(`400` on failure unless noted):
+
+1. **Encrypted publication invariant:** An encrypted record (`encryptionRequired: true`) ****MUST NOT**** set `published: true` unless its path declares `$publishable: true`. Every published encrypted `RecordsWrite` ****MUST**** include `encryption.disclosedAudienceKey` (which requires `encryption.publicAudience`), and every unpublished encrypted `RecordsWrite` ****MUST**** omit `encryption.disclosedAudienceKey`.
+2. **`disclosedAudienceKey` validation:** When present, `disclosedAudienceKey` ****MUST**** be a canonical 43-character unpadded base64url encoding of a 32-byte X25519 private key whose derived X25519 public key equals `encryption.publicAudience.publicKeyJwk`.
+3. **Publishable root records (`$publishable: true`):**
+   - Only the tenant may author the write (`401` otherwise, even when `ownerSignature` is present).
+   - `encryption.publicAudience` ****MUST**** be present (and is immutable across updates):
+     - `publicKeyJwk` and `sealedPrivateKey.ephemeralPublicKey` ****MUST**** pass X25519 public key validation.
+     - `keyId` ****MUST**** equal the RFC 7638 thumbprint of `publicKeyJwk`.
+     - `sealedPrivateKey.derivationScheme` ****MUST**** be `"publicAudienceSeal"`.
+     - `sealedPrivateKey.keyId` ****MUST**** equal the thumbprint of the root path's `$keyAgreement`.
+   - `encryption.keyEncryption` ****MUST**** include exactly one `publicAudience` entry matching `{ keyId: publicAudience.keyId, module, rootPath: modulePath, rootContextId: contextId }`.
+4. **`$publicAudience` direct-child records:**
+   - `encryption.publicAudience` and `published: true` ****MUST**** be absent.
+   - `encryption.keyEncryption` ****MUST**** include exactly one `publicAudience` entry matching `{ module, rootPath: <parent path>, rootContextId: <parent contextId> }`. During live admission, its `keyId` ****MUST**** equal the retained parent record's `encryption.publicAudience.keyId`.
+5. **Non-audience paths and uniqueness:** `encryption.publicAudience` is forbidden on paths without `$publishable: true`. `publicAudience` `keyEncryption` entries are forbidden on paths that are neither `$publishable: true` nor listed `$publicAudience` direct children, and no record may contain duplicate `publicAudience` entries for the same `(module, rootPath, rootContextId)`.
 
 ### Grant Keys
 
@@ -1674,8 +1781,10 @@ matching `"<errorCode>: "` prefix in `status.detail`):
 | `ModuleAuthorizationModuleNotFound` | `400` / `401` | Module not installed (`400` on write; `401` on delete/read/role-query) |
 | `ModulesConfigureComposedModuleNotInstalled` | `400` | Module named in `uses` is not installed |
 | `ModulesConfigureInvalidMetadata` | `400` | Top-level `metadata` field is whitespace-only or contains disallowed control characters |
+| `ModulesConfigurePublishablePolicyImmutable` | `400` | Upgrade alters `$publishable` paths or `$publicAudience` member sets under an existing URI |
 | `ModuleAuthorizationParentRecordNotFound` | `400` | Direct parent record is missing or pruned |
 | `RecordsWriteGetInitialWriteNotFound` | `400` | Update arrived without stored initial write |
+| `RecordsWriteEncryptionMetadataMutationNotAllowed` | `400` | Same-ciphertext encrypted update modifies `encryption` fields other than toggling `disclosedAudienceKey` |
 | `RecordsWriteMissingDataInPrevious`, `RecordsWriteMissingEncodedDataInPrevious` | `400` | Dataless update references data not held locally |
 | `RecordsWriteDataCidMismatch`, `RecordsWriteDataSizeMismatch` | `400` | Payload bytes do not match `dataCid` or `dataSize` |
 | `RecordsWriteNotAllowedAfterDelete` | `400` | Write newer than a stored `RecordsDelete` arrived for a deleted record |
