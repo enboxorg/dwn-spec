@@ -180,6 +180,26 @@
               "https://example.com/modules/public-app"
             ]
           }
+        },
+        {
+          "name": "reject-modules-query-recipient-filter-400",
+          "operation": "processMessage",
+          "message": {
+            "descriptor": {
+              "interface": "Modules",
+              "method": "Query",
+              "messageTimestamp": "2026-06-01T00:06:00.000000Z",
+              "filter": {
+                "module": "https://example.com/modules/public-app",
+                "recipient": "did:example:bob"
+              }
+            }
+          },
+          "expect": {
+            "status": {
+              "code": 400
+            }
+          }
         }
       ]
     },

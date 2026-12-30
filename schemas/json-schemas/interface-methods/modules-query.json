@@ -36,14 +36,13 @@
         },
         "filter": {
           "type": "object",
-          "minProperties": 1,
           "additionalProperties": false,
+          "required": [
+            "module"
+          ],
           "properties": {
             "module": {
               "type": "string"
-            },
-            "recipient": {
-              "$ref": "https://identity.foundation/dwn/json-schemas/defs.json#/$defs/did"
             }
           }
         },
