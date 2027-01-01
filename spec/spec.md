@@ -5,7 +5,7 @@ Decentralized Web Node
 **Specification Status:** Draft
 
 **Latest Draft:**
-  https://dwn-spec.pages.dev
+  https://dwn-spec.enbox.id
 <!-- -->
 
 **Editors:**
@@ -42,7 +42,7 @@ message formats, cryptographic authorization, the `Records`, `Modules`, and
 ## Status of This Document
 
 Decentralized Web Node is a _DRAFT_ specification developed by
-[Enbox](https://enbox.org) and derived from the
+[Enbox](https://enbox.id) and derived from the
 [DIF Decentralized Web Node specification](https://identity.foundation/decentralized-web-node/spec/).
 An open-source reference implementation is maintained in
 [enboxorg/enbox](https://github.com/enboxorg/enbox).
@@ -50,9 +50,9 @@ An open-source reference implementation is maintained in
 This document defines the core node protocol. Surrounding layers are specified
 in companion documents:
 
-- [DWN Transport Protocol](https://dwn-transport-spec.pages.dev) — DID `#dwn` service endpoint discovery, JSON-RPC over HTTP and WebSocket, tenant registration, and the local node profile.
-- [DWN Sync Protocol](https://dwn-sync-spec.pages.dev) — multi-node replication, fingerprints, replicated message admission, and shared-context following.
-- [Enbox Connect Protocol](https://web5-connect-spec.pages.dev) — wallet-to-application delegation handshake and grant provisioning.
+- [DWN Transport Protocol](https://dwn-transport-spec.enbox.id) — DID `#dwn` service endpoint discovery, JSON-RPC over HTTP and WebSocket, tenant registration, and the local node profile.
+- [DWN Sync Protocol](https://dwn-sync-spec.enbox.id) — multi-node replication, fingerprints, replicated message admission, and shared-context following.
+- [Enbox Connect Protocol](https://connect-spec.enbox.id) — wallet-to-application delegation handshake and grant provisioning.
 
 Feedback is welcome via [GitHub Issues](https://github.com/enboxorg/dwn-spec/issues).
 
@@ -153,9 +153,9 @@ position in a tenant's [[ref:Message Feed]].
 | **Interfaces** | This document | `Records`, `Modules`, and `Messages` |
 | **Authorization** | This document | Tenant authority, delegated grants, permission grants, and module rules |
 | **Storage** | This document (behavior) | Message and blob storage with a commit-ordered [[ref:Message Feed]] |
-| **Transport** | [DWN Transport Protocol](https://dwn-transport-spec.pages.dev) | Service endpoint discovery, JSON-RPC over HTTP and WebSocket, registration, local node profile |
-| **Replication** | [DWN Sync Protocol](https://dwn-sync-spec.pages.dev) | Multi-node convergence, fingerprints, replicated admission, shared-context sync |
-| **Delegation** | [Enbox Connect Protocol](https://web5-connect-spec.pages.dev) | Wallet-to-application delegation handshake |
+| **Transport** | [DWN Transport Protocol](https://dwn-transport-spec.enbox.id) | Service endpoint discovery, JSON-RPC over HTTP and WebSocket, registration, local node profile |
+| **Replication** | [DWN Sync Protocol](https://dwn-sync-spec.enbox.id) | Multi-node convergence, fingerprints, replicated admission, shared-context sync |
+| **Delegation** | [Enbox Connect Protocol](https://connect-spec.enbox.id) | Wallet-to-application delegation handshake |
 
 ## Modules
 
@@ -761,7 +761,7 @@ Returns a single matching record and its data stream.
 - `filter` — ****REQUIRED****. A [`RecordsFilter`](#recordsfilter).
 - `dateSort` — ****OPTIONAL****. Accepts the same values as [`RecordsQuery`](#recordsquery), defaulting to `updatedDescending`; `published*` sorts restrict broad reads to published records.
 - `permissionGrantId` — ****OPTIONAL****.
-- `includeReplicationSupport` — ****OPTIONAL****. Context-bootstrap extension defined in the [DWN Sync Protocol](https://dwn-sync-spec.pages.dev).
+- `includeReplicationSupport` — ****OPTIONAL****. Context-bootstrap extension defined in the [DWN Sync Protocol](https://dwn-sync-spec.enbox.id).
 - `publicAudience` — ****OPTIONAL****. Set `true` for anonymous scoped access to a listed `$publicAudience` direct child under a published root (see [Scoped Public Audience Serving](#scoped-public-audience-serving)).
 - `authorization` — ****OPTIONAL****. Unsigned requests read `published: true` records, unpublished records whose module `$actions` grant `{ "who": "anyone", "can": ["read"] }` (such as permission revocations), and scoped `publicAudience: true` requests.
 
@@ -770,7 +770,7 @@ Returns a single matching record and its data stream.
 - Any other filter is a **broad read**: the node scans matches in `dateSort` order and returns the first readable, visible record, replying `404` if none is accessible (never disclosing unauthorized matches).
 
 **Replies:**
-- **Live record (`200`):** `entry: { recordsWrite, initialWrite?, data }` (`recordsWrite` omits `encodedData`; `initialWrite` is included when updated). Over non-streaming transports requesting inline data only (see [DWN Transport Protocol](https://dwn-transport-spec.pages.dev)), a live reply carries `entry.encodedData` when `<= 30,000` bytes instead of `entry.data`, or omits both with `200` for larger or unavailable out-of-band blobs. `includeReplicationSupport: true` takes precedence.
+- **Live record (`200`):** `entry: { recordsWrite, initialWrite?, data }` (`recordsWrite` omits `encodedData`; `initialWrite` is included when updated). Over non-streaming transports requesting inline data only (see [DWN Transport Protocol](https://dwn-transport-spec.enbox.id)), a live reply carries `entry.encodedData` when `<= 30,000` bytes instead of `entry.data`, or omits both with `200` for larger or unavailable out-of-band blobs. `includeReplicationSupport: true` takes precedence.
 - **Deleted record (`404`):** For authorized readers, `entry: { recordsDelete, initialWrite }` (authorized using the write preceding deletion).
 - **Not found (`404`):** No `entry`.
 - **Data unavailable (`410`):** Node holds the message but not its blob; returns `entry: { recordsWrite }`.
@@ -1062,7 +1062,7 @@ injected).
 | `$recordLimit` | `{ max }` | Projects read/query/count/subscribe visibility per parent to the oldest `max` (`1`–`1000`) live records ordered by `(dateCreated ASC, recordId ASC)`; writes beyond `max` are still accepted (`202`) and become visible if an older occupant is deleted |
 | `$squash` | `true` | Enables [Squash Writes](#squash-writes) at this path |
 | `$keyAgreement` | `{ publicKeyJwk }` | Required on every encrypted path and every role path granted `read` on an encrypted path |
-| `$delivery` | `"direct" \| "subscribe"` | Optional server delivery hint (see [DWN Transport Protocol](https://dwn-transport-spec.pages.dev)) |
+| `$delivery` | `"direct" \| "subscribe"` | Optional server delivery hint (see [DWN Transport Protocol](https://dwn-transport-spec.enbox.id)) |
 | `$ref` | `"alias:path"` | Top-level attachment point into a module declared in `uses` |
 
 ##### Action Rules and Roles
@@ -1245,7 +1245,7 @@ up to three auxiliary filters (inheriting `messageTimestamp` if set):
 **Reply (`200`):** `entries` (`{ seq, messageCid, isLatestBaseState, module?, message?, encodedData?, initialWrite? }`),
 high-water `cursor` (position `"0"` on an empty feed), `drained` (`true` when
 reaching the head observed at query start), and optional `fingerprint` (defined
-in the [DWN Sync Protocol](https://dwn-sync-spec.pages.dev)).
+in the [DWN Sync Protocol](https://dwn-sync-spec.enbox.id)).
 
 #### `MessagesSubscribe`
 
@@ -1348,7 +1348,7 @@ and validity starts at `descriptor.dateCreated`. Its JSON payload contains:
 - `dateExpires` — ****REQUIRED****. Valid UTC microsecond timestamp (grant is invalid at or after this instant).
 - `delegated` — ****OPTIONAL****. `true` enables [delegated signing](#delegation-owner-signatures-and-attestations).
 - `conditions` — ****OPTIONAL****. `{ publication?: "Required" | "Prohibited" }` constraining writes under the grant.
-- `requestId`, `description`, `connectSession` — ****OPTIONAL**** metadata (`connectSession` is informational only, defined in the [Enbox Connect Protocol](https://web5-connect-spec.pages.dev)).
+- `requestId`, `description`, `connectSession` — ****OPTIONAL**** metadata (`connectSession` is informational only, defined in the [Enbox Connect Protocol](https://connect-spec.enbox.id)).
 
 Grants carry authority only — never encryption keys (see [Grant Keys](#grant-keys)).
 
@@ -1958,11 +1958,11 @@ Ordinary conflict losses reply `409` (`Conflict`) with no `errorCode`.
 
 ### Companion Specifications
 
-[DWN Transport Protocol](https://dwn-transport-spec.pages.dev)
+[DWN Transport Protocol](https://dwn-transport-spec.enbox.id)
 ~ Service endpoint discovery, JSON-RPC over HTTP/WebSocket, tenant registration, and local node profile.
 
-[DWN Sync Protocol](https://dwn-sync-spec.pages.dev)
+[DWN Sync Protocol](https://dwn-sync-spec.enbox.id)
 ~ Replication fingerprints, replicated message admission, context bootstrap, and reconciliation.
 
-[Enbox Connect Protocol](https://web5-connect-spec.pages.dev)
+[Enbox Connect Protocol](https://connect-spec.enbox.id)
 ~ Wallet-to-application delegation handshake and grant provisioning.

@@ -1,6 +1,6 @@
 {
   "suite": "dwn-spec/public-audience",
-  "spec": "https://dwn-spec.pages.dev#selective-publication",
+  "spec": "https://dwn-spec.enbox.id#selective-publication",
   "description": "Deterministic conformance test vectors for $publishable and $publicAudience: publicAudienceSeal and publicAudience X25519 key wrapping, disclosedAudienceKey decryption, metadata-only update immutability, and scoped anonymous serving.",
   "keyWrapping": {
     "module": "https://example.com/modules/pages",

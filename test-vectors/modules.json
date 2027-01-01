@@ -1,6 +1,6 @@
 {
   "suite": "dwn-spec/modules",
-  "spec": "https://dwn-spec.pages.dev#modules-interface",
+  "spec": "https://dwn-spec.enbox.id#modules-interface",
   "description": "Stateful Modules interface conformance scenarios covering configuration, query visibility, roles & actions, $tags/$immutable/$size, composition ($ref/uses), and module upgrades.",
   "scenarios": [
     {

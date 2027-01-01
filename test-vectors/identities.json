@@ -1,6 +1,6 @@
 {
   "suite": "dwn-spec/identities",
-  "spec": "https://dwn-spec.pages.dev#message-authorization",
+  "spec": "https://dwn-spec.enbox.id#message-authorization",
   "description": "Deterministic offline did:jwk test identities shared across DWN conformance test vectors. TEST KEYS ONLY — never use in production.",
   "identities": {
     "alice": {

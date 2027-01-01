@@ -1,6 +1,6 @@
 {
   "suite": "dwn-spec/encryption",
-  "spec": "https://dwn-spec.pages.dev#encryption",
+  "spec": "https://dwn-spec.enbox.id#encryption",
   "description": "Ed25519-to-X25519 conversion, hierarchical HKDF-SHA-256 module/path key derivation, A256CTR (including 128-bit counter wrap), X25519-HKDF-SHA256+A256KW wrapping (modulePath, roleAudience, seal), wrappedGrantKey envelope, and an end-to-end live DWN encryption control scenario.",
   "ed25519ToX25519": {
     "identity": "alice",

@@ -2,7 +2,7 @@
 
 ### Specification
 
-Latest Draft: https://dwn-spec.pages.dev
+Latest Draft: https://dwn-spec.enbox.id
 
 ### Conformance Artifacts
 
@@ -11,9 +11,9 @@ Latest Draft: https://dwn-spec.pages.dev
 
 ### Companion Specifications
 
-- **DWN Sync Protocol**: https://dwn-sync-spec.pages.dev (`enboxorg/dwn-sync-spec`)
-- **DWN Transport Protocol**: https://dwn-transport-spec.pages.dev (`enboxorg/dwn-transport-spec`)
-- **Enbox Connect Protocol**: https://web5-connect-spec.pages.dev (`enboxorg/web5-connect-spec`)
+- **DWN Sync Protocol**: https://dwn-sync-spec.enbox.id (`enboxorg/dwn-sync-spec`)
+- **DWN Transport Protocol**: https://dwn-transport-spec.enbox.id (`enboxorg/dwn-transport-spec`)
+- **Enbox Connect Protocol**: https://connect-spec.enbox.id (`enboxorg/connect-spec`)
 
 ### Implementation
 
