@@ -1,6 +1,6 @@
 {
   "suite": "dwn-spec/permissions",
-  "spec": "https://dwn-spec.pages.dev#permissions",
+  "spec": "https://dwn-spec.enbox.id#permissions",
   "description": "Stateful Permissions module conformance scenarios covering grants, required module tags, delegated grants, publication conditions, validity windows, and revocation purging.",
   "scenarios": [
     {

@@ -1,6 +1,6 @@
 {
   "suite": "dwn-spec/uri-and-time",
-  "spec": "https://dwn-spec.pages.dev#common-formats",
+  "spec": "https://dwn-spec.enbox.id#common-formats",
   "description": "Microsecond UTC calendar timestamp validation and WHATWG canonical module/schema URI validation.",
   "timestamps": [
     {

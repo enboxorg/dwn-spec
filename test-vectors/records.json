@@ -1,6 +1,6 @@
 {
   "suite": "dwn-spec/records",
-  "spec": "https://dwn-spec.pages.dev#records-interface",
+  "spec": "https://dwn-spec.enbox.id#records-interface",
   "description": "End-to-end stateful Records interface conformance scenarios covering writes, updates, immutability, conflict resolution, dataless & zero-byte writes, delete/prune, squash, $recordLimit, filters, ownerSignature, and attestations.",
   "scenarios": [
     {

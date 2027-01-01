@@ -1,7 +1,7 @@
 # DWN Conformance Test Vectors
 
 Language-agnostic, deterministic JSON conformance test vectors for the
-[Decentralized Web Node Specification](https://dwn-spec.pages.dev).
+[Decentralized Web Node Specification](https://dwn-spec.enbox.id).
 
 All cryptographic identities use offline `did:jwk` keys defined in
 [`identities.json`](./identities.json) (**test keys only — never use in
@@ -39,4 +39,4 @@ Scenario files (`records.json`, `modules.json`, `permissions.json`, `messages.js
 
 - **DWN Sync Protocol**: [`enboxorg/dwn-sync-spec/test-vectors`](https://github.com/enboxorg/dwn-sync-spec/tree/main/test-vectors)
 - **DWN Transport Protocol**: [`enboxorg/dwn-transport-spec/test-vectors`](https://github.com/enboxorg/dwn-transport-spec/tree/main/test-vectors)
-- **Enbox Connect Protocol**: [`enboxorg/web5-connect-spec/test-vectors`](https://github.com/enboxorg/web5-connect-spec/tree/main/test-vectors)
+- **Enbox Connect Protocol**: [`enboxorg/connect-spec/test-vectors`](https://github.com/enboxorg/connect-spec/tree/main/test-vectors)

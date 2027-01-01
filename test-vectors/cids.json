@@ -1,6 +1,6 @@
 {
   "suite": "dwn-spec/cids",
-  "spec": "https://dwn-spec.pages.dev#content-identifier-encoding",
+  "spec": "https://dwn-spec.enbox.id#content-identifier-encoding",
   "description": "Canonical DAG-CBOR encoding, Message CIDs (including embedded delegated grants), Record/Entry IDs, and Data CIDs across the 262,144-byte raw/UnixFS dag-pb chunk boundary and 174-child multi-level tree boundary.",
   "dagCbor": [
     {

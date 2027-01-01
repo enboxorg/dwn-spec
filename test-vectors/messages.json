@@ -1,6 +1,6 @@
 {
   "suite": "dwn-spec/messages",
-  "spec": "https://dwn-spec.pages.dev#messages-interface",
+  "spec": "https://dwn-spec.enbox.id#messages-interface",
   "description": "streamId derivation and stateful Messages interface scenarios covering feed paging, MessagesRead, ProgressGap (410), module-filter expansion, and role-authorized feeds.",
   "streamIds": [
     {
